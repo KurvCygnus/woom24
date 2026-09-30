@@ -111,17 +111,41 @@ pub unsafe extern "C" fn execute_set_view_size() {
     init_texture_mapping();
 
     // psprite scales
-    pspritescale = FRACUNIT * viewwidth / SCREENWIDTH;
-    pspriteiscale = FRACUNIT * SCREENWIDTH / viewwidth;
+    // F1 M3: Wide's psprite base is the 4:3-equivalent width (dsda keeps the
+    // psprite horizontal size on wide_centerx, r_main.c:713) so weapon sprites
+    // hold their 4:3 fraction of the view; the vanilla path keeps SCREENWIDTH
+    // -- byte-identical.
+    let psprite_base = if crate::doom::video_cfg::live_aspect_wide()
+    {
+        super::fov::wide_centerx(SCREENHEIGHT) * 2
+    }
+    else
+    {
+        SCREENWIDTH
+    };
+    pspritescale = FRACUNIT * viewwidth / psprite_base;
+    pspriteiscale = FRACUNIT * psprite_base / viewwidth;
 
     // thing clipping
     for i in 0..viewwidth as usize { screenheightarray[i] = viewheight as c_short; }
 
     // planes
-    for i in 0..viewheight as usize {
-        let mut dy = ((i as c_int - viewheight / 2) << FRACBITS) + FRACUNIT / 2;
-        dy = dy.wrapping_abs();
-        crate::doom::r_plane::yslope[i] = FixedDiv((viewwidth << detailshift) / 2 * FRACUNIT, dy);
+    // F1 M3: Wide's vertical focal is the 4:3-equivalent projectiony
+    // (dsda r_main.c:865-896) so vertical extent depends only on the FOV,
+    // never the aspect; the vanilla numerator is untouched.
+    if crate::doom::video_cfg::live_aspect_wide()
+    {
+        let py = super::fov::projection_y(SCREENHEIGHT, centerx, SCREENWIDTH);
+        for i in 0..viewheight as usize {
+            let dy = (((i as c_int - viewheight / 2) << FRACBITS) + FRACUNIT / 2).wrapping_abs();
+            crate::doom::r_plane::yslope[i] = FixedDiv(py, dy);
+        }
+    } else {
+        for i in 0..viewheight as usize {
+            let mut dy = ((i as c_int - viewheight / 2) << FRACBITS) + FRACUNIT / 2;
+            dy = dy.wrapping_abs();
+            crate::doom::r_plane::yslope[i] = FixedDiv((viewwidth << detailshift) / 2 * FRACUNIT, dy);
+        }
     }
 
     for i in 0..viewwidth as usize {
@@ -154,7 +178,9 @@ pub unsafe extern "C" fn execute_set_view_size() {
 ///
 /// The focal length is derived from [`centerxfrac`] and the `finetangent`
 /// table so that `FIELDOFVIEW` fine-angle steps span exactly [`viewwidth`]
-/// pixels. After building both tables the function removes the sentinel
+/// pixels. In Wide mode the effective FOV is the live config's dsda-form
+/// extension (see [`super::fov`]); the vanilla path keeps `FIELDOFVIEW`.
+/// After building both tables the function removes the sentinel
 /// `-1`/`viewwidth+1` values from [`viewangletox`] (fencepost cleanup).
 ///
 /// Called by [`execute_set_view_size`] whenever the viewport is resized.
@@ -173,16 +199,32 @@ pub unsafe extern "C" fn init_texture_mapping() {
     //  viewangletox will give the next greatest x after the view angle.
     //
     // Calc focallength so FIELDOFVIEW angles covers SCREENWIDTH.
+    // F1 M3: Wide extends the horizontal FOV (dsda r_main.c:374-409); the
+    // vanilla path keeps the 90-degree table constant -- byte-identical.
+    let field_of_view = if crate::doom::video_cfg::live_aspect_wide()
+    {
+        super::fov::extended_field_of_view(
+            crate::doom::video_cfg::live_fov() as c_int * tables::FINEANGLES as c_int / 360,
+            centerx,
+            super::fov::wide_centerx(SCREENHEIGHT),
+        )
+    }
+    else
+    {
+        FIELDOFVIEW
+    };
+    let half_fov = field_of_view / 2;
     let focallength = FixedDiv(
         centerxfrac,
-        tables::finetangent[tables::FINEANGLES / 4 + FIELDOFVIEW as usize / 2],
+        tables::finetangent[tables::FINEANGLES / 4 + half_fov as usize],
     );
+    let limit = tables::finetangent[tables::FINEANGLES / 4 + half_fov as usize];
 
     for i in 0..tables::FINEANGLES / 2 {
         let t: c_int;
-        if tables::finetangent[i] > FRACUNIT * 2 {
+        if tables::finetangent[i] > limit {
             t = -1;
-        } else if tables::finetangent[i] < -FRACUNIT * 2 {
+        } else if tables::finetangent[i] < -limit {
             t = viewwidth + 1;
         } else {
             let mut tt = FixedMul(tables::finetangent[i], focallength);

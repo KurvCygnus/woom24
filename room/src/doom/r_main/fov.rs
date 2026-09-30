@@ -7,17 +7,12 @@ use std::ffi::c_int;
 
 use crate::doom::tables::FINEANGLES;
 
-// ! Interim dead_code allowance: `mod fov` is crate-private and the viewsize
-// ! wiring lands in the next F1 M3 commit; drop this attribute there.
-#[allow(dead_code)]
 /// The centerx a 4:3-shaped raster of `height` would have (dsda wide_centerx).
 pub(super) fn wide_centerx(height: i32) -> i32
 {
     ((height as i64 * 320 / 200) / 2).max(1) as i32
 }
 
-// ! Interim dead_code allowance: see `wide_centerx`.
-#[allow(dead_code)]
 /// The Wide-mode effective horizontal FOV in fine-angle units: the base FOV
 /// extended by the centerx/wide_centerx ratio (dsda r_main.c:381), clamped to
 /// 160 degrees.
@@ -32,8 +27,6 @@ pub(super) fn extended_field_of_view(base_fine: c_int, centerx: c_int, wcenterx:
     (extended as c_int).clamp(base_fine, max)
 }
 
-// ! Interim dead_code allowance: see `wide_centerx`.
-#[allow(dead_code)]
 /// The fixed-point vertical focal (dsda r_main.c:699 -- i64 intermediates).
 pub(super) fn projection_y(height: c_int, centerx: c_int, width: c_int) -> c_int
 {
