@@ -159,6 +159,7 @@ fn apply_ok(w: u32, h: u32) -> (usize, usize)
         w,
         h,
         room::doom::video_cfg::AspectMode::VanillaStretch,
+        90,
     );
     room::doom::video_cfg::apply(cfg).
         unwrap_or_else(|e| panic!("apply {w}x{h} must succeed for a valid config: {e}"));

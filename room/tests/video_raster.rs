@@ -57,6 +57,7 @@ fn apply_and_exercise(w_in: u32, h_in: u32)
         w_in,
         h_in,
         room::doom::video_cfg::AspectMode::VanillaStretch,
+        90,
     );
     room::doom::video_cfg::apply(cfg).expect("reconfiguration must succeed for a valid config");
 

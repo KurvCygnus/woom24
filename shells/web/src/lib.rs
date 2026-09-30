@@ -178,6 +178,7 @@ pub fn woom24_probe_set_video_resolution(width: u32, height: u32) -> Result<(), 
         width,
         height,
         room::doom::video_cfg::AspectMode::VanillaStretch,
+        90,
     );
     room::doom::video_cfg::apply(cfg).map_err(|e| e.into())
 }

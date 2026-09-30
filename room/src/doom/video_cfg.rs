@@ -57,13 +57,13 @@ pub const MIN_SCREENWIDTH: u32 = 320;
 pub const MIN_SCREENHEIGHT: u32 = 200;
 
 // ---------------------------------------------------------------------------
-// AspectMode — M2 ships the enum; only VanillaStretch is wired up
+// AspectMode
 // ---------------------------------------------------------------------------
 
-/// Aspect handling mode. M2 implements the `VanillaStretch` baseline only;
-/// `Wide` (extended view frustum, dsda atan-based FOV extension) is the M3
-/// milestone and is currently inert — a `Wide` config is accepted and stored,
-/// but does not yet change any render geometry.
+/// Aspect handling mode. `VanillaStretch` is the vanilla 4:3 correctness
+/// baseline; `Wide` (F1 M3) extends the view frustum horizontally
+/// (dsda atan-based FOV extension in `r_main::fov` + `r_main::viewsize`) with
+/// the config's FOV pinning the 4:3-equivalent horizontal field of view.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum AspectMode
 {
@@ -73,7 +73,9 @@ pub enum AspectMode
     /// stretch model). Today's behavior.
     VanillaStretch,
     /// Horizontally extended view frustum (render more world columns).
-    /// Reserved for F1 M3; not yet wired to any frustum change.
+    /// The vanilla trig-table path stays byte-identical; only the Wide
+    /// branch re-derives the projection (render-side only -- the simulation
+    /// never reads any of it).
     Wide,
 }
 
@@ -93,21 +95,28 @@ pub struct VideoConfig
     pub width: u32,
     /// Internal raster height in palette-indexed pixels.
     pub height: u32,
-    /// Aspect handling mode (only [`AspectMode::VanillaStretch`] is wired).
+    /// Aspect handling mode ([`AspectMode::VanillaStretch`] keeps the vanilla
+    /// path byte-identical; [`AspectMode::Wide`] extends the view frustum).
     pub aspect: AspectMode,
+    /// Horizontal field of view in degrees, 4:3-equivalent semantics
+    /// (dsda/prboom-plus): the slider value pins the horizontal FOV a 4:3
+    /// view would show; wider aspect ratios extend the horizontal view only.
+    /// [`validated`] rejects anything outside `60..=120`.
+    pub fov: u32,
 }
 
 impl VideoConfig
 {
     /// Build a config without validation. Prefer [`VideoConfig::validated`]
     /// at the contract surface; [`apply`] validates anyway.
-    pub const fn new(width: u32, height: u32, aspect: AspectMode) -> Self
+    pub const fn new(width: u32, height: u32, aspect: AspectMode, fov: u32) -> Self
     {
         Self
         {
             width,
             height,
             aspect,
+            fov,
         }
     }
 
@@ -132,6 +141,10 @@ impl VideoConfig
                 self.width, self.height, MAX_SCREENWIDTH, MAX_SCREENHEIGHT
             ));
         }
+        if !(60..=120).contains(&self.fov)
+        {
+            return Err(format!("FOV {} outside the supported 60..=120 range", self.fov));
+        }
         // Crispy: make sure the raster width is an integer multiple of 4.
         let width = (self.width + 3) & !3;
         Ok(VideoConfig
@@ -139,6 +152,7 @@ impl VideoConfig
             width,
             height: self.height,
             aspect: self.aspect,
+            fov: self.fov,
         })
     }
 }
@@ -146,8 +160,8 @@ impl VideoConfig
 impl Default for VideoConfig
 {
     /// Today's behavior: the vanilla 320x200 raster with the classic 4:3
-    /// stretch. The regression anchor pins this config's present output as
-    /// byte-identical to the pre-M2 engine.
+    /// stretch and the classic 90-degree FOV. The regression anchor pins this
+    /// config's present output as byte-identical to the pre-M2 engine.
     fn default() -> Self
     {
         VideoConfig
@@ -155,6 +169,7 @@ impl Default for VideoConfig
             width: 320,
             height: 200,
             aspect: AspectMode::VanillaStretch,
+            fov: 90,
         }
     }
 }
@@ -187,18 +202,29 @@ pub fn screen_height() -> i32
     unsafe { SCREENHEIGHT }
 }
 
-/// The live config as constructed from the runtime raster dimensions. The
-/// aspect mode is not recoverable from the statics (both modes share the
-/// same dimension representation), so it always reads
-/// [`AspectMode::VanillaStretch`]; the wired config is tracked separately
-/// once M4's settings registry lands.
+/// Live FOV (degrees) written by [`apply`]; render reads through [`live_fov`].
+static mut LIVE_FOV: u32 = 90;
+/// Live wide-mode flag written by [`apply`]; see [`live_aspect_wide`].
+static mut LIVE_WIDE: bool = false;
+
+/// The live FOV in degrees (4:3-equivalent horizontal). Render-side read.
+pub fn live_fov() -> u32 { unsafe { LIVE_FOV } }
+
+/// Whether the live aspect mode is [`AspectMode::Wide`]. Render-side read.
+pub fn live_aspect_wide() -> bool { unsafe { LIVE_WIDE } }
+
+/// The live config as reconstructed from the runtime statics: the raster
+/// dimensions plus the aspect mode and FOV that [`apply`] last published
+/// (F1 M3 fixed the M2 defect where the aspect was unrecoverable and always
+/// read back as [`AspectMode::VanillaStretch`]).
 pub fn current() -> VideoConfig
 {
     VideoConfig
     {
         width: screen_width() as u32,
         height: screen_height() as u32,
-        aspect: AspectMode::VanillaStretch,
+        aspect: if live_aspect_wide() { AspectMode::Wide } else { AspectMode::VanillaStretch },
+        fov: live_fov(),
     }
 }
 
@@ -276,10 +302,14 @@ pub fn apply(cfg: VideoConfig) -> Result<(), String>
 
     // Publish the new raster dimensions. Everything downstream (renderer
     // lookup tables, V_* strides, patch bounds, wipe buffers) reads these.
+    // The live aspect/FOV statics publish alongside so `current()` round-trips
+    // the wired config and the render side reads the mode it must build.
     unsafe
     {
         SCREENWIDTH = w as i32;
         SCREENHEIGHT = h as i32;
+        LIVE_WIDE = cfg.aspect == AspectMode::Wide;
+        LIVE_FOV = cfg.fov;
     }
 
     // If the V_* layer was pointed at the old (freed) framebuffer, retarget
@@ -343,7 +373,7 @@ mod tests
         // (crispy i_video.c:1769-1772).
         for (w, h, want_w) in [(320u32, 200u32, 320u32), (640, 400, 640), (1366, 768, 1368)]
         {
-            let got = VideoConfig::new(w, h, AspectMode::VanillaStretch)
+            let got = VideoConfig::new(w, h, AspectMode::VanillaStretch, 90)
                 .validated()
                 .unwrap_or_else(|e| panic!("{w}x{h} must validate: {e}"));
             assert_eq!((got.width, got.height), (want_w, h));
@@ -353,10 +383,10 @@ mod tests
     #[test]
     fn validation_rejects_below_the_minimum()
     {
-        assert!(VideoConfig::new(319, 200, AspectMode::VanillaStretch)
+        assert!(VideoConfig::new(319, 200, AspectMode::VanillaStretch, 90)
             .validated()
             .is_err());
-        assert!(VideoConfig::new(320, 199, AspectMode::VanillaStretch)
+        assert!(VideoConfig::new(320, 199, AspectMode::VanillaStretch, 90)
             .validated()
             .is_err());
     }
@@ -364,13 +394,13 @@ mod tests
     #[test]
     fn validation_rejects_above_the_array_caps()
     {
-        assert!(VideoConfig::new(MAX_SCREENWIDTH + 1, 200, AspectMode::VanillaStretch)
+        assert!(VideoConfig::new(MAX_SCREENWIDTH + 1, 200, AspectMode::VanillaStretch, 90)
             .validated()
             .is_err());
-        assert!(VideoConfig::new(320, MAX_SCREENHEIGHT + 1, AspectMode::VanillaStretch)
+        assert!(VideoConfig::new(320, MAX_SCREENHEIGHT + 1, AspectMode::VanillaStretch, 90)
             .validated()
             .is_err());
-        assert!(VideoConfig::new(4096, 4096, AspectMode::VanillaStretch)
+        assert!(VideoConfig::new(4096, 4096, AspectMode::VanillaStretch, 90)
             .validated()
             .is_ok());
     }
@@ -379,7 +409,7 @@ mod tests
     fn validation_rounds_width_up_to_a_multiple_of_four()
     {
         // Crispy i_video.c:1769-1772 — wide widths round up to 4.
-        let got = VideoConfig::new(1367, 768, AspectMode::VanillaStretch)
+        let got = VideoConfig::new(1367, 768, AspectMode::VanillaStretch, 90)
             .validated()
             .unwrap();
         assert_eq!(got.width, 1368);
@@ -390,8 +420,40 @@ mod tests
     fn wide_mode_is_accepted_but_unwired_in_m2()
     {
         // The M3 variant constructs and validates; nothing may reject it yet.
-        let got = VideoConfig::new(896, 200, AspectMode::Wide).validated().unwrap();
+        let got = VideoConfig::new(896, 200, AspectMode::Wide, 90).validated().unwrap();
         assert_eq!(got.aspect, AspectMode::Wide);
+    }
+
+    // -- FOV field + live tracking (F1 M3) -----------------------------------
+
+    #[test]
+    fn fov_default_is_90_and_validate_rejects_out_of_range()
+    {
+        assert_eq!(VideoConfig::default().fov, 90);
+        assert!(VideoConfig::new(320, 200, AspectMode::VanillaStretch, 59).validated().is_err());
+        assert!(VideoConfig::new(320, 200, AspectMode::VanillaStretch, 121).validated().is_err());
+        let ok = VideoConfig::new(320, 200, AspectMode::VanillaStretch, 60).validated().unwrap();
+        assert_eq!(ok.fov, 60);
+        let ok = VideoConfig::new(320, 200, AspectMode::Wide, 120).validated().unwrap();
+        assert_eq!(ok.fov, 120);
+    }
+
+    #[test]
+    fn live_tracking_follows_apply()
+    {
+        let _g = crate::doom::violations::ENGINE_STATICS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        // apply re-creates the zone-allocated frame buffer; the zone boot is
+        // process-lifetime state, so arm it once (no full engine boot here).
+        static ZONE: std::sync::Once = std::sync::Once::new();
+        ZONE.call_once(|| unsafe { crate::doom::z_zone::Z_Init() });
+        // leave no trace: the trailing apply(default) restores the stock
+        // raster/aspect/FOV statics.
+        apply(VideoConfig::new(320, 200, AspectMode::Wide, 100).validated().unwrap()).unwrap();
+        assert!(live_aspect_wide());
+        assert_eq!(live_fov(), 100);
+        apply(VideoConfig::default()).unwrap();
+        assert!(!live_aspect_wide());
+        assert_eq!(live_fov(), 90);
     }
 
     // -- Present-scale policy -----------------------------------------------
