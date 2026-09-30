@@ -98,6 +98,7 @@
 //! | `R_Main_Link_Anchor` (house) | `anchor::R_Main_Link_Anchor` | house | name + `#[no_mangle]` carried; `doomgeneric.rs:47/:261` wired -- the ONE live renderer anchor |
 //! | 35 `#[no_mangle]` statics (`viewangleoffset`..`setdetail`) | `state` | data | upstream names + `#[no_mangle]` retained; every root path held by the re-export block below (SIM `validcount`/`viewangleoffset` consumers, render-tier view globals, `hu_lib`'s neighbors, `c_ffi` re-export block, `tests/video_raster.rs`'s `R_SetViewSize` machinery) |
 //! | `FIELDOFVIEW` | `viewsize` | data | beside `init_texture_mapping`, its only reader |
+//! | (house) `fov.rs` | `fov` | data | F1 M3 wide-mode projection math (`wide_centerx`/`extended_field_of_view`/`projection_y`, the dsda `r_main.c:374-409,698-701` forms); render-side only -- the simulation never reads it |
 //! | `LIGHTLEVELS`/`LIGHTSEGSHIFT`/`MAXLIGHTSCALE`/`LIGHTSCALESHIFT`/`MAXLIGHTZ`/`LIGHTZSHIFT`/`NUMCOLORMAPS`/`DISTMAP`/`lighttable_t` | `state` | data | `pub(super)` beside the statics they size and the readers in `viewsize`/`frame` |
 //! | `DBITS` | `dtmc` | data | beside the extracted core + its 45-degree-index vector; `point_to_dist` reaches it via `super::dtmc` |
 //! | `NF_SUBSECTOR` | `geometry` | data | beside `point_in_subsector` |
@@ -124,6 +125,7 @@
 
 pub mod anchor;
 pub mod dtmc;
+mod fov;
 pub mod frame;
 pub mod geometry;
 pub mod state;
