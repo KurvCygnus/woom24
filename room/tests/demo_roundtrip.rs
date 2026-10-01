@@ -1,4 +1,6 @@
 //! F2-M1 Task 4: longtics record -> playback roundtrip golden.
+//! F2-M3 Task 6: the Boom-tier roundtrip (`demo_roundtrip_boom*`), the
+//! same shape with the 202-format writer/reader.
 //!
 //! Mechanism (the plan's preferred shape, disclosed): **cross-process**, the
 //! F9 `scenario_harness` self-exec pattern. One engine per process -- the
@@ -23,6 +25,17 @@
 //!    pins the recorded file's byte layout: 13-byte header, 5-byte tics, a
 //!    16-bit turn payload on exactly the held tics (vanilla's 8-bit turn
 //!    encoding would drop the low byte), `DEMOMARKER` at the tail.
+//!
+//! The Boom roundtrip (F2-M3-T6) mirrors every step on the Boom tier: the
+//! record child boots `-complevel boom -record rtripb` (the disclosed
+//! arming decision -- the explicit complevel arms BOTH the writer and the
+//! session tier, before boot's `G_InitNew`), the playback child boots
+//! `-playdemo rtripb` with no complevel (the 202 header alone must route
+//! the Boom codec + tier + RNG), and the parent pins the 109-byte header
+//! byte-exactly, the 4-byte tics, the single `DEMOMARKER`, and the
+//! round-half-up turn bytes (`(angleturn+128)>>8`, boom g_game.c:1762 --
+//! a held tic's byte is 3 where the vanilla writer would emit 2). There is
+//! no Boom LMP oracle in-tree (annex R3): the roundtrip IS the oracle.
 //!
 //! Determinism: both children arm `singletics` before `doomgeneric_Create`,
 //! read the same shareware IWAD from a compile-time absolute path, and run
@@ -57,8 +70,23 @@ const KEY_HOLD_TICS: usize = 100;
 /// File stem of the demo (5 chars: safe under the 8-char lump-name base).
 const DEMO_STEM: &str = "rtrip";
 
+/// File stem of the Boom demo (F2-M3-T6; 6 chars, distinct from
+/// [`DEMO_STEM`] so the two parents never share a file).
+const BOOM_DEMO_STEM: &str = "rtripb";
+
 /// Longtics demo header byte (`DOOM_191_VERSION`).
 const DOOM_191_VERSION: u8 = 111;
+
+/// Boom 2.02 demo header byte (`VERSION`, boom version.h:33).
+const BOOM_VERSION: u8 = 202;
+
+/// Boom-format header length (version + signature + compat + gameplay +
+/// options + playeringame + pad; boom g_game.c:1886-1924).
+const BOOM_HEADER_LEN: usize = 109;
+
+/// The engine seed a fresh Boom-tier session runs with (and the recorded
+/// header's rngseed; `boom m_random.c:71`).
+const BOOM_RNG_SEED: u32 = 1993;
 
 /// Vanilla demo end marker.
 const DEMOMARKER: u8 = 0x80;
@@ -328,6 +356,114 @@ fn demo_roundtrip_playback_child()
 }
 
 // ---------------------------------------------------------------------------
+// Child role 3: boom record (F2-M3-T6)
+// ---------------------------------------------------------------------------
+
+/// Record `rtripb.lmp` in the Boom format: `-complevel boom` arms BOTH the
+/// writer and the session tier (the disclosed arming decision -- the tier
+/// is latched by `G_RecordDemo` before boot's `G_InitNew`, so map-setup RNG
+/// runs the per-class generator the playback side will run), `-record`
+/// starts the recording. Same drive script as the longtics child: 100 held
+/// `key_right` tics then neutral, flush through the engine's own
+/// `G_CheckDemoStatus` (writes the file, then the recording arm's `I_Error`
+/// exits -- no exit-status contract; the file plus the hash stream are the
+/// proof).
+#[test]
+fn demo_roundtrip_boom_record_child()
+{
+    if !role_matches("demo_roundtrip_boom_record_child") { return; }
+    let iwad = find_wad();
+    assert!(iwad.exists(), "boom record child: IWAD missing at {}", iwad.display());
+
+    let key_right = room::doom::doomkeys::KEY_RIGHTARROW;
+    // Held from recorded tic 1: the boot tic's input pump pops this before
+    // the first cmd build.
+    push_key(true, key_right);
+
+    boot_engine(iwad.to_str().expect("IWAD path UTF-8"), &["-complevel", "boom", "-record", BOOM_DEMO_STEM]);
+
+    //* By-value reads (see the longtics record child's note).
+    let (recording, lt) = unsafe { (std::ptr::addr_of!(demorecording).read(), std::ptr::addr_of!(longtics).read()) };
+    assert_eq!(recording, 1, "boom record child: -record must latch demorecording");
+    assert_eq!(lt, 0, "boom record child: Boom demos never run longtics");
+    assert_eq!(
+        room::doom::compat::live_complevel(),
+        room::doom::compat::Complevel::Boom,
+        "boom record child: -complevel boom must arm the session tier before the boot tic"
+    );
+    let options = room::doom::compat::demo::boom_options().expect("boom record child: the session options must be latched");
+    assert_eq!(options.rngseed, BOOM_RNG_SEED, "boom record child: the header will carry the engine seed");
+    assert_eq!(options.demo_insurance, 0, "boom record child: the session reseeded uninsured");
+
+    // Tic 1 ran inside the boot; `G_DoLoadLevel` cleared the input latches
+    // during its action drain, so re-push the hold for tic 2 onward.
+    push_key(true, key_right);
+    println!("{HASH_TAG} 1 {:016x}", room::doom::harness_hash::state_hash());
+
+    for tic in 2..=TOTAL_TICS
+    {
+        if tic == KEY_HOLD_TICS + 1 { push_key(false, key_right); }
+        tick_and_hash(tic);
+    }
+
+    // Flush: M_WriteFile("rtripb.lmp") happens inside, then I_Error exits.
+    println!("{RECORD_FLUSH_TAG}");
+    unsafe { room::doom::g_game::G_CheckDemoStatus(); }
+}
+
+// ---------------------------------------------------------------------------
+// Child role 4: boom playback (F2-M3-T6)
+// ---------------------------------------------------------------------------
+
+/// Replay `rtripb.lmp` through `-playdemo` with NO `-complevel`: detection
+/// must route the 202 header to the Boom codec and latch the Boom tier +
+/// the recorded options block (the 109-byte header carries rngseed /
+/// insurance / bobbing, which the RNG and `P_CalcHeight` consume). The
+/// child hashes every tic, then exits cleanly WITHOUT driving the marker
+/// tic -- the same deferred `-playdemo` end-of-demo use-after-scope shape
+/// the longtics child documents (upstream-inherited; reported, not fixed).
+/// The roundtrip's contract is the 300-tic state equality below, which the
+/// extra tic never influenced.
+#[test]
+fn demo_roundtrip_boom_playback_child()
+{
+    if !role_matches("demo_roundtrip_boom_playback_child") { return; }
+    let iwad = find_wad();
+    assert!(iwad.exists(), "boom playback child: IWAD missing at {}", iwad.display());
+
+    boot_engine(iwad.to_str().expect("IWAD path UTF-8"), &["-playdemo", BOOM_DEMO_STEM]);
+
+    //* By-value reads (see the longtics record child's note).
+    let (playing, lt) = unsafe { (std::ptr::addr_of!(demoplayback).read(), std::ptr::addr_of!(longtics).read()) };
+    assert_eq!(playing, 1, "boom playback child: the demo must be playing");
+    assert_eq!(lt, 0, "boom playback child: the 202 header must not latch longtics");
+    assert_eq!(
+        room::doom::compat::demo::explicit_format(),
+        None,
+        "boom playback child: no -complevel, detection must be header-driven"
+    );
+    assert_eq!(
+        room::doom::compat::live_complevel(),
+        room::doom::compat::Complevel::Boom,
+        "boom playback child: the 202 header must route the Boom tier"
+    );
+    let options = room::doom::compat::demo::boom_options().expect("boom playback child: the header options must be latched");
+    assert_eq!(options.rngseed, BOOM_RNG_SEED, "boom playback child: the header's rngseed must reach the RNG");
+    assert_eq!(options.demo_insurance, 0, "boom playback child: the header's insurance byte must roundtrip");
+    assert_eq!(options.player_bobbing, 1, "boom playback child: the header's bobbing byte must roundtrip");
+
+    println!("{HASH_TAG} 1 {:016x}", room::doom::harness_hash::state_hash());
+    for tic in 2..=TOTAL_TICS
+    {
+        tick_and_hash(tic);
+    }
+
+    // Stop before the DEMOMARKER tic (see the longtics playback child).
+    println!("{PLAYBACK_END_TAG}");
+    std::process::exit(0);
+}
+
+// ---------------------------------------------------------------------------
 // Parent coordinator
 // ---------------------------------------------------------------------------
 
@@ -465,7 +601,7 @@ fn assert_recorded_file(dir: &Path)
     );
 }
 
-fn compare_hashes(record: &[(usize, u64)], playback: &[(usize, u64)])
+fn compare_hashes(record: &[(usize, u64)], playback: &[(usize, u64)], what: &str)
 {
     assert_eq!(
         record.len(),
@@ -494,7 +630,7 @@ fn compare_hashes(record: &[(usize, u64)], playback: &[(usize, u64)])
         }
     }
     assert_eq!(mismatches, 0, "state hashes must match at every one of {TOTAL_TICS} tics");
-    eprintln!("[roundtrip] all {TOTAL_TICS} per-tic state hashes match (longtics roundtrip exact)");
+    eprintln!("[roundtrip] all {TOTAL_TICS} per-tic state hashes match ({what} exact)");
 }
 
 /// The parent: record in one fresh engine process, replay in another,
@@ -526,7 +662,118 @@ fn demo_roundtrip_longtics()
         "playback child must exit cleanly (engine end-of-demo path or the tagged fall-through)"
     );
 
-    compare_hashes(&record.hashes, &playback.hashes);
+    compare_hashes(&record.hashes, &playback.hashes, "longtics roundtrip");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Structural pins on the Boom-format recorded file (F2-M3-T6): the
+/// 109-byte header byte-exactly (202, signature, compat byte, the options
+/// block the session ran with, playeringame + pad), the exact
+/// 109 + 4*tics + 1 length, the single `DEMOMARKER` tail, and the
+/// round-half-up turn bytes: every held tic carries a nonzero turn byte
+/// that is NEVER the vanilla writer's truncation byte for the built turns
+/// (`key_right` builds -640/tic at full ramp; truncation `(-640)>>8` gives
+/// 0xFD -> decodes -768, while Boom's `(angleturn+128)>>8` gives 0xFE ->
+/// decodes -512) -- at least one tic must show the biased 0xFE, which is
+/// THE file-level proof of the Boom bias (boom g_game.c:1762).
+fn assert_boom_recorded_file(dir: &Path)
+{
+    let path = dir.join(format!("{BOOM_DEMO_STEM}.lmp"));
+    let bytes = std::fs::read(&path).unwrap_or_else(|e| panic!("recorded boom demo {}: {e}", path.display()));
+    assert_eq!(bytes[0], BOOM_VERSION, "recorded demo must carry the 202 Boom header");
+    assert_eq!(&bytes[1..7], &[0x1d, b'B', b'o', b'o', b'm', 0xe6], "the Boom signature must be written");
+    assert_eq!(bytes[7], 0, "the compatibility byte must be the cfg default (0 = Boom fixes)");
+    let expected_len = BOOM_HEADER_LEN + 4 * TOTAL_TICS + 1;
+    assert_eq!(
+        bytes.len(),
+        expected_len,
+        "recorded demo must be the 109-byte header + {TOTAL_TICS} four-byte tics + marker"
+    );
+    assert_eq!(bytes[bytes.len() - 1], DEMOMARKER, "recorded demo must end with a single DEMOMARKER");
+
+    // The options block (offsets 13..77): the engine-effective session
+    // values the record child ran with (see `session_boom_options`), the
+    // reserved zero at block offset 4, the big-endian rngseed, zero pad.
+    let options = &bytes[13..77];
+    assert_eq!(options[0], 0, "monsters_remember must carry the engine-effective 0");
+    assert_eq!(options[4], 0, "the reserved options byte must be zero");
+    assert_eq!(options[5], 1, "player_bobbing must carry the engine-effective 1");
+    assert_eq!(options[6], 0, "respawnparm must carry the session latch");
+    assert_eq!(options[7], 0, "fastparm must carry the session latch");
+    assert_eq!(options[8], 0, "nomonsters must carry the session latch");
+    assert_eq!(options[9], 0, "demo_insurance must carry the latched 0 (collapse shape)");
+    assert_eq!(&options[10..14], &BOOM_RNG_SEED.to_be_bytes(), "rngseed must be big-endian 1993");
+    assert!(options[14..].iter().all(|b| *b == 0), "the options pad must be zero");
+    assert_eq!(&bytes[77..81], &[1, 0, 0, 0], "playeringame must be single-player shaped");
+    assert!(bytes[81..109].iter().all(|b| *b == 0), "the MIN_MAXPLAYERS pad must be zero");
+
+    let mut turning = 0;
+    let mut biased = 0;
+    for t in 0..TOTAL_TICS
+    {
+        let base = BOOM_HEADER_LEN + 4 * t;
+        let (forward, side, turn, buttons) = (bytes[base], bytes[base + 1], bytes[base + 2], bytes[base + 3]);
+        if t < KEY_HOLD_TICS
+        {
+            assert!(turn != 0, "held tic {} must carry a turn byte", t + 1);
+            assert_ne!(
+                turn, 0xFD,
+                "held tic {} must NOT carry the vanilla truncation byte for the built turn",
+                t + 1
+            );
+            assert!(forward == 0 && side == 0 && buttons == 0, "held tic {} must carry turn only", t + 1);
+            if turn == 0xFE { biased += 1; }
+            turning += 1;
+        }
+        else
+        {
+            assert!(
+                forward == 0 && side == 0 && turn == 0 && buttons == 0,
+                "neutral tic {} must be all-zero",
+                t + 1
+            );
+        }
+    }
+    assert_eq!(turning, KEY_HOLD_TICS, "exactly the held tics may carry turn payload");
+    assert!(biased > 0, "at least one held tic must carry the round-half-up byte 0xFE (the +128 bias)");
+    eprintln!(
+        "[roundtrip] {BOOM_DEMO_STEM}.lmp: {} bytes, {turning} held tics turn ({biased} with the biased byte 0xFE)",
+        bytes.len()
+    );
+}
+
+/// The Boom-tier parent (F2-M3-T6, closing annex R3): record in one fresh
+/// engine process (`-complevel boom -record`), replay in another
+/// (`-playdemo`, header-driven detection), compare. No Boom LMP oracle
+/// exists in-tree -- this self-recorded roundtrip IS the tier's golden.
+#[test]
+fn demo_roundtrip_boom()
+{
+    let iwad = find_wad();
+    if !iwad.exists()
+    {
+        panic!(
+            "doom1.wad not found at {}; the test requires the shareware IWAD",
+            iwad.display()
+        );
+    }
+
+    let dir = std::env::temp_dir().join(format!("woom24-demo-roundtrip-boom-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("create the boom roundtrip temp dir");
+
+    let record = run_child("demo_roundtrip_boom_record_child", &dir);
+    assert!(!record.hashes.is_empty(), "boom record child produced no hash lines");
+    assert_boom_recorded_file(&dir);
+
+    let playback = run_child("demo_roundtrip_boom_playback_child", &dir);
+    assert!(
+        playback.status_success || playback.stdout.contains(PLAYBACK_END_TAG),
+        "boom playback child must exit cleanly (engine end-of-demo path or the tagged fall-through)"
+    );
+
+    compare_hashes(&record.hashes, &playback.hashes, "boom roundtrip");
 
     let _ = std::fs::remove_dir_all(&dir);
 }

@@ -221,6 +221,12 @@ const ALL_CLASSES: [PrClass; NUM_PR_CLASS] = [
 /// ported in F2-M3.
 const DEFAULT_RNG_SEED: u32 = 1993;
 
+/// The engine's Boom seed default, shared with the recording writer
+/// (F2-M3-T6): the value a fresh Boom-tier session reseeds from and the
+/// `rngseed` bytes a Boom recording writes -- one constant for both so a
+/// recorded header can never disagree with the seed the session used.
+pub(crate) fn default_rng_seed() -> u32 { DEFAULT_RNG_SEED }
+
 //* The per-class LCG states (`rng.seed`, `boom m_random.h:116-119`).
 //* Zero until the first `M_ClearRandom`, exactly like Boom's BSS image.
 static mut BOOM_SEED: [u32; NUM_PR_CLASS] = [0; NUM_PR_CLASS];

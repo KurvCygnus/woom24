@@ -1,9 +1,12 @@
 //! Demo I/O: recording (`record_demo`, `begin_recording`,
 //! `write_demo_ticcmd`), playback (`defered_play_demo`, `do_play_demo`,
 //! `read_demo_ticcmd`, `check_demo_status`) and benchmarking
-//! (`time_demo`), plus the version-code wrapper. The byte layout matches
-//! vanilla Doom exactly (4 bytes per tic non-longtics, 5 bytes longtics)
-//! so demos remain bit-compatible with the original DOS engine.
+//! (`time_demo`), plus the version-code wrapper. The vanilla byte layout
+//! matches vanilla Doom exactly (4 bytes per tic non-longtics, 5 bytes
+//! longtics) so demos remain bit-compatible with the original DOS engine;
+//! the Boom 2.02 layout (F2-M3-T6) is the 109-byte header + the same
+//! 4-byte tic stream with Boom's round-half-up turn-byte bias, armed by
+//! `-complevel boom -record`.
 //!
 //! All of it is demo-synchronization surface whole-body (F10 wave C3
 //! adjudication) -- this file IS the demo stream's reader and writer.
@@ -17,10 +20,11 @@
 use std::ffi::{CStr, c_char, c_int, c_uint, c_void};
 
 use crate::doom::compat::demo::{
-    clear_boom_demo_state, detect_outcome, explicit_format, latch_boom_demo_state, parse_boom_header,
-    strict_demo, DetectOutcome, DetectionPolicy, DemoFormat,
+    boom_bug_compat, clear_boom_demo_state, detect_outcome, explicit_format, latch_boom_demo_state,
+    parse_boom_header, strict_demo, BoomOptions, DetectOutcome, DetectionPolicy, DemoFormat,
+    BOOM_GAME_OPTION_SIZE, BOOM_PLAYERS_TOTAL, BOOM_SIGNATURE, BOOM_VERSION,
 };
-use crate::doom::compat::{set_live_complevel, Complevel};
+use crate::doom::compat::{live_complevel, set_live_complevel, Complevel};
 use crate::doom::crt::{c_printf3, c_snprintf1, c_snprintf2};
 use crate::doom::d_main::{fastparm, nomonsters, respawnparm, D_AdvanceDemo};
 use crate::doom::d_player::{TiccmdT, MAXPLAYERS};
@@ -206,7 +210,25 @@ pub unsafe extern "C" fn write_demo_ticcmd(cmd: *mut TiccmdT)
     }
     else
     {
-        *demo_p = (cmd.angleturn >> 8) as byte;
+        //* The turn byte: vanilla truncates (`cmd->angleturn >> 8`, the
+        //* writer shape this body moved from); the Boom writer
+        //* round-half-ups (`(cmd->angleturn+128)>>8`, boom g_game.c:1762).
+        //* The bytes differ exactly for non-multiples of 256 (+640: Boom
+        //* 3 -> decodes 768, vanilla 2 -> 512) and agree elsewhere. Keyed
+        //* on the live tier: a vanilla recording runs Vanilla here, so
+        //* the vanilla bytes are untouched; only the `-complevel boom
+        //* -record` session (tier armed by `record_demo`) lands in the
+        //* biased arm. The read-back below then feeds the ROUNDED value
+        //* to the sim -- Boom-faithful, no residual carry (Boom has no
+        //* `lowres_turn`).
+        if live_complevel() == Complevel::Boom
+        {
+            *demo_p = ((i32::from(cmd.angleturn) + 128) >> 8) as byte;
+        }
+        else
+        {
+            *demo_p = (cmd.angleturn >> 8) as byte;
+        }
         demo_p = demo_p.add(1);
     }
 
@@ -240,6 +262,17 @@ pub unsafe extern "C" fn write_demo_ticcmd(cmd: *mut TiccmdT)
 /// by appending `.lmp`, and sets `demorecording = 1`. `usergame` is cleared
 /// so save/load menus are disabled during recording.
 ///
+/// F2-M3-T6 arming (disclosed): an explicit `-complevel boom` turns
+/// `-record` into a Boom-format recording and arms the Boom tier for the
+/// whole session -- the dsda shape, where the complevel selects the
+/// recording format (`dsda g_game.c:3429-3446`) and the engine is Boom
+/// from process start. The latch runs HERE, before boot's `G_InitNew`, so
+/// the recorded session's map-setup RNG draws go through the same per-class
+/// generator the playback session will run after detecting the 202 header;
+/// latching any later would desync the roundtrip at setup. Plain `-record`
+/// (no Boom selection) keeps the Vanilla tier and the byte-identical
+/// vanilla writer.
+///
 /// # Safety
 /// `name` must be a valid NUL-terminated C string. The C symbol is pinned
 /// (`G_RecordDemo`) so the wasm export set stays byte-identical.
@@ -248,6 +281,16 @@ pub unsafe extern "C" fn write_demo_ticcmd(cmd: *mut TiccmdT)
 pub unsafe extern "C" fn record_demo(name: *mut c_char)
 {
     usergame = 0;
+
+    // The compatibility byte a recording writes is the cfg default
+    // (`boom m_misc.c:198-199`, 0 = Boom fixes); the session options are
+    // the engine-effective values `session_boom_options` documents.
+    if explicit_format() == Some(DemoFormat::Boom)
+    {
+        latch_boom_demo_state(false, session_boom_options());
+        set_live_complevel(Complevel::Boom);
+    }
+
     let name_len = libc::strlen(name);
     let demoname_size = name_len + 5;
     demoname = Z_Malloc(demoname_size as c_int, PU_STATIC, std::ptr::null_mut()) as *mut c_char;
@@ -289,6 +332,13 @@ pub unsafe extern "C" fn vanilla_version_code() -> c_int { super::dtmc::vanilla_
 /// `DOOM_191_VERSION` marker and disables [`lowres_turn`], so each tic
 /// stores `angleturn` in 2 bytes instead of 1.
 ///
+/// F2-M3-T6: keyed on the Boom tier being LIVE at recording start
+/// (`record_demo` armed it from the explicit `-complevel boom`), the
+/// 109-byte Boom-format header is written instead ([`begin_recording_boom`]
+/// -- which also clears `longtics`, since Boom demos never run longtics).
+/// Plain `-record` sees the Vanilla tier and takes the vanilla path below,
+/// byte-identical to the pre-M3 writer.
+///
 /// # Safety
 /// Mutates `longtics`, `lowres_turn`, the demo cursor and the demo buffer.
 /// The C symbol is pinned (`G_BeginRecording`) so the wasm export set
@@ -298,6 +348,12 @@ pub unsafe extern "C" fn vanilla_version_code() -> c_int { super::dtmc::vanilla_
 pub unsafe extern "C" fn begin_recording()
 {
     use crate::doom::c_ffi::DOOM_191_VERSION;
+
+    if live_complevel() == Complevel::Boom
+    {
+        begin_recording_boom();
+        return;
+    }
 
     longtics = (M_CheckParm(c"-longtics".as_ptr().cast_mut()) != 0) as boolean;
     lowres_turn = (longtics == 0) as boolean;
@@ -328,6 +384,124 @@ pub unsafe extern "C" fn begin_recording()
     for i in 0..MAXPLAYERS
     {
         *demo_p = playeringame[i] as byte;
+        demo_p = demo_p.add(1);
+    }
+}
+
+/// The Boom-format recording-session options block (the writer half of
+/// `G_WriteOptions`, `boom g_game.c:1803-1842`): the values the recorded
+/// session actually runs with -- the engine's effective behavior is the
+/// truth a recorded header must carry, not Boom's cfg defaults. Our Boom
+/// tier keeps vanilla-exact answers for every option this engine does not
+/// implement, so those bytes are 0: `monsters_remember` (targets drop on
+/// death, the vanilla AI), `variable_friction` (fixed `ORIG_FRICTION`, the
+/// T_Friction deferment window), `weapon_recoil` / `allow_pushers` (no
+/// port at any tier). `demo_insurance` is the latched setting (0): Boom's
+/// insurance-on-for-recording cfg semantics (`d_main.c:1633`, cfg default
+/// 2) are the annex §6 OUT list, and writing the value the session actually
+/// reseeded with keeps record and playback symmetric (the boot-order note
+/// on [`record_demo`]). `player_bobbing` is 1 (the engine bobs, the same
+/// answer `P_CalcHeight`'s `None` arm gives); `respawnparm` /
+/// `fastparm` / `nomonsters` are the live session latches; `rngseed` is
+/// the engine seed every reseed ran with.
+///
+/// # Safety
+/// Reads the `d_main` session latches (`respawnparm` / `fastparm` /
+/// `nomonsters`); both callers run inside the boot-driven record path,
+/// after the parm pass initialized them.
+unsafe fn session_boom_options() -> BoomOptions
+{
+    BoomOptions
+    {
+        monsters_remember: 0,
+        variable_friction: 0,
+        weapon_recoil: 0,
+        allow_pushers: 0,
+        player_bobbing: 1,
+        respawnparm: respawnparm as u8,
+        fastparm: fastparm as u8,
+        nomonsters: nomonsters as u8,
+        demo_insurance: 0,
+        rngseed: crate::doom::m_random::boom::default_rng_seed(),
+    }
+}
+
+/// Write the Boom-format demo header at the start of the demo buffer
+/// (F2-M3-T6, the writer mirror of [`read_boom_header_fields`] /
+/// `G_BeginRecording`, `boom g_game.c:1886-1924`): version 202, the
+/// 6-byte signature, the compatibility byte (the session's
+/// `boom_bug_compat`, cfg default 0), the five gameplay bytes, the
+/// 64-byte options block ([`session_boom_options`]), the four
+/// playeringame bytes and the 28-byte `MIN_MAXPLAYERS` pad -- 109 bytes,
+/// then the continuous 4-byte tic stream ([`write_demo_ticcmd`] with the
+/// Boom turn-byte bias) ending in the single `DEMOMARKER`.
+///
+/// Boom demos never run longtics and never build-time quantize turns:
+/// `longtics` is cleared unconditionally (a stray `-longtics` parm is
+/// ignored -- `dsda g_game.c:3365`) and `lowres_turn` is cleared -- full
+/// 16-bit turns are built, and the writer's round-half-up bias IS the
+/// quantization (`boom g_game.c:1762`).
+///
+/// # Safety
+/// Mutates `longtics`, `lowres_turn`, the demo cursor and the demo
+/// buffer; the caller guarantees the recording buffer (>= 109 bytes).
+unsafe fn begin_recording_boom()
+{
+    longtics = 0;
+    lowres_turn = 0;
+
+    demo_p = demobuffer;
+
+    *demo_p = BOOM_VERSION as byte;
+    demo_p = demo_p.add(1);
+    for b in BOOM_SIGNATURE
+    {
+        *demo_p = b as byte;
+        demo_p = demo_p.add(1);
+    }
+    *demo_p = boom_bug_compat() as byte;
+    demo_p = demo_p.add(1);
+    *demo_p = gameskill as byte;
+    demo_p = demo_p.add(1);
+    *demo_p = gameepisode as byte;
+    demo_p = demo_p.add(1);
+    *demo_p = gamemap as byte;
+    demo_p = demo_p.add(1);
+    *demo_p = deathmatch as byte;
+    demo_p = demo_p.add(1);
+    *demo_p = consoleplayer as byte;
+    demo_p = demo_p.add(1);
+
+    // The 64-byte options block (offsets 13..77): the fixed flag order,
+    // the reserved zero at offset 4 both sides skip, the big-endian
+    // rngseed, zero padding (`boom g_game.c:1835-1836`).
+    let options = session_boom_options();
+    let mut block = [0u8; BOOM_GAME_OPTION_SIZE];
+    block[0] = options.monsters_remember;
+    block[1] = options.variable_friction;
+    block[2] = options.weapon_recoil;
+    block[3] = options.allow_pushers;
+    block[4] = 0;
+    block[5] = options.player_bobbing;
+    block[6] = options.respawnparm;
+    block[7] = options.fastparm;
+    block[8] = options.nomonsters;
+    block[9] = options.demo_insurance;
+    block[10..14].copy_from_slice(&options.rngseed.to_be_bytes());
+    for b in block
+    {
+        *demo_p = b as byte;
+        demo_p = demo_p.add(1);
+    }
+
+    for i in 0..MAXPLAYERS
+    {
+        *demo_p = playeringame[i] as byte;
+        demo_p = demo_p.add(1);
+    }
+    for _ in MAXPLAYERS..BOOM_PLAYERS_TOTAL
+    {
+        *demo_p = 0;
         demo_p = demo_p.add(1);
     }
 }

@@ -46,6 +46,16 @@ const LONGTICS_TIC: usize = 5;
 //* There are no per-level blocks: the codec consumes the header and the
 //* existing vanilla read loop feeds from there unchanged.
 
+/// The version byte a Boom 2.02 recording writes (`VERSION`,
+/// `reference/boom/src/version.h:33`). 200/201 headers parse through the
+/// same codec on read; only 202 is ever produced here.
+pub const BOOM_VERSION: u8 = 202;
+
+/// The signature bytes after the version byte (`G_BeginRecording`,
+/// `boom g_game.c:1895-1900`). Skipped, never verified on read
+/// (`boom g_game.c:1992`), but a recording writes the real bytes.
+pub const BOOM_SIGNATURE: [u8; 6] = [0x1d, b'B', b'o', b'o', b'm', 0xe6];
+
 /// The Boom-format header length (see the section comment above).
 pub const BOOM_HEADER_LEN: usize = 109;
 
@@ -62,7 +72,7 @@ const BOOM_VERSION_RANGE: std::ops::RangeInclusive<c_int> = 200..=202;
 /// The playeringame block + zero pad the header always carries: 4 slots
 /// read (`MAXPLAYERS`), 32 total stored (`MIN_MAXPLAYERS`,
 /// `boom g_game.c:2015-2017`).
-const BOOM_PLAYERS_TOTAL: usize = 32;
+pub const BOOM_PLAYERS_TOTAL: usize = 32;
 
 /// The Boom options block (`GAME_OPTION_SIZE`, `boom g_game.h:39`):
 /// the gameplay options a Boom-format demo carries for the session
@@ -163,7 +173,7 @@ pub fn parse_boom_header(demo: &[u8]) -> Option<BoomHeader>
 }
 
 /// `GAME_OPTION_SIZE` (`boom g_game.h:39`).
-const BOOM_GAME_OPTION_SIZE: usize = 64;
+pub const BOOM_GAME_OPTION_SIZE: usize = 64;
 
 /// Decode the 64-byte options block (offsets 13..77 of the demo):
 /// `G_ReadOptions`'s fixed byte order (`boom g_game.c:1846-1884`).

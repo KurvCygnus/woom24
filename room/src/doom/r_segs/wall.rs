@@ -216,24 +216,6 @@ pub unsafe extern "C" fn store_wall_range(start: c_int, stop: c_int) {
         }
     }
 
-    // killough 1/6/98, 2/1/98: remove the limit on openings (boom
-    // r_segs.c:435-470). The scratch buffer doubles on demand so the
-    // whole call's handouts fit, and the pointers already stored in
-    // committed drawsegs are shifted by the realloc delta (the
-    // jff 8/9/98 ZDoom borrow; see grow_openings). Vanilla has no check
-    // here at all -- the arm is Boom-only.
-    if crate::doom::compat::queries::enabled(crate::doom::compat::features::Feature::LimitRemoval)
-    {
-        let pos = lastopening
-            .offset_from(crate::doom::r_plane::visplane::openings_pool_base())
-            as usize;
-        let need = (rw_stopx - start) as usize * 4 + pos;
-        if need > crate::doom::r_plane::visplane::openings_pool_cap()
-        {
-            crate::doom::r_plane::visplane::grow_openings(need);
-        }
-    }
-
     sidedef = (*curline).sidedef;
     linedef = (*curline).linedef;
 
@@ -254,6 +236,33 @@ pub unsafe extern "C" fn store_wall_range(start: c_int, stop: c_int) {
     (*ds_p).x2 = stop;
     (*ds_p).curline = curline;
     rw_stopx = stop + 1;
+
+    // killough 1/6/98, 2/1/98: remove the limit on openings (boom
+    // r_segs.c:435-470). The scratch buffer doubles on demand so the
+    // whole call's handouts fit, and the pointers already stored in
+    // committed drawsegs are shifted by the realloc delta (the
+    // jff 8/9/98 ZDoom borrow; see grow_openings). Vanilla has no check
+    // here at all -- the arm is Boom-only.
+    //
+    // ! Placement is load-bearing and follows the Boom reference exactly
+    // ! (rw_stopx = stop+1 at boom r_segs.c:448, the check at :450-455):
+    // ! the arithmetic reads the JUST-ASSIGNED rw_stopx. Read at the top
+    // ! of the function (the pre-T6 placement), rw_stopx still held the
+    // ! previous seg's stop, `(rw_stopx - start)` went negative for
+    // ! right-to-left seg starts and the `as usize * 4` overflowed --
+    // ! found by the F2-M3-T6 Boom roundtrip golden, first real render
+    // ! at the Boom tier.
+    if crate::doom::compat::queries::enabled(crate::doom::compat::features::Feature::LimitRemoval)
+    {
+        let pos = lastopening
+            .offset_from(crate::doom::r_plane::visplane::openings_pool_base())
+            as usize;
+        let need = (rw_stopx - start) as usize * 4 + pos;
+        if need > crate::doom::r_plane::visplane::openings_pool_cap()
+        {
+            crate::doom::r_plane::visplane::grow_openings(need);
+        }
+    }
 
     (*ds_p).scale1 = rw_scale;
     rw_scale = R_ScaleFromGlobalAngle(viewangle.wrapping_add(xtoviewangle[start as usize]));
