@@ -135,7 +135,77 @@ pub fn run(profile: &BootProfile) -> Result<(), String>
     //* contract guarantee).
     CREATED.set(true);
     unsafe { room::doom::doomgeneric::doomgeneric_Create(argc, argv); }
+    //* F1 M3: the page URL's video settings land on the freshly booted
+    //* engine, before any frame renders. wasm-only: the host test path has
+    //* no DOM window to read a query from.
+    #[cfg(target_arch = "wasm32")]
+    apply_url_video_config();
     Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// Boot video config from the URL query (F1 M3)
+// ---------------------------------------------------------------------------
+
+/// The boot video settings a URL query string selects (F1 M3).
+///
+/// Recognized keys: `aspect=wide|vanilla`, `fov=60..=120`. Every absent,
+/// malformed, or out-of-range value maps to `None` = "keep the engine
+/// default for that knob" (the plan's malformed-to-defaults contract);
+/// unknown keys are ignored and a repeated key's last occurrence wins.
+/// Query values here are plain words and integers — no percent-decoding.
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))] // ! wasm-only caller; host builds reach it through the tests below
+fn parse_video_query(query: &str) -> (Option<room::doom::video_cfg::AspectMode>, Option<u32>)
+{
+    let mut aspect = None;
+    let mut fov = None;
+    let body = query.strip_prefix('?').unwrap_or(query);
+    for pair in body.split('&')
+    {
+        let Some((key, value)) = pair.split_once('=') else { continue; };
+        match key
+        {
+            "aspect" =>
+            {
+                aspect = match value
+                {
+                    "wide" => Some(room::doom::video_cfg::AspectMode::Wide),
+                    "vanilla" => Some(room::doom::video_cfg::AspectMode::VanillaStretch),
+                    _ => None,
+                };
+            }
+            "fov" => { fov = value.parse::<u32>().ok().filter(|n| (60..=120).contains(n)); }
+            _ => {}
+        }
+    }
+    (aspect, fov)
+}
+
+/// Applies the URL query's video settings to the just-booted engine (F1 M3).
+/// Runs exactly once per real boot, right after `doomgeneric_Create` returns
+/// and before the first rendered frame — both entries converge here, so the
+/// launcher mode and the standard entry honor the same query. With no video
+/// keys present the engine defaults already live and nothing is applied.
+#[cfg(target_arch = "wasm32")]
+fn apply_url_video_config()
+{
+    let Some(window) = web_sys::window() else { return; };
+    let Ok(search) = window.location().search() else { return; };
+    let (aspect, fov) = parse_video_query(&search);
+    if aspect.is_none() && fov.is_none()
+    {
+        return;
+    }
+    let cfg = room::doom::video_cfg::VideoConfig::new(
+        room::doom::video_cfg::screen_width() as u32,
+        room::doom::video_cfg::screen_height() as u32,
+        aspect.unwrap_or(room::doom::video_cfg::AspectMode::VanillaStretch),
+        fov.unwrap_or(room::doom::video_cfg::live_fov()),
+    );
+    if let Err(e) = room::doom::video_cfg::apply(cfg)
+    {
+        log::warn!("URL video config rejected, keeping defaults: {e}");
+    }
 }
 
 /// Second start call after a boot: report and refuse. wasm-bindgen imported
@@ -153,6 +223,54 @@ fn report_double_start()
 mod tests
 {
     use super::*;
+    use room::doom::video_cfg::AspectMode;
+
+    #[test]
+    fn video_query_parses_aspect_and_fov()
+    {
+        assert_eq!(parse_video_query("?aspect=wide&fov=100"), (Some(AspectMode::Wide), Some(100)));
+        assert_eq!(
+            parse_video_query("?aspect=vanilla"),
+            (Some(AspectMode::VanillaStretch), None)
+        );
+        assert_eq!(parse_video_query("?fov=61"), (None, Some(61)));
+    }
+
+    #[test]
+    fn video_query_absent_or_malformed_falls_back_per_key()
+    {
+        // No video keys at all (the plain-boot shape): nothing requested.
+        assert_eq!(parse_video_query(""), (None, None));
+        assert_eq!(parse_video_query("?"), (None, None));
+        // Unknown keys are ignored; malformed values fall back per key.
+        assert_eq!(parse_video_query("?wad=doom.wad"), (None, None));
+        assert_eq!(parse_video_query("?aspect=square&x=1"), (None, None));
+        assert_eq!(parse_video_query("?fov=abc"), (None, None));
+        // Key without '=' and a bare value: ignored, never a panic.
+        assert_eq!(parse_video_query("?aspect&fov"), (None, None));
+        assert_eq!(parse_video_query("aspect=wide"), (Some(AspectMode::Wide), None));
+    }
+
+    #[test]
+    fn video_query_fov_range_boundaries()
+    {
+        assert_eq!(parse_video_query("?fov=60"), (None, Some(60)));
+        assert_eq!(parse_video_query("?fov=120"), (None, Some(120)));
+        assert_eq!(parse_video_query("?fov=59"), (None, None));
+        assert_eq!(parse_video_query("?fov=121"), (None, None));
+        // Negative or fractional values never parse as u32.
+        assert_eq!(parse_video_query("?fov=-90"), (None, None));
+        assert_eq!(parse_video_query("?fov=90.5"), (None, None));
+    }
+
+    #[test]
+    fn video_query_last_duplicate_key_wins()
+    {
+        assert_eq!(
+            parse_video_query("?aspect=wide&aspect=vanilla&fov=100&fov=110"),
+            (Some(AspectMode::VanillaStretch), Some(110))
+        );
+    }
 
     fn argv_names(args: &[CString]) -> Vec<String>
     {

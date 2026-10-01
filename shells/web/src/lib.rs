@@ -167,6 +167,37 @@ pub fn woom24_probe_set_clock_armed(on: u32, initial_ms: f64)
     clock::probe_set_armed(on != 0, initial_ms);
 }
 
+/// Live video setter for JS hosts (F1 M3): switches the aspect mode and the
+/// 4:3-equivalent horizontal FOV on the running engine (boot-then-call
+/// contract, same as every other export — `video_cfg::apply` owns the
+/// reconfiguration). The raster dimensions stay whatever the engine currently
+/// runs. The URL query (`?aspect=wide&fov=N`, parsed once per boot in
+/// `init_pipeline`) routes through the same door.
+///
+/// # Errors
+/// `aspect` must be `"wide"` or `"vanilla"`; the FOV must validate in
+/// `60..=120` and `apply` may reject a reconfiguration (e.g. allocation
+/// failure). Every failure returns the engine's message — never a panic.
+#[wasm_bindgen]
+pub fn woom24_set_video(aspect: &str, fov: u32) -> Result<(), JsValue>
+{
+    let aspect = match aspect
+    {
+        "wide" => room::doom::video_cfg::AspectMode::Wide,
+        "vanilla" => room::doom::video_cfg::AspectMode::VanillaStretch,
+        _ => return Err(JsValue::from_str("aspect must be wide|vanilla")),
+    };
+    room::doom::video_cfg::apply(
+        room::doom::video_cfg::VideoConfig::new(
+            room::doom::video_cfg::screen_width() as u32,
+            room::doom::video_cfg::screen_height() as u32,
+            aspect,
+            fov,
+        ),
+    )
+    .map_err(|e| JsValue::from_str(&e))
+}
+
 //? F1 M2 diagnostic (same strip-together family as the other probes): drives
 //? the video_cfg reconfiguration mid-game so the resolution-switch smoke can
 //? run from the console. Not part of the two-entry contract; the F7 settings

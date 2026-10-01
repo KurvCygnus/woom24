@@ -19,6 +19,13 @@
 //! A DOOM WAD file (`doom1.wad`, `doom.wad`, `doom2.wad`, etc.) must be
 //! provided.
 //!
+//! Shell-owned video flags (F1 M3): `-aspect wide|vanilla` and `-fov N`
+//! (60..=120, 4:3-equivalent horizontal degrees) are parsed by the shell and
+//! applied to the freshly booted engine before the first rendered frame.
+//! They stay in the forwarded argv too, where they are inert (the engine
+//! never looks them up). Malformed or out-of-range values fall back to the
+//! engine defaults — never a panic.
+//!
 //! ## Architecture
 //!
 //! ```text
@@ -84,6 +91,11 @@ struct App {
     /// `doomgeneric_Create` as `argv`.
     argv: Vec<*mut c_char>,
 
+    /// Shell-owned video flags parsed from argv (F1 M3: `-aspect`,
+    /// `-fov`); applied to the freshly booted engine before the first
+    /// rendered frame.
+    video: VideoOverride,
+
     /// `true` after `doomgeneric_Create` has returned and the first tick
     /// has been executed, so that subsequent `about_to_wait` calls use
     /// `doomgeneric_Tick` instead.
@@ -103,25 +115,119 @@ struct App {
 /// threads), so the non-`Send` raw pointers are fine.
 unsafe impl Send for App {}
 
+// ---------------------------------------------------------------------------
+// Shell-owned video flags (F1 M3)
+// ---------------------------------------------------------------------------
+
+/// Shell-level video override parsed from argv (`-aspect wide|vanilla`,
+/// `-fov N`). A `None` field keeps the engine's default for that knob.
+struct VideoOverride
+{
+    aspect: Option<room::doom::video_cfg::AspectMode>,
+    fov: Option<u32>,
+}
+
+impl VideoOverride
+{
+    /// Whether any override was requested at all (worth an apply after boot).
+    fn is_present(&self) -> bool { self.aspect.is_some() || self.fov.is_some() }
+}
+
+/// Scans argv for the shell-owned video flags. Values are consumed per flag
+/// and validated on the spot: a malformed or out-of-range value falls back to
+/// the engine default for that knob (the plan's malformed-to-defaults
+/// contract), and a trailing flag without a value is ignored cleanly.
+fn parse_video_override(args: &[String]) -> VideoOverride
+{
+    let mut out = VideoOverride
+    {
+        aspect: None,
+        fov: None,
+    };
+    let mut i = 0;
+    while i < args.len()
+    {
+        match args[i].as_str()
+        {
+            "-aspect" =>
+            {
+                if let Some(v) = args.get(i + 1)
+                {
+                    out.aspect = match v.as_str()
+                    {
+                        "wide" => Some(room::doom::video_cfg::AspectMode::Wide),
+                        "vanilla" => Some(room::doom::video_cfg::AspectMode::VanillaStretch),
+                        _ => None,
+                    };
+                }
+                i += 2;
+            }
+            "-fov" =>
+            {
+                if let Some(v) = args.get(i + 1)
+                {
+                    out.fov = v.parse::<u32>().ok().filter(|n| (60..=120).contains(n));
+                }
+                i += 2;
+            }
+            _ => i += 1,
+        }
+    }
+    out
+}
+
 /// Constructor and helpers for [`App`].
 impl App {
     /// Build an `App` from the OS command-line arguments.
     ///
     /// Arguments are converted to null-terminated C strings, and a parallel
     /// `argv` array of raw pointers is built.
-    fn new() -> Self {
-        let args: Vec<CString> = std::env::args()
-            .map(|a| CString::new(a).expect("argument contained null byte"))
+    fn new() -> Self
+    {
+        let args: Vec<String> = std::env::args().collect();
+
+        let cstrings: Vec<CString> = args
+            .iter()
+            .map(|a| CString::new(a.as_str()).expect("argument contained null byte"))
             .collect();
 
-        let mut argv: Vec<*mut c_char> = args.iter().map(|s| s.as_ptr() as *mut c_char).collect();
+        let mut argv: Vec<*mut c_char> = cstrings
+            .iter()
+            .map(|s| s.as_ptr() as *mut c_char)
+            .collect();
         // The C standard requires `argv[argc]` to be a null pointer.
         argv.push(std::ptr::null_mut());
 
-        Self {
-            args,
+        Self
+        {
+            args: cstrings,
             argv,
+            video: parse_video_override(&args),
             doom_initialized: false,
+        }
+    }
+
+    /// Applies the parsed `-fov`/`-aspect` override to the just-booted engine
+    /// (F1 M3), before the first rendered frame. The raster dimensions stay
+    /// the engine's boot defaults; only the aspect mode and the FOV are
+    /// shell-selectable here. A rejected reconfiguration keeps the defaults
+    /// (logged, never fatal).
+    fn apply_boot_video_override(&self)
+    {
+        if !self.video.is_present()
+        {
+            return;
+        }
+        let base = room::doom::video_cfg::current();
+        let cfg = room::doom::video_cfg::VideoConfig::new(
+            base.width,
+            base.height,
+            self.video.aspect.unwrap_or(base.aspect),
+            self.video.fov.unwrap_or(base.fov),
+        );
+        if let Err(e) = room::doom::video_cfg::apply(cfg)
+        {
+            log::error!("video config rejected, keeping defaults: {e}");
         }
     }
 }
@@ -239,6 +345,9 @@ impl ApplicationHandler for App {
                 room::doom::doomgeneric::doomgeneric_Create(argc, self.argv.as_mut_ptr());
             }
             self.doom_initialized = true;
+            // F1 M3: the shell-owned `-aspect`/`-fov` flags land on the
+            // freshly booted engine before any frame renders.
+            self.apply_boot_video_override();
         }
         else
         {
@@ -301,5 +410,100 @@ fn main()
     {
         log::error!("Event loop error: {e}");
         std::process::exit(1);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Tests — the argv video-flag parser (pure; no window/event loop involved)
+// ---------------------------------------------------------------------------
+
+#[cfg(test)]
+mod tests
+{
+    use super::*;
+
+    fn args(list: &[&str]) -> Vec<String>
+    {
+        list.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn video_override_parses_both_flags()
+    {
+        let o = parse_video_override(&args(&[
+            "room",
+            "-iwad",
+            "doom1.wad",
+            "-aspect",
+            "wide",
+            "-fov",
+            "100",
+        ]));
+        assert_eq!(o.aspect, Some(room::doom::video_cfg::AspectMode::Wide));
+        assert_eq!(o.fov, Some(100));
+        assert!(o.is_present());
+    }
+
+    #[test]
+    fn video_override_absent_flags_keep_defaults()
+    {
+        let o = parse_video_override(&args(&["room", "-iwad", "doom1.wad"]));
+        assert_eq!(o.aspect, None);
+        assert_eq!(o.fov, None);
+        assert!(!o.is_present(), "no override: the boot apply must be skipped");
+    }
+
+    #[test]
+    fn video_override_malformed_values_fall_back_per_flag()
+    {
+        let o = parse_video_override(&args(&["-aspect", "square", "-fov", "999", "-iwad", "d.wad"]));
+        assert_eq!(o.aspect, None);
+        assert_eq!(o.fov, None);
+        assert!(!o.is_present());
+    }
+
+    #[test]
+    fn video_override_fov_range_boundaries()
+    {
+        assert_eq!(parse_video_override(&args(&["-fov", "60"])).fov, Some(60));
+        assert_eq!(parse_video_override(&args(&["-fov", "120"])).fov, Some(120));
+        assert_eq!(parse_video_override(&args(&["-fov", "59"])).fov, None);
+        assert_eq!(parse_video_override(&args(&["-fov", "121"])).fov, None);
+        // Negative and fractional values never parse as u32.
+        assert_eq!(parse_video_override(&args(&["-fov", "-90"])).fov, None);
+        assert_eq!(parse_video_override(&args(&["-fov", "90.5"])).fov, None);
+    }
+
+    #[test]
+    fn video_override_aspect_vanilla_is_explicit()
+    {
+        let o = parse_video_override(&args(&["-aspect", "vanilla"]));
+        assert_eq!(
+            o.aspect,
+            Some(room::doom::video_cfg::AspectMode::VanillaStretch)
+        );
+        assert!(o.is_present(), "explicit vanilla still goes through apply");
+    }
+
+    #[test]
+    fn video_override_trailing_flag_without_value_is_ignored()
+    {
+        let o = parse_video_override(&args(&["room", "-fov"]));
+        assert_eq!(o.fov, None);
+        assert!(!o.is_present());
+        let o = parse_video_override(&args(&["room", "-aspect"]));
+        assert_eq!(o.aspect, None);
+        assert!(!o.is_present());
+    }
+
+    #[test]
+    fn video_override_last_flag_wins()
+    {
+        let o = parse_video_override(&args(&["-fov", "60", "-fov", "110", "-aspect", "wide", "-aspect", "vanilla"]));
+        assert_eq!(o.fov, Some(110));
+        assert_eq!(
+            o.aspect,
+            Some(room::doom::video_cfg::AspectMode::VanillaStretch)
+        );
     }
 }
