@@ -16,7 +16,7 @@ use crate::doom::tables::{self, ANG90, ANGLETOFINESHIFT, FINEMASK};
 
 use super::state::{
     basexscale, baseyscale, ceilingclip, cachedheight, finecosine, floorclip, lastopening,
-    lastvisplane, openings, visplane_t, visplanes, MAXVISPLANES,
+    lastvisplane, openings, visplane_t, visplanes,
 };
 
 /// Initialises the plane renderer at game startup.
@@ -122,7 +122,7 @@ pub extern "C" fn find_plane(
         // Need a new visplane
         if (lastvisplane as usize - std::ptr::addr_of!(visplanes[0]) as usize)
             / std::mem::size_of::<visplane_t>()
-            >= MAXVISPLANES
+            >= crate::doom::compat::limits::max_visplanes()
         {
             // Would call I_Error — for now just return null
             return ptr::null_mut();

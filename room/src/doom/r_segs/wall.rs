@@ -28,7 +28,7 @@ use crate::doom::tables::{self, ANG180, ANG90, ANGLETOFINESHIFT};
 use super::state::{
     bottomfrac, bottomstep, bottomtexture, FINEMASK, HEIGHTBITS, HEIGHTUNIT, LIGHTLEVELS,
     LIGHTSCALESHIFT, LIGHTSEGSHIFT, markceiling, markfloor, maskedtexture, maskedtexturecol,
-    MAXDRAWSEGS, MAXLIGHTSCALE, midtexture, pixhigh, pixhighstep, pixlow, pixlowstep,
+    MAXLIGHTSCALE, midtexture, pixhigh, pixhighstep, pixlow, pixlowstep,
     rw_bottomtexturemid, rw_centerangle, rw_distance, rw_midtexturemid, rw_normalangle, rw_angle1,
     rw_offset, rw_scale, rw_scalestep, rw_stopx, rw_toptexturemid, rw_x, segtextured, SIL_BOTH,
     SIL_BOTTOM, SIL_TOP, toptexture, topfrac, topstep, walllights, worldbottom, worldhigh, worldlow,
@@ -192,7 +192,9 @@ unsafe fn render_seg_loop() {
 #[doc(alias = "R_StoreWallRange")]
 #[export_name = "R_StoreWallRange"]
 pub unsafe extern "C" fn store_wall_range(start: c_int, stop: c_int) {
-    if ds_p == std::ptr::addr_of_mut!(drawsegs[0]).add(MAXDRAWSEGS) { return; }
+    // The logical cap reads the compat::limits query (F2-M2); the pool
+    // array itself keeps r_bsp's `MAXDRAWSEGS` const for sizing.
+    if ds_p == std::ptr::addr_of_mut!(drawsegs[0]).add(crate::doom::compat::limits::max_drawsegs()) { return; }
 
     #[cfg(feature = "rangecheck")]
     {

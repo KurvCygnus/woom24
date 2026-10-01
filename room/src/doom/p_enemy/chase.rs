@@ -222,7 +222,7 @@ pub unsafe extern "C" fn move_step(actor: *mut mobj_t) -> Boolean
             if c2rust_fresh0 == 0 { break; }
             //? Entries beyond the array were never stored (see the guarded
             //? push in PIT_CheckLine); skip them instead of reading OOB.
-            if numspechit < 0 || numspechit as usize >= crate::doom::p_map::MAXSPECIALCROSS { continue; }
+            if numspechit < 0 || numspechit as usize >= crate::doom::compat::limits::max_specialcross() { continue; }
             ld = spechit[numspechit as usize];
             if P_UseSpecialLine(
                 actor as *mut c_void,

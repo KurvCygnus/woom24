@@ -21,7 +21,7 @@ use crate::doom::tables::ANG45;
 
 use super::state::{
     FF_FRAMEMASK, FF_FULLBRIGHT, LIGHTLEVELS, LIGHTSCALESHIFT, LIGHTSEGSHIFT, MAXLIGHTSCALE,
-    MAXVISSPRITES, overflowsprite, spritedef_t, spritelights, sprites, vissprite_p, vissprites,
+    overflowsprite, spritedef_t, spritelights, sprites, vissprite_p, vissprites,
 };
 
 #[cfg(feature = "rangecheck")]
@@ -59,7 +59,9 @@ pub unsafe extern "C" fn clear_sprites() { vissprite_p = std::ptr::addr_of_mut!(
 #[doc(alias = "R_NewVisSprite")]
 #[export_name = "R_NewVisSprite"]
 pub unsafe extern "C" fn new_vis_sprite() -> *mut vissprite_t {
-    if vissprite_p == std::ptr::addr_of_mut!(vissprites[0]).add(MAXVISSPRITES) { return &raw mut overflowsprite; }
+    // The logical cap reads the compat::limits query (F2-M2); the pool
+    // array keeps the `MAXVISSPRITES` const for sizing.
+    if vissprite_p == std::ptr::addr_of_mut!(vissprites[0]).add(crate::doom::compat::limits::max_vissprites()) { return &raw mut overflowsprite; }
     vissprite_p = vissprite_p.add(1);
     vissprite_p.sub(1)
 }

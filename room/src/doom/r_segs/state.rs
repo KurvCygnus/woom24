@@ -54,9 +54,6 @@ pub(super) const LIGHTSCALESHIFT: u32 = 12;
 /// Mask for the fine-angle table (8192 entries, indices 0..=8191).
 pub(super) const FINEMASK: usize = 0x1FFF;
 
-/// Maximum number of drawsegs that can be stored per frame.
-pub(super) const MAXDRAWSEGS: usize = 256;
-
 // ---------------------------------------------------------------------------
 // Globals defined by this module
 // ---------------------------------------------------------------------------

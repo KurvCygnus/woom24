@@ -36,9 +36,10 @@
 //!
 //! The module root is documentation + wiring only: the `mod`
 //! declarations and the re-exports below. Two invisible consumer paths
-//! drove the wiring: `p_enemy.rs` reads
-//! `crate::doom::p_map::MAXSPECIALCROSS` by FULL PATH (the drain guard),
-//! and every freeze-zone importer (`p_enemy`, `p_mobj`, `g_game`,
+//! drove the wiring: `compat::limits` reads
+//! `crate::doom::p_map::MAXSPECIALCROSS` by FULL PATH (the limit query
+//! body; F2-M2 moved p_enemy's drain guard onto the query), and every
+//! freeze-zone importer (`p_enemy`, `p_mobj`, `g_game`,
 //! `p_floor/mover`, `p_pspr/weapons`, `p_telept/teleport`,
 //! `p_user/think`, `c_tests/p_map_c`) still names the upstream
 //! identifiers through the root.
@@ -174,9 +175,9 @@ pub use slide::{
 pub use use_lines::{ptr_use_traverse as PTR_UseTraverse, use_lines as P_UseLines};
 pub use attack::{ptr_aim_traverse as PTR_AimTraverse, ptr_shoot_traverse as PTR_ShootTraverse};
 
-//* path-stability re-export: the spechit bound keeps its FULL-PATH
-//* consumer (`p_enemy.rs` reads `crate::doom::p_map::MAXSPECIALCROSS`
-//* inside the P_Move drain guard).
+//* path-stability re-export: the spechit bound keeps a FULL-PATH
+//* consumer (`compat::limits::max_specialcross` reads
+//* `crate::doom::p_map::MAXSPECIALCROSS`; F2-M2).
 pub(crate) use consts::MAXSPECIALCROSS;
 
 //* path-stability re-export: the movement scratchpad keeps its module-

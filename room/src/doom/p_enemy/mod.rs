@@ -69,9 +69,11 @@
 //!   `P_NoiseAlert` through the root shim (called in `P_FireWeapon`);
 //!   the reverse edge, `ssg.rs` -> `A_ReFire`, imports through
 //!   p_pspr's root re-export (never a submodule path). `move_step`
-//!   keeps reading `crate::doom::p_map::MAXSPECIALCROSS` by full
-//!   path, which rides p_map's landed `pub(crate)` re-export
-//!   (p_map/mod.rs), as do the `floatok`/`tmfloorz`/`spechit`/
+//!   reads the spechit drain bound through
+//!   `crate::doom::compat::limits::max_specialcross()` (the F2-M2
+//!   limit query; its Vanilla value is p_map's `MAXSPECIALCROSS` 20,
+//!   which the query itself reads via p_map's `pub(crate)` re-export),
+//!   as do the `floatok`/`tmfloorz`/`spechit`/
 //!   `numspechit` and `P_TryMove`/`P_TeleportMove`/`P_AimLineAttack`/
 //!   `P_LineAttack`/`P_RadiusAttack`/`P_CheckPosition` imports.
 //!   The 4x `P_MobjThinker` acp1 compares (Keen/boss/brain scans and
@@ -205,7 +207,8 @@
 //! - **spechit drain** (`chase::move_step`, catalog entry 1 + G2
 //!   KEEP): the decrement-then-skip drain order over `spechit[]` is
 //!   the emulation surface itself; the `?  Entries beyond the array`
-//!   guard and the `MAXSPECIALCROSS` bound are pinned by the catalog.
+//!   guard and the bound it compares against (the compat::limits
+//!   query; Vanilla == 20 slots) are pinned by the catalog.
 //! - **boss-death matrix** (`map_events::check_boss_end`): the pure
 //!   pre/post-ultimate episode x map x boss-type table decides which
 //!   666/667 special (and whether the level exits) on any boss kill;

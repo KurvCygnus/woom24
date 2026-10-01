@@ -9,7 +9,7 @@
 use std::ffi::{c_int, c_void};
 
 use super::state::{
-    activeplats, blazeDWUS, down, downWaitUpStay, in_stasis, MAXPLATS, perpetualRaise, plat_t,
+    activeplats, blazeDWUS, down, downWaitUpStay, in_stasis, perpetualRaise, plat_t,
     raiseAndChange, raiseToNearestAndChange, up, PLATSPEED, PLATWAIT,
 };
 use super::thinker::T_PlatRaise;
@@ -178,7 +178,7 @@ pub extern "C" fn P_ActivateInStasis(tag: c_int)
 {
     unsafe
     {
-        for i in 0..MAXPLATS
+        for i in 0..crate::doom::compat::limits::max_plats()
         {
             if !activeplats[i].is_null()
                 && (*activeplats[i]).tag == tag
@@ -210,7 +210,7 @@ pub extern "C" fn EV_StopPlat(line: *mut line_t)
 {
     unsafe
     {
-        for j in 0..MAXPLATS
+        for j in 0..crate::doom::compat::limits::max_plats()
         {
             if !activeplats[j].is_null()
                 && (*activeplats[j]).status != in_stasis
@@ -235,7 +235,7 @@ pub extern "C" fn P_AddActivePlat(plat: *mut plat_t)
 {
     unsafe
     {
-        for i in 0..MAXPLATS
+        for i in 0..crate::doom::compat::limits::max_plats()
         {
             if activeplats[i].is_null()
             {
@@ -259,7 +259,7 @@ pub extern "C" fn P_RemoveActivePlat(plat: *mut plat_t)
 {
     unsafe
     {
-        for i in 0..MAXPLATS
+        for i in 0..crate::doom::compat::limits::max_plats()
         {
             if plat == activeplats[i]
             {

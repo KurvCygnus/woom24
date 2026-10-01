@@ -27,9 +27,9 @@ use crate::doom::p_spec::P_CrossSpecialLine;
 use crate::doom::r_main::{validcount, R_PointInSubsector};
 
 use super::consts::{
-    DEH_DEFAULT_SPECIES_INFIGHTING, MAXRADIUS, MAXSPECIALCROSS, MAXSPECIALCROSS_ORIGINAL,
-    MF_DROPOFF, MF_FLOAT, MF_MISSILE, MF_NOCLIP, MF_PICKUP, MF_SHOOTABLE, MF_SKULLFLY,
-    MF_SOLID, MF_SPECIAL, MF_TELEPORT, MT_BRUISER, MT_KNIGHT, MT_PLAYER,
+    DEH_DEFAULT_SPECIES_INFIGHTING, MAXRADIUS, MAXSPECIALCROSS_ORIGINAL, MF_DROPOFF, MF_FLOAT,
+    MF_MISSILE, MF_NOCLIP, MF_PICKUP, MF_SHOOTABLE, MF_SKULLFLY, MF_SOLID, MF_SPECIAL,
+    MF_TELEPORT, MT_BRUISER, MT_KNIGHT, MT_PLAYER,
 };
 use super::spechit::spechit_overrun;
 use super::state::{
@@ -223,7 +223,12 @@ pub unsafe extern "C" fn pit_check_line(ld: *mut line_t) -> c_uint
         //? would clobber arbitrary wasm .bss neighbors instead (observed as
         //? the browser ticdup=0 freeze). Demo compatibility for overrun
         //? demos is preserved by SpechitOverrun's emulated writes below.
-        if numspechit >= 0 && (numspechit as usize) < MAXSPECIALCROSS { spechit[numspechit as usize] = ld as *const _ as *mut _; }
+        //? The store bound reads the compat::limits query (F2-M2); its
+        //? Vanilla value is today's 20 slots, so the guard is unchanged.
+        if numspechit >= 0 && (numspechit as usize) < crate::doom::compat::limits::max_specialcross()
+        {
+            spechit[numspechit as usize] = ld as *const _ as *mut _;
+        }
         numspechit += 1;
         if numspechit > MAXSPECIALCROSS_ORIGINAL { spechit_overrun(ld as *const _ as *mut _); }
     }
@@ -469,7 +474,7 @@ pub unsafe extern "C" fn try_move(thing: *mut mobj_t, x: fixed_t, y: fixed_t) ->
             numspechit -= 1;
             //? Entries beyond the array were never stored (see the guarded
             //? push in PIT_CheckLine); skip them instead of reading OOB.
-            if numspechit as usize >= MAXSPECIALCROSS { continue; }
+            if numspechit as usize >= crate::doom::compat::limits::max_specialcross() { continue; }
             let ld = spechit[numspechit as usize];
             let side = P_PointOnLineSide((*thing).x, (*thing).y, ld);
             let oldside = P_PointOnLineSide(oldx, oldy, ld);

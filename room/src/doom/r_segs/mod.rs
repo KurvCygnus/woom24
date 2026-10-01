@@ -87,7 +87,7 @@
 //! | `R_RenderSegLoop` (C static) | `wall::render_seg_loop` | glue | the per-column raster loop; ceiling/floor mark recording + clip updates; private before and after (doc alias only) |
 //! | `R_RenderMaskedSegRange` | `masked::render_masked_seg_range` | glue | deferred mid-texture pass called from `r_things`; writes `r_things`' `spryscale`/clip statics directly (bidirectional contract); shim + pin; upstream `r_segs.c:96` |
 //! | 33 `#[no_mangle]` statics (`segtextured`..`maskedtexturecol`) | `state` | data | upstream names + `#[no_mangle]` retained; every root path held by the re-export block below (`c_ffi`'s re-export block, `r_bsp`, `r_main` and its tests, `c_tests/r_segs_c.rs`) |
-//! | 11 private constants (`HEIGHTBITS`..`MAXDRAWSEGS`) | `state` | data | `pub(super)` beside their only readers (`masked`/`wall`) |
+//! | 10 private constants (`HEIGHTBITS`..`FINEMASK`) | `state` | data | `pub(super)` beside their only readers (`masked`/`wall`); the duplicated `MAXDRAWSEGS` const retired in F2-M2 -- the logical cap reads `compat::limits::max_drawsegs()` and the pool array keeps r_bsp's const |
 //!
 //! ## Deterministic Aspects
 //!
