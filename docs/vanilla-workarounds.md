@@ -80,11 +80,11 @@ corrupt a *non-vanilla* memory layout (see G2 for what that did in wasm).
 
 Three sites, all in `room/src/doom/`:
 
-- `p_map/move.rs:226-228` in `pit_check_line` (`PIT_CheckLine`; guarded store
+- `p_map/move.rs:228-233` in `pit_check_line` (`PIT_CheckLine`; guarded store
   + emulation trigger):
 
 ```rust
-if numspechit >= 0 && (numspechit as usize) < MAXSPECIALCROSS
+if numspechit >= 0 && (numspechit as usize) < crate::doom::compat::limits::max_specialcross()
 {
     spechit[numspechit as usize] = ld as *const _ as *mut _;
 }
@@ -95,13 +95,13 @@ if numspechit > MAXSPECIALCROSS_ORIGINAL
 }
 ```
 
-- `p_map/move.rs:472` in `try_move` (`P_TryMove`) and
-  `p_enemy/chase.rs:220-225` in `move_step` (`P_Move`; bounded drain
+- `p_map/move.rs:477` in `try_move` (`P_TryMove`) and
+  `p_enemy/chase.rs:225` in `move_step` (`P_Move`; bounded drain
   reads; both loops decrement `numspechit` first and must skip indices
   the guarded push never stored):
 
 ```rust
-if numspechit as usize >= MAXSPECIALCROSS
+if numspechit as usize >= crate::doom::compat::limits::max_specialcross()
 {
     continue;
 }
@@ -120,6 +120,13 @@ if numspechit as usize >= MAXSPECIALCROSS
 Constants: `MAXSPECIALCROSS = 20` (`p_map/consts.rs:16`), the room-upstream array
 size; `MAXSPECIALCROSS_ORIGINAL = 8` (`p_map/consts.rs:23`), the vanilla bound that
 gates the emulation.
+
+Since F2-M2 the store bound and both drain guards read the bound through
+`crate::doom::compat::limits::max_specialcross()` (the complevel-aware limit
+query whose Vanilla row is `MAXSPECIALCROSS`, 20) -- the guard shape and all
+values above are unchanged at Vanilla. The `MAXSPECIALCROSS_ORIGINAL` compare
+stays hardcoded beside the store: it is the trample trigger, not a removable
+limit, and is excluded from limit removal by design.
 
 ### Semantics
 
