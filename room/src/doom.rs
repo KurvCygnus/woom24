@@ -17,6 +17,7 @@
 
 pub mod am_map;
 pub mod c_ffi;
+pub mod compat;
 pub mod crt;
 
 pub mod d_event;
