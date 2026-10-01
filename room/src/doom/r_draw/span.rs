@@ -140,7 +140,6 @@ pub extern "C" fn draw_span_low() {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Mutex;
 
     use crate::doom::i_video::{SCREENHEIGHT, SCREENWIDTH};
     use crate::doom::r_draw::{
@@ -149,13 +148,12 @@ mod tests {
     };
 
     /// Serialises all tests that touch the shared mutable renderer globals.
-    static LOCK: Mutex<()> = Mutex::new(());
 
     /// Verifies that `R_DrawSpan` samples and colormap-indexes five consecutive texels
     /// across a short horizontal span.
     #[test]
     fn draw_span_basic() {
-        let _g = LOCK.lock().unwrap();
+        let _g = crate::doom::violations::ENGINE_STATICS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         unsafe {
             let mut framebuffer = vec![0u8; (SCREENWIDTH * SCREENHEIGHT) as usize];
             let mut source = vec![0u8; 64 * 64];
@@ -196,7 +194,7 @@ mod tests {
     /// Verifies that `R_DrawSpanLow` writes the same texel to two consecutive framebuffer bytes.
     #[test]
     fn draw_span_low_doubles() {
-        let _g = LOCK.lock().unwrap();
+        let _g = crate::doom::violations::ENGINE_STATICS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         unsafe {
             let mut framebuffer = vec![0u8; (SCREENWIDTH * SCREENHEIGHT) as usize];
             let mut source = vec![0u8; 64 * 64];

@@ -376,7 +376,6 @@ pub extern "C" fn draw_translated_column_low() {
 mod tests {
     use std::ffi::c_int;
     use std::ptr;
-    use std::sync::Mutex;
 
     use crate::doom::i_video::{SCREENHEIGHT, SCREENWIDTH};
     use crate::doom::r_draw::{
@@ -391,13 +390,12 @@ mod tests {
     }
 
     /// Serialises all tests that touch the shared mutable renderer globals.
-    static LOCK: Mutex<()> = Mutex::new(());
 
     /// Verifies that `R_DrawColumn` writes the correct colormap-indexed texture samples
     /// for each row in a small column segment.
     #[test]
     fn draw_column_basic() {
-        let _g = LOCK.lock().unwrap();
+        let _g = crate::doom::violations::ENGINE_STATICS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         unsafe {
             let mut framebuffer = vec![0u8; (SCREENWIDTH * SCREENHEIGHT) as usize];
             let mut source = vec![0u8; 128];
@@ -433,7 +431,7 @@ mod tests {
     /// Verifies that `R_DrawColumn` leaves the framebuffer untouched when `dc_yh < dc_yl`.
     #[test]
     fn draw_column_negative_count_returns_early() {
-        let _g = LOCK.lock().unwrap();
+        let _g = crate::doom::violations::ENGINE_STATICS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         unsafe {
             let mut framebuffer = vec![0xABu8; (SCREENWIDTH * SCREENHEIGHT) as usize];
             for i in 0..SCREENHEIGHT { ylookup[i as usize] = framebuffer.as_mut_ptr().add((i * SCREENWIDTH) as usize); }
@@ -456,7 +454,7 @@ mod tests {
     /// screen columns (`dc_x * 2` and `dc_x * 2 + 1`).
     #[test]
     fn draw_column_low_doubles() {
-        let _g = LOCK.lock().unwrap();
+        let _g = crate::doom::violations::ENGINE_STATICS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         unsafe {
             let mut framebuffer = vec![0u8; (SCREENWIDTH * SCREENHEIGHT) as usize];
             let mut source = vec![0u8; 128];
@@ -488,7 +486,7 @@ mod tests {
     /// to produce the expected output pixel.
     #[test]
     fn draw_translated_column_maps_colors() {
-        let _g = LOCK.lock().unwrap();
+        let _g = crate::doom::violations::ENGINE_STATICS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         unsafe {
             let mut framebuffer = vec![0u8; (SCREENWIDTH * SCREENHEIGHT) as usize];
             let mut source = vec![0u8; 256];
@@ -521,7 +519,7 @@ mod tests {
     /// indexes it through colormap 6, and advances `fuzzpos`.
     #[test]
     fn draw_fuzz_column_reads_adjacent() {
-        let _g = LOCK.lock().unwrap();
+        let _g = crate::doom::violations::ENGINE_STATICS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         unsafe {
             let mut framebuffer = vec![0u8; (SCREENWIDTH * SCREENHEIGHT) as usize];
             // Pre-fill the framebuffer so the fuzz effect has something to read.
@@ -558,7 +556,7 @@ mod tests {
     /// to avoid reading outside the viewport.
     #[test]
     fn draw_fuzz_column_clamps_borders() {
-        let _g = LOCK.lock().unwrap();
+        let _g = crate::doom::violations::ENGINE_STATICS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         unsafe {
             let mut framebuffer = vec![0u8; (SCREENWIDTH * SCREENHEIGHT) as usize];
             let mut colormaps_buf = vec![0u8; 32 * 256];

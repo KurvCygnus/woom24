@@ -300,7 +300,6 @@ pub extern "C" fn draw_view_border() {
 #[cfg(test)]
 mod tests {
     use std::ptr;
-    use std::sync::Mutex;
 
     use super::background_buffer;
     use crate::doom::c_ffi::SBARHEIGHT;
@@ -316,13 +315,12 @@ mod tests {
     }
 
     /// Serialises all tests that touch the shared mutable renderer globals.
-    static LOCK: Mutex<()> = Mutex::new(());
 
     /// Verifies that a full-screen `R_InitBuffer` call sets `viewwindowx` and `viewwindowy`
     /// to zero and fills `columnofs` and `ylookup` with identity-offset values.
     #[test]
     fn init_buffer_fullscreen() {
-        let _g = LOCK.lock().unwrap();
+        let _g = crate::doom::violations::ENGINE_STATICS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         unsafe {
             // Allocate a fake video buffer so ylookup doesn't deref null.
             let (sw, sh) = (SCREENWIDTH, SCREENHEIGHT);
@@ -344,7 +342,7 @@ mod tests {
     /// Verifies centering offsets and `columnofs` values for a 256×168 windowed viewport.
     #[test]
     fn init_buffer_windowed_256x168() {
-        let _g = LOCK.lock().unwrap();
+        let _g = crate::doom::violations::ENGINE_STATICS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         unsafe {
             let (sw, sh) = (SCREENWIDTH, SCREENHEIGHT);
             let mut fake_buf = vec![0u8; (sw * sh) as usize];
@@ -364,7 +362,7 @@ mod tests {
     /// Verifies centering offsets, `columnofs`, and `ylookup` for a 200×100 windowed viewport.
     #[test]
     fn init_buffer_windowed_200x100() {
-        let _g = LOCK.lock().unwrap();
+        let _g = crate::doom::violations::ENGINE_STATICS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         unsafe {
             let (sw, sh) = (SCREENWIDTH, SCREENHEIGHT);
             let mut fake_buf = vec![0u8; (sw * sh) as usize];
@@ -393,7 +391,7 @@ mod tests {
     /// into `I_VideoBuffer` at the correct offset.
     #[test]
     fn video_erase_copies_from_background() {
-        let _g = LOCK.lock().unwrap();
+        let _g = crate::doom::violations::ENGINE_STATICS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         unsafe {
             let mut video = vec![0u8; (SCREENWIDTH * SCREENHEIGHT) as usize];
             let mut bg = vec![0u8; (SCREENWIDTH * SCREENHEIGHT) as usize];
@@ -418,7 +416,7 @@ mod tests {
     /// Verifies that `R_VideoErase` is a no-op when `background_buffer` is null.
     #[test]
     fn video_erase_null_background_does_nothing() {
-        let _g = LOCK.lock().unwrap();
+        let _g = crate::doom::violations::ENGINE_STATICS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         unsafe {
             let mut video = vec![0xCCu8; (SCREENWIDTH * SCREENHEIGHT) as usize];
             let orig_video = I_VideoBuffer;
@@ -441,7 +439,7 @@ mod tests {
     /// viewport is full-screen (`scaledviewwidth == SCREENWIDTH`).
     #[test]
     fn draw_view_border_fullscreen_returns_early() {
-        let _g = LOCK.lock().unwrap();
+        let _g = crate::doom::violations::ENGINE_STATICS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         unsafe {
             scaledviewwidth = SCREENWIDTH;
             // Should return without doing anything (no panic)
@@ -453,7 +451,7 @@ mod tests {
     /// for a representative windowed viewport.
     #[test]
     fn draw_view_border_sets_correct_offsets() {
-        let _g = LOCK.lock().unwrap();
+        let _g = crate::doom::violations::ENGINE_STATICS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         unsafe {
             scaledviewwidth = 256;
             viewheight = 168;

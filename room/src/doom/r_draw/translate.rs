@@ -52,18 +52,16 @@ pub extern "C" fn init_translation_tables() {
 mod tests {
     use std::ffi::c_void;
     use std::ptr;
-    use std::sync::Mutex;
 
     use crate::doom::r_draw::{translationtables, R_InitTranslationTables};
 
     /// Serialises all tests that touch the shared mutable renderer globals.
-    static LOCK: Mutex<()> = Mutex::new(());
 
     /// Verifies that `R_InitTranslationTables` maps the green ramp to gray/brown/red and
     /// leaves all other palette entries as identity mappings.
     #[test]
     fn init_translation_tables() {
-        let _g = LOCK.lock().unwrap();
+        let _g = crate::doom::violations::ENGINE_STATICS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         unsafe {
             // Initialize the zone allocator so Z_Malloc works.
             // It's fine to re-initialize in a unit test.
