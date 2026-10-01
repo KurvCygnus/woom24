@@ -14,8 +14,11 @@
 
 #![allow(non_upper_case_globals, non_snake_case)]
 
-use std::ffi::{c_char, c_int, c_void};
+use std::ffi::{CStr, c_char, c_int, c_uint, c_void};
 
+use crate::doom::compat::demo::{
+    detect_outcome, explicit_format, strict_demo, DetectOutcome, DetectionPolicy, DemoFormat,
+};
 use crate::doom::crt::{c_printf3, c_snprintf1, c_snprintf2};
 use crate::doom::d_main::{fastparm, nomonsters, respawnparm, D_AdvanceDemo};
 use crate::doom::d_player::{TiccmdT, MAXPLAYERS};
@@ -24,8 +27,9 @@ use crate::doom::i_system::I_Error;
 use crate::doom::i_timer::I_GetTime;
 use crate::doom::m_argv::{myargv, M_CheckParm, M_CheckParmWithArgs};
 use crate::doom::m_misc::{M_snprintf_clamp, M_WriteFile};
-use crate::doom::w_wad::{W_CacheLumpName, W_ReleaseLumpName};
+use crate::doom::w_wad::{W_CacheLumpName, W_CheckNumForName, W_LumpLength, W_ReleaseLumpName};
 use crate::doom::z_zone::{Z_Free, Z_Malloc, PU_STATIC};
+use crate::i_error;
 
 use super::actions::init_new as G_InitNew;
 use super::consts::{boolean, byte, ga_nothing, ga_playdemo, skill_t, DEMOMARKER};
@@ -393,13 +397,15 @@ unsafe fn demo_version_description(version: c_int) -> *const c_char
 /// its header, configure netgame / netdemo / game parameters, then call
 /// `G_InitNew` and flip `demoplayback = 1`.
 ///
-/// The version handling matches vanilla exactly:
+/// The tic-width decision is delegated to the compat detection policy
+/// (`compat::demo::detect_outcome`, explicit > header byte > heuristic):
 ///
-/// * If the version byte matches the current engine's vanilla code, clears
-///   `longtics`.
-/// * If it equals `DOOM_191_VERSION`, sets `longtics`.
-/// * Otherwise prints a warning via `printf` (not `I_Error`) and continues
-///   playback - this matches the C source, which deliberately allowed
+/// * Vanilla format: clears `longtics`.
+/// * Longtics format: sets `longtics`.
+/// * Unrecognized header: with `-strict-demo` the same message the C
+///   source printed is raised through `I_Error`; otherwise the message is
+///   printed via `printf` (not `I_Error`) and playback continues as
+///   vanilla -- this matches the C source, which deliberately allowed
 ///   wrong-version demos to attempt playback rather than aborting.
 ///
 /// `precache` is temporarily cleared around `G_InitNew` so map loading
@@ -412,8 +418,6 @@ unsafe fn demo_version_description(version: c_int) -> *const c_char
 #[export_name = "G_DoPlayDemo"]
 pub unsafe extern "C" fn do_play_demo()
 {
-    use crate::doom::c_ffi::DOOM_191_VERSION;
-
     gameaction = ga_nothing;
     demobuffer = W_CacheLumpName(defdemoname, PU_STATIC) as *mut byte;
     demo_p = demobuffer;
@@ -421,22 +425,54 @@ pub unsafe extern "C" fn do_play_demo()
     let demoversion = *demo_p as c_int;
     demo_p = demo_p.add(1);
 
-    if demoversion == G_VanillaVersionCode() { longtics = 0; }
-    else if demoversion == DOOM_191_VERSION { longtics = 1; }
-    else
+    let policy = DetectionPolicy { explicit: explicit_format(), strict: strict_demo() };
+    // Probe window: the whole demo lump. A failed name lookup (cannot
+    // happen -- the cache above already resolved it -- but the API returns
+    // -1 for absent) yields an empty slice, so the heuristic just declines
+    // and the Unknown path behaves as today.
+    let lumpnum = W_CheckNumForName(defdemoname);
+    let lump_len = if lumpnum < 0 { 0 } else { W_LumpLength(lumpnum as c_uint).max(0) as usize };
+    let consumed = demo_p.offset_from(demobuffer) as usize;
+    let outcome = detect_outcome(
+        std::slice::from_raw_parts(demobuffer as *const u8, lump_len.max(consumed)),
+        demoversion,
+        policy,
+        G_VanillaVersionCode(),
+    );
+    match outcome
     {
-        let message = b"Demo is from a different game version!\n\
-            (read %i, should be %i)\n\n\
-            *** You may need to upgrade your version of Doom to v1.9. ***\n\
-            See: https://www.doomworld.com/classicdoom/info/patches.php\n\
-            This appears to be %s.\0";
-        // C code uses printf (not I_Error) here so demo playback continues
-        c_printf3(
-            message.as_ptr() as *const c_char,
-            demoversion,
-            G_VanillaVersionCode(),
-            demo_version_description(demoversion),
-        );
+        DetectOutcome::Format(DemoFormat::Longtics) => { longtics = 1; }
+        DetectOutcome::Format(DemoFormat::Vanilla) => { longtics = 0; }
+        DetectOutcome::Unknown { demoversion } =>
+        {
+            let message = b"Demo is from a different game version!\n\
+                (read %i, should be %i)\n\n\
+                *** You may need to upgrade your version of Doom to v1.9. ***\n\
+                See: https://www.doomworld.com/classicdoom/info/patches.php\n\
+                This appears to be %s.\0";
+            if policy.strict
+            {
+                // ! Strict mode turns the version warning fatal. I_Error
+                // takes a pre-formatted string in this port, so the %i/%i/%s
+                // values are filled here instead of by the C formatter.
+                i_error!("Demo is from a different game version!\n\
+                    (read {}, should be {})\n\n\
+                    *** You may need to upgrade your version of Doom to v1.9. ***\n\
+                    See: https://www.doomworld.com/classicdoom/info/patches.php\n\
+                    This appears to be {}.",
+                    demoversion,
+                    G_VanillaVersionCode(),
+                    CStr::from_ptr(demo_version_description(demoversion)).to_string_lossy());
+            }
+            // C code uses printf (not I_Error) here so demo playback continues
+            c_printf3(
+                message.as_ptr() as *const c_char,
+                demoversion,
+                G_VanillaVersionCode(),
+                demo_version_description(demoversion),
+            );
+            longtics = 0;
+        }
     }
 
     let skill = *demo_p as skill_t;

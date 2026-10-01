@@ -4,9 +4,10 @@
 //! compiler-forced to answer every capability.
 
 /// A compatibility tier: which reference executable's behavior the engine
-/// reproduces for this session. Demo-observable session input (like
-/// `gameversion`): set at boot from `-complevel` (F2-M1 Task 3), never
-/// changed mid-session.
+/// reproduces for this session. Boot-time configuration, never changed
+/// mid-session. In M1 nothing sets or reads it yet: the live tier stays
+/// `Vanilla` (M2+ capability queries become its readers; F2-M3 turns
+/// `-complevel` into a real tier selector).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Complevel
 {
@@ -20,6 +21,9 @@ static mut LIVE_COMPLEVEL: Complevel = Complevel::Vanilla;
 /// The live tier for this session.
 pub fn live_complevel() -> Complevel { unsafe { LIVE_COMPLEVEL } }
 
-/// Set the live tier. Boot-time configuration; the demo format policy
-/// (`demo::detect`) reads it.
+/// Set the live tier. Boot-time configuration; nothing in M1 reads it.
+/// The demo format policy (`demo::detect_outcome`) works on its own
+/// argv-latched [`crate::doom::compat::demo::DetectionPolicy`], not the
+/// tier; `queries::enabled` -- the tier's intended reader -- gains callers
+/// from F2-M2 on.
 pub fn set_live_complevel(c: Complevel) { unsafe { LIVE_COMPLEVEL = c; } }
