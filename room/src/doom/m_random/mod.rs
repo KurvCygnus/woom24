@@ -14,7 +14,13 @@
 //!   and the test crates read through their `extern "C"` blocks
 //! - `random.rs` -- the three C-linkage wrappers (`P_Random`,
 //!   `M_Random`, `M_ClearRandom`): cursor marshalling around
-//!   `dtmc::random_advance`, plus their cursor/reset test module
+//!   `dtmc::random_advance`, the Boom-tier class dispatcher
+//!   (`P_Random_class`), plus their cursor/reset test module
+//! - `boom.rs` -- the Boom 2.02 per-class LCG set (F2-M3-T2): the
+//!   frozen `PrClass` order, the seed chain, the `demo_insurance`
+//!   collapse and the `(gametic - levelstarttic) * 7` shuffle;
+//!   reachable only while the live tier is Boom (the compat
+//!   `BoomRng` capability), never from the vanilla wrappers
 //!
 //! The module root is documentation + wiring only: the `mod`
 //! declarations and the re-exports below keep every existing
@@ -67,6 +73,7 @@
 //! against the original wrapper bodies before extraction (F10
 //! graduate #3).
 
+pub mod boom;
 pub mod dtmc;
 pub mod random;
 pub mod state;
@@ -75,7 +82,11 @@ pub mod table;
 //* path-stability re-export: the C-linkage wrappers keep their
 //* module-root paths for the callers (`g_game`,
 //* `f_wipe.rs`, `p_*.rs`, `c_tests/harness.rs`).
-pub use random::{M_ClearRandom, M_Random, P_Random};
+pub use random::{M_ClearRandom, M_Random, P_Random, P_Random_class};
+
+//* path-stability re-export: the Boom RNG class vocabulary (F2-M3-T2)
+//* -- the callsite classification imports it from the module root.
+pub use boom::PrClass;
 
 //* path-stability re-export: the cursor statics keep their
 //* module-root paths (`g_game`, `harness_hash.rs`, `tables.rs`

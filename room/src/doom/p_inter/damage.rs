@@ -22,7 +22,7 @@ use crate::doom::info::{
     MT_SHOTGUN, MT_SHOTGUY, MT_SKULL, MT_POSSESSED, MT_VILE, MT_WOLFSS, S_NULL, State, MobjInfo,
 };
 use crate::doom::m_fixed::{FixedMul, FRACUNIT};
-use crate::doom::m_random::P_Random;
+use crate::doom::m_random::{P_Random_class, PrClass};
 use crate::doom::p_mobj::{P_SetMobjState, P_SpawnMobj};
 use crate::doom::p_pspr::P_DropWeapon;
 use crate::doom::p_telept::mobj_t;
@@ -103,7 +103,7 @@ pub unsafe extern "C" fn P_KillMobj(source: *mut mobj_t, target: *mut mobj_t)
 
     if(*target).health < -(*info).spawnhealth && (*info).xdeathstate != 0 { P_SetMobjState(target, (*info).xdeathstate); }
     else { P_SetMobjState(target, (*info).deathstate); }
-    (*target).tics = dtmc::death_tic_roll((*target).tics, P_Random());
+    (*target).tics = dtmc::death_tic_roll((*target).tics, P_Random_class(PrClass::Killtics));
 
     if gameversion == exe_chex { return; }
 
@@ -195,7 +195,7 @@ pub unsafe extern "C" fn P_DamageMobj(
                 damage,
                 (*target).health,
                 (*target).z - (*inflictor).z,
-                P_Random(),
+                P_Random_class(PrClass::DamageMobj),
             )
         {
             ang = ang.wrapping_add(ANG180);
@@ -249,7 +249,7 @@ pub unsafe extern "C" fn P_DamageMobj(
     }
 
     let info = (*target).info as *mut MobjInfo;
-    if P_Random() < (*info).painchance && ((*target).flags & MF_SKULLFLY) == 0
+    if P_Random_class(PrClass::PainChance) < (*info).painchance && ((*target).flags & MF_SKULLFLY) == 0
     {
         (*target).flags |= MF_JUSTHIT;
         P_SetMobjState(target, (*info).painstate);

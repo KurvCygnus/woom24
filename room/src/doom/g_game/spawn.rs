@@ -18,7 +18,7 @@ use std::ptr;
 
 use crate::doom::d_player::MAXPLAYERS;
 use crate::doom::i_system::I_Error;
-use crate::doom::m_random::P_Random;
+use crate::doom::m_random::{P_Random_class, PrClass};
 use crate::doom::p_inter::maxammo;
 use crate::doom::p_map::P_CheckPosition;
 use crate::doom::p_mobj::{P_RemoveMobj, P_SpawnMobj, P_SpawnPlayer};
@@ -240,7 +240,7 @@ pub unsafe extern "C" fn deathmatch_spawn_player(playernum: c_int)
 
     for _ in 0..20
     {
-        let i = (P_Random() % selections as c_int) as usize;
+        let i = (P_Random_class(PrClass::DmSpawn) % selections as c_int) as usize;
         if G_CheckSpot(
             playernum,
             &mut deathmatchstarts[i] as *mut SetupMapThing as *mut mapthing_t,

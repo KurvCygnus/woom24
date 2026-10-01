@@ -11,7 +11,7 @@ use crate::doom::g_game::{deathmatch, respawnmonsters};
 use crate::doom::i_timer::TICRATE;
 use crate::doom::info::{self, *};
 use crate::doom::m_fixed::FRACBITS;
-use crate::doom::m_random::P_Random;
+use crate::doom::m_random::{P_Random_class, PrClass};
 use crate::doom::p_map::P_CheckPosition;
 use crate::doom::p_maputl::P_UnsetThingPosition;
 use crate::doom::p_telept::{mapthing_t, mobj_t, subsector_t};
@@ -128,7 +128,7 @@ pub unsafe extern "C" fn mobj_thinker(mobj: *mut mobj_t)
         mobj.movecount += 1;
         if mobj.movecount < 12 * TICRATE { return; }
         if leveltime & 31 != 0 { return; }
-        if P_Random() > 4 { return; }
+        if P_Random_class(PrClass::Respawn) > 4 { return; }
         nightmare_respawn(mobj as *mut mobj_t);
     }
 }

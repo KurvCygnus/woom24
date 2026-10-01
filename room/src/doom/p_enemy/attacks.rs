@@ -14,7 +14,7 @@ use crate::doom::info::{
     MT_TROOPSHOT,
 };
 use crate::doom::m_fixed::fixed_t;
-use crate::doom::m_random::P_Random;
+use crate::doom::m_random::{P_Random_class, PrClass};
 use crate::doom::p_inter::P_DamageMobj;
 use crate::doom::p_map::{P_AimLineAttack, P_LineAttack};
 use crate::doom::p_mobj::{P_SpawnMissile, P_SetMobjState};
@@ -59,7 +59,7 @@ pub unsafe extern "C" fn action_face_target(actor: *mut mobj_t)
     {
         (*actor).angle = (*actor).
             angle.
-            wrapping_add(((P_Random() - P_Random()) << 21 as c_int) as super::consts::angle_t);
+            wrapping_add(((P_Random_class(PrClass::FaceTarget) - P_Random_class(PrClass::FaceTarget)) << 21 as c_int) as super::consts::angle_t);
     }
 }
 
@@ -84,8 +84,8 @@ pub unsafe extern "C" fn action_pos_attack(actor: *mut mobj_t)
         P_AimLineAttack(actor as *mut CffiMobj, angle as super::consts::angle_t, MISSILERANGE)
             as c_int;
     S_StartSound(actor as *mut c_void, Sfx::Pistol as c_int);
-    angle = angle.wrapping_add((P_Random() - P_Random()) << 20 as c_int);
-    let damage: c_int = (P_Random() % 5 as c_int + 1 as c_int) * 3 as c_int;
+    angle = angle.wrapping_add((P_Random_class(PrClass::PosAttack) - P_Random_class(PrClass::PosAttack)) << 20 as c_int);
+    let damage: c_int = (P_Random_class(PrClass::PosAttack) % 5 as c_int + 1 as c_int) * 3 as c_int;
     P_LineAttack(
         actor as *mut CffiMobj,
         angle as super::consts::angle_t,
@@ -121,8 +121,8 @@ pub unsafe extern "C" fn action_spos_attack(actor: *mut mobj_t)
     i = 0 as c_int;
     while i < 3 as c_int
     {
-        angle = bangle.wrapping_add((P_Random() - P_Random()) << 20 as c_int);
-        damage = (P_Random() % 5 as c_int + 1 as c_int) * 3 as c_int;
+        angle = bangle.wrapping_add((P_Random_class(PrClass::SPosAttack) - P_Random_class(PrClass::SPosAttack)) << 20 as c_int);
+        damage = (P_Random_class(PrClass::SPosAttack) % 5 as c_int + 1 as c_int) * 3 as c_int;
         P_LineAttack(
             actor as *mut CffiMobj,
             angle as super::consts::angle_t,
@@ -152,8 +152,8 @@ pub unsafe extern "C" fn action_cpos_attack(actor: *mut mobj_t)
     action_face_target(actor);
     let bangle: c_int = (*actor).angle as c_int;
     let slope: c_int = P_AimLineAttack(actor as *mut CffiMobj, bangle as super::consts::angle_t, MISSILERANGE) as c_int;
-    let angle: c_int = bangle.wrapping_add((P_Random() - P_Random()) << 20 as c_int);
-    let damage: c_int = (P_Random() % 5 as c_int + 1 as c_int) * 3 as c_int;
+    let angle: c_int = bangle.wrapping_add((P_Random_class(PrClass::CPosAttack) - P_Random_class(PrClass::CPosAttack)) << 20 as c_int);
+    let damage: c_int = (P_Random_class(PrClass::CPosAttack) % 5 as c_int + 1 as c_int) * 3 as c_int;
     P_LineAttack(
         actor as *mut CffiMobj,
         angle as super::consts::angle_t,
@@ -177,7 +177,7 @@ pub unsafe extern "C" fn action_cpos_attack(actor: *mut mobj_t)
 pub unsafe extern "C" fn action_cpos_refire(actor: *mut mobj_t)
 {
     action_face_target(actor);
-    if P_Random() < 40 as c_int { return; }
+    if P_Random_class(PrClass::CPosRefire) < 40 as c_int { return; }
     if(*actor).target.is_null() ||
         (*(*actor).target).health <= 0 as c_int ||
         P_CheckSight(actor, (*actor).target) == 0
@@ -202,7 +202,7 @@ pub unsafe extern "C" fn action_cpos_refire(actor: *mut mobj_t)
 pub unsafe extern "C" fn action_spid_refire(actor: *mut mobj_t)
 {
     action_face_target(actor);
-    if P_Random() < 10 as c_int { return; }
+    if P_Random_class(PrClass::SpidRefire) < 10 as c_int { return; }
     if(*actor).target.is_null() ||
         (*(*actor).target).health <= 0 as c_int ||
         P_CheckSight(actor, (*actor).target) == 0
@@ -247,7 +247,7 @@ pub unsafe extern "C" fn action_troop_attack(actor: *mut mobj_t)
     if check_melee_range(actor).is_truthy()
     {
         S_StartSound(actor as *mut c_void, Sfx::Claw as c_int);
-        damage = (P_Random() % 8 as c_int + 1 as c_int) * 3 as c_int;
+        damage = (P_Random_class(PrClass::TroopAttack) % 8 as c_int + 1 as c_int) * 3 as c_int;
         P_DamageMobj((*actor).target, actor, actor, damage);
         return;
     }
@@ -271,7 +271,7 @@ pub unsafe extern "C" fn action_sarg_attack(actor: *mut mobj_t)
     action_face_target(actor);
     if check_melee_range(actor).is_truthy()
     {
-        damage = (P_Random() % 10 as c_int + 1 as c_int) * 4 as c_int;
+        damage = (P_Random_class(PrClass::SargAttack) % 10 as c_int + 1 as c_int) * 4 as c_int;
         P_DamageMobj((*actor).target, actor, actor, damage);
     }
 }
@@ -293,7 +293,7 @@ pub unsafe extern "C" fn action_head_attack(actor: *mut mobj_t)
     action_face_target(actor);
     if check_melee_range(actor).is_truthy()
     {
-        damage = (P_Random() % 6 as c_int + 1 as c_int) * 10 as c_int;
+        damage = (P_Random_class(PrClass::HeadAttack) % 6 as c_int + 1 as c_int) * 10 as c_int;
         P_DamageMobj((*actor).target, actor, actor, damage);
         return;
     }
@@ -332,7 +332,7 @@ pub unsafe extern "C" fn action_bruis_attack(actor: *mut mobj_t)
     if check_melee_range(actor).is_truthy()
     {
         S_StartSound(actor as *mut c_void, Sfx::Claw as c_int);
-        damage = (P_Random() % 8 as c_int + 1 as c_int) * 10 as c_int;
+        damage = (P_Random_class(PrClass::BruisAttack) % 8 as c_int + 1 as c_int) * 10 as c_int;
         P_DamageMobj((*actor).target, actor, actor, damage);
         return;
     }

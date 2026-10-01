@@ -15,7 +15,7 @@ use crate::doom::g_game::gamemap;
 use crate::doom::info::MobjInfo;
 use crate::doom::m_bbox::BBox;
 use crate::doom::m_fixed::{fixed_t, FRACUNIT};
-use crate::doom::m_random::P_Random;
+use crate::doom::m_random::{P_Random_class, PrClass};
 use crate::doom::p_inter::{P_DamageMobj, P_TouchSpecialThing};
 use crate::doom::p_maputl::{
     lowfloor, openbottom, opentop, P_BlockLinesIterator, P_BlockThingsIterator, P_BoxOnLineSide,
@@ -277,7 +277,7 @@ pub unsafe extern "C" fn pit_check_thing(thing: *mut mobj_t) -> c_uint
     // check for skulls slamming into things
     if (*tmthing).flags & MF_SKULLFLY != 0
     {
-        let damage = ((P_Random() % 8) + 1) * (*((*tmthing).info as *mut MobjInfo)).damage;
+        let damage = ((P_Random_class(PrClass::SkullFly) % 8) + 1) * (*((*tmthing).info as *mut MobjInfo)).damage;
         P_DamageMobj(
             thing as *const _ as *mut TeleptMobj,
             tmthing as *mut TeleptMobj,
@@ -314,7 +314,7 @@ pub unsafe extern "C" fn pit_check_thing(thing: *mut mobj_t) -> c_uint
             }
         }
         if thing.flags & MF_SHOOTABLE == 0 { return (thing.flags & MF_SOLID == 0) as c_uint; }
-        let damage = ((P_Random() % 8) + 1) * (*((*tmthing).info as *mut MobjInfo)).damage;
+        let damage = ((P_Random_class(PrClass::Damage) % 8) + 1) * (*((*tmthing).info as *mut MobjInfo)).damage;
         let target = (*tmthing).target as *mut TeleptMobj;
         P_DamageMobj(
             thing as *const _ as *mut TeleptMobj,

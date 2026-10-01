@@ -22,7 +22,7 @@ use crate::doom::info::{
     S_PLAY_ATK2,
 };
 use crate::doom::m_fixed::FRACUNIT;
-use crate::doom::m_random::P_Random;
+use crate::doom::m_random::{P_Random_class, PrClass};
 use crate::doom::p_inter::P_DamageMobj;
 use crate::doom::p_map::{linetarget, P_AimLineAttack, P_LineAttack};
 use crate::doom::p_mobj::{P_SetMobjState, P_SpawnMobj, P_SpawnPlayerMissile};
@@ -54,11 +54,11 @@ pub unsafe extern "C" fn A_Punch(player: *mut PlayerT, _psp: *mut PspdefT)
 {
     let mo = (*player).mo as *mut mobj_t;
 
-    let mut damage = dtmc::melee_roll(P_Random());
+    let mut damage = dtmc::melee_roll(P_Random_class(PrClass::Punch));
     if(*player).powers[pw_strength] != 0 { damage *= 10; }
 
     let mut angle = (*mo).angle;
-    angle = angle.wrapping_add(dtmc::spread_angle(P_Random(), P_Random(), 18));
+    angle = angle.wrapping_add(dtmc::spread_angle(P_Random_class(PrClass::PunchAngle), P_Random_class(PrClass::PunchAngle), 18));
     let slope = P_AimLineAttack(mo as *mut _ as *mut CffiMobj, angle, MELEERANGE);
     P_LineAttack(
         mo as *mut _ as *mut CffiMobj,
@@ -90,9 +90,9 @@ pub unsafe extern "C" fn A_Saw(player: *mut PlayerT, _psp: *mut PspdefT)
 {
     let mo = (*player).mo as *mut mobj_t;
 
-    let damage = dtmc::melee_roll(P_Random());
+    let damage = dtmc::melee_roll(P_Random_class(PrClass::Saw));
     let mut angle = (*mo).angle;
-    angle = angle.wrapping_add(dtmc::spread_angle(P_Random(), P_Random(), 18));
+    angle = angle.wrapping_add(dtmc::spread_angle(P_Random_class(PrClass::Saw), P_Random_class(PrClass::Saw), 18));
 
     let slope = P_AimLineAttack(mo as *mut _ as *mut CffiMobj, angle, MELEERANGE + 1);
     P_LineAttack(
@@ -176,7 +176,7 @@ pub unsafe extern "C" fn A_FirePlasma(player: *mut PlayerT, _psp: *mut PspdefT)
     P_SetPsprite(
         player,
         1,
-        weaponinfo[(*player).readyweapon as usize].flashstate + (P_Random() & 1),
+        weaponinfo[(*player).readyweapon as usize].flashstate + (P_Random_class(PrClass::Plasma) & 1),
     );
 
     P_SpawnPlayerMissile(mo, MT_PLASMA);
@@ -219,10 +219,10 @@ pub unsafe extern "C" fn P_BulletSlope(mo: *mut mobj_t)
 #[no_mangle]
 pub unsafe extern "C" fn P_GunShot(mo: *mut mobj_t, accurate: c_int)
 {
-    let damage = dtmc::gunshot_roll(P_Random());
+    let damage = dtmc::gunshot_roll(P_Random_class(PrClass::GunShot));
     let mut angle = (*mo).angle;
 
-    if accurate == 0 { angle = angle.wrapping_add(dtmc::spread_angle(P_Random(), P_Random(), 18)); }
+    if accurate == 0 { angle = angle.wrapping_add(dtmc::spread_angle(P_Random_class(PrClass::Misfire), P_Random_class(PrClass::Misfire), 18)); }
 
     P_LineAttack(
         mo as *mut _ as *mut CffiMobj,
@@ -310,14 +310,14 @@ pub unsafe extern "C" fn A_FireShotgun2(player: *mut PlayerT, _psp: *mut PspdefT
 
     for _ in 0..20
     {
-        let damage = dtmc::gunshot_roll(P_Random());
+        let damage = dtmc::gunshot_roll(P_Random_class(PrClass::Shotgun));
         let mut angle = (*mo).angle;
-        angle = angle.wrapping_add(dtmc::spread_angle(P_Random(), P_Random(), 19));
+        angle = angle.wrapping_add(dtmc::spread_angle(P_Random_class(PrClass::Shotgun), P_Random_class(PrClass::Shotgun), 19));
         P_LineAttack(
             mo as *mut _ as *mut CffiMobj,
             angle,
             MISSILERANGE,
-            bulletslope + (((P_Random() - P_Random()) as c_int) << 5),
+            bulletslope + (((P_Random_class(PrClass::Shotgun) - P_Random_class(PrClass::Shotgun)) as c_int) << 5),
             damage,
         );
     }
@@ -390,7 +390,7 @@ pub unsafe extern "C" fn A_BFGSpray(mo: *mut mobj_t)
         //* The 15-draw ladder bound has no unit vector (a hit target needs
         //* a blockmap world); it is guarded by the demo goldens alone -- do
         //* not retune `0..15` casually.
-        for _ in 0..15 { damage = dtmc::spray_step(damage, P_Random()); }
+        for _ in 0..15 { damage = dtmc::spray_step(damage, P_Random_class(PrClass::Bfg)); }
 
         P_DamageMobj(
             linetarget as *mut mobj_t,

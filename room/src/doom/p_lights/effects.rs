@@ -12,7 +12,7 @@ use std::os::raw::c_int;
 use super::dtmc;
 use super::types::sector_t;
 use crate::doom::c_ffi as cffi;
-use crate::doom::m_random::P_Random;
+use crate::doom::m_random::{P_Random_class, PrClass};
 use crate::doom::p_spec::P_FindMinSurroundingLight;
 use crate::doom::p_tick::{thinker_t, P_AddThinker};
 use crate::doom::z_zone::{Z_Malloc, PU_LEVSPEC};
@@ -143,7 +143,7 @@ pub unsafe extern "C" fn T_FireFlicker(flick: *mut fireflicker_t)
         sec.lightlevel as c_int,
         (*flick).maxlight,
         (*flick).minlight,
-        P_Random(),
+        P_Random_class(PrClass::Lights),
     ) as i16;
 
     (*flick).count = 4;
@@ -203,12 +203,12 @@ pub unsafe extern "C" fn T_LightFlash(flash: *mut lightflash_t)
     if sec.lightlevel as c_int == (*flash).maxlight
     {
         sec.lightlevel = (*flash).minlight as i16;
-        (*flash).count = dtmc::flash_duration(P_Random(), (*flash).mintime);
+        (*flash).count = dtmc::flash_duration(P_Random_class(PrClass::Lights), (*flash).mintime);
     }
     else
     {
         sec.lightlevel = (*flash).maxlight as i16;
-        (*flash).count = dtmc::flash_duration(P_Random(), (*flash).maxtime);
+        (*flash).count = dtmc::flash_duration(P_Random_class(PrClass::Lights), (*flash).maxtime);
     }
 }
 
@@ -242,7 +242,7 @@ pub extern "C" fn P_SpawnLightFlash(sector: *mut sector_t)
             P_FindMinSurroundingLight(sector as *mut cffi::sector_t, (*sector).lightlevel as c_int);
         (*flash).maxtime = 64;
         (*flash).mintime = 7;
-        (*flash).count = dtmc::flash_duration(P_Random(), (*flash).maxtime);
+        (*flash).count = dtmc::flash_duration(P_Random_class(PrClass::Lights), (*flash).maxtime);
     }
 }
 
@@ -311,7 +311,7 @@ pub extern "C" fn P_SpawnStrobeFlash(sector: *mut sector_t, fastOrSlow: c_int, i
 
         (*sector).special = 0;
 
-        if inSync == 0 { (*flash).count = dtmc::flash_duration(P_Random(), 7); }
+        if inSync == 0 { (*flash).count = dtmc::flash_duration(P_Random_class(PrClass::Lights), 7); }
         else { (*flash).count = 1; }
     }
 }

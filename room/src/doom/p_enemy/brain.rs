@@ -15,7 +15,7 @@ use crate::doom::info::{
     MT_BOSSTARGET, MT_ROCKET, MT_SPAWNFIRE, MT_SPAWNSHOT, MobjInfo, State, S_BRAINEXPLODE1,
 };
 use crate::doom::m_fixed::{fixed_t, FRACUNIT};
-use crate::doom::m_random::P_Random;
+use crate::doom::m_random::{P_Random_class, PrClass};
 use crate::doom::p_map::P_TeleportMove;
 use crate::doom::p_mobj::{P_RemoveMobj, P_SpawnMissile, P_SpawnMobj, P_SetMobjState, P_SubstNullMobj};
 use crate::doom::p_telept::mobj_t;
@@ -112,11 +112,11 @@ pub unsafe extern "C" fn action_brain_scream(mo: *mut mobj_t)
     while x < (*mo).x as c_int + 320 as c_int * FRACUNIT
     {
         y = (*mo).y as c_int - 320 as c_int * FRACUNIT;
-        z = 128 as c_int + P_Random() * 2 as c_int * FRACUNIT;
+        z = 128 as c_int + P_Random_class(PrClass::BrainScream) * 2 as c_int * FRACUNIT;
         th = P_SpawnMobj(x as fixed_t, y as fixed_t, z as fixed_t, MT_ROCKET);
-        (*th).momz = (P_Random() * 512 as c_int) as fixed_t;
+        (*th).momz = (P_Random_class(PrClass::BrainScream) * 512 as c_int) as fixed_t;
         P_SetMobjState(th, S_BRAINEXPLODE1);
-        (*th).tics -= P_Random() & 7 as c_int;
+        (*th).tics -= P_Random_class(PrClass::BrainScream) & 7 as c_int;
         if(*th).tics < 1 as c_int { (*th).tics = 1 as c_int; }
         x += FRACUNIT * 8 as c_int;
     }
@@ -137,18 +137,18 @@ pub unsafe extern "C" fn action_brain_scream(mo: *mut mobj_t)
 #[export_name = "A_BrainExplode"]
 pub unsafe extern "C" fn action_brain_explode(mo: *mut mobj_t)
 {
-    let x: c_int = (*mo).x as c_int + (P_Random() - P_Random()) * 2048 as c_int;
+    let x: c_int = (*mo).x as c_int + (P_Random_class(PrClass::BrainExp) - P_Random_class(PrClass::BrainExp)) * 2048 as c_int;
     let y: c_int = (*mo).y as c_int;
-    let z: c_int = 128 as c_int + P_Random() * 2 as c_int * FRACUNIT;
+    let z: c_int = 128 as c_int + P_Random_class(PrClass::BrainExp) * 2 as c_int * FRACUNIT;
     let th: *mut mobj_t = P_SpawnMobj(
         x as fixed_t,
         y as fixed_t,
         z as fixed_t,
         MT_ROCKET,
     );
-    (*th).momz = (P_Random() * 512 as c_int) as fixed_t;
+    (*th).momz = (P_Random_class(PrClass::BrainExp) * 512 as c_int) as fixed_t;
     P_SetMobjState(th, S_BRAINEXPLODE1);
-    (*th).tics -= P_Random() & 7 as c_int;
+    (*th).tics -= P_Random_class(PrClass::BrainExp) & 7 as c_int;
     if(*th).tics < 1 as c_int { (*th).tics = 1 as c_int; }
 }
 
@@ -225,7 +225,7 @@ pub unsafe extern "C" fn action_spawn_fly(mo: *mut mobj_t)
     let targ: *mut mobj_t = P_SubstNullMobj((*mo).target);
     let fog: *mut mobj_t = P_SpawnMobj((*targ).x, (*targ).y, (*targ).z, MT_SPAWNFIRE);
     S_StartSound(fog as *mut c_void, Sfx::Telept as c_int);
-    let r: c_int = P_Random();
+    let r: c_int = P_Random_class(PrClass::SpawnFly);
     let type_0: mobjtype_t = spawn_fly_pick(r);
     let newmobj: *mut mobj_t = P_SpawnMobj((*targ).x, (*targ).y, (*targ).z, type_0);
     if look_for_players(newmobj, crate::types::Boolean::TRUE).is_truthy()

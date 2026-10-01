@@ -7,7 +7,7 @@ use std::ffi::c_void;
 use std::os::raw::c_int;
 
 use crate::doom::info::{self, *};
-use crate::doom::m_random::P_Random;
+use crate::doom::m_random::{P_Random_class, PrClass};
 use crate::doom::p_telept::mobj_t;
 use crate::doom::s_sound::S_StartSound;
 use crate::doom::sounds::Sfx;
@@ -107,7 +107,7 @@ pub unsafe extern "C" fn explode_missile(mo: *mut mobj_t)
     mo.momy = 0;
     mo.momz = 0;
     set_mobj_state(mo as *mut mobj_t, (*info).deathstate);
-    mo.tics = tics_jitter_clamp(mo.tics, P_Random());
+    mo.tics = tics_jitter_clamp(mo.tics, P_Random_class(PrClass::Explode));
     mo.flags &= !MF_MISSILE;
     if (*info).deathsound != Sfx::None
     {

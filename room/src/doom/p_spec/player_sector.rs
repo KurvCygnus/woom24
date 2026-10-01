@@ -9,7 +9,7 @@ use crate::doom::c_ffi::{mobj_t, sector_t, subsector_t};
 use crate::doom::d_player::{PlayerT, CF_GODMODE};
 use crate::doom::g_game::G_ExitLevel;
 use crate::i_error;
-use crate::doom::m_random::P_Random;
+use crate::doom::m_random::{P_Random_class, PrClass};
 use crate::doom::p_inter::P_DamageMobj;
 use crate::doom::p_tick::leveltime;
 
@@ -86,7 +86,7 @@ pub unsafe extern "C" fn player_in_special_sector(player: *mut PlayerT)
         }
         16 | 4 =>
         {
-            if ((*player).powers[pw_ironfeet] == 0 || P_Random() < 5) && leveltime & 0x1f == 0
+            if ((*player).powers[pw_ironfeet] == 0 || P_Random_class(PrClass::SlimeHurt) < 5) && leveltime & 0x1f == 0
             {
                 P_DamageMobj(
                     (*player).mo as *mut TeleptMobj,

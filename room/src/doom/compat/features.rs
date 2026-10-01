@@ -14,7 +14,15 @@ pub enum Feature
     /// (visplane HOM, plats `I_Error`, the spechit store bound + trample):
     /// vanilla demo synchronization requires them.
     LimitRemoval,
+    /// The killough per-class RNG drives simulation draws: Boom's seeded
+    /// LCG set (49 frozen classes + `pr_misc` + `pr_all_in_one`,
+    /// `boom m_random.c:73-133`) replaces the vanilla rndtable walk, each
+    /// call site drawing from its Boom RNG class. Vanilla keeps the
+    /// `dtmc::random_advance` rndtable path byte-identical -- the whole
+    /// golden suite pins it (F2-M3-T2; the callsite classification is the
+    /// task report's completeness table).
+    BoomRng,
 }
 
 /// Every capability, in definition order.
-pub const ALL: &[Feature] = &[Feature::LimitRemoval];
+pub const ALL: &[Feature] = &[Feature::LimitRemoval, Feature::BoomRng];

@@ -1,11 +1,13 @@
 //! The random-generator wrappers: C-linkage marshalling of the
 //! `state.rs` cursors through the `dtmc::random_advance` sequence
-//! primitive, plus the cursor/reset test module.
+//! primitive, the Boom-tier class dispatcher (`P_Random_class`), and the
+//! cursor/reset test module.
 
 #![allow(non_snake_case)]
 
 use std::ffi::c_int;
 
+use super::boom::PrClass;
 use super::dtmc;
 use super::state::{prndindex, rndindex};
 
@@ -13,6 +15,10 @@ use super::state::{prndindex, rndindex};
 /// random cursor. Returns the next byte from `RNDTABLE` masked to
 /// `0..=255`. This is the deterministic generator used by game logic;
 /// demos and net-play depend on its exact sequence.
+///
+/// The VANILLA generator, pinned by the demo goldens: never branch it on
+/// the tier -- Boom-class call sites go through [`P_Random_class`], which
+/// routes here unchanged while the live tier is Vanilla.
 #[no_mangle]
 pub extern "C" fn P_Random() -> c_int
 {
@@ -21,24 +27,62 @@ pub extern "C" fn P_Random() -> c_int
     val
 }
 
+/// The per-class simulation draw (F2-M3-T2): at the Vanilla tier this IS
+/// [`P_Random`] (byte-identical rndtable walk); at the Boom tier the
+/// draw comes from the class's killough LCG (`boom::draw`), seeded from
+/// the Boom demo's `rngseed` -- the compat query answers the tier, the
+/// class enum mirrors `boom m_random.h`'s frozen order. Vanilla keeps the
+/// dtmc-pinned path untouched; the whole golden suite is the proof.
+pub fn P_Random_class(class: PrClass) -> c_int
+{
+    if crate::doom::compat::queries::boom_rng()
+    {
+        super::boom::draw(class)
+    }
+    else
+    {
+        P_Random()
+    }
+}
+
 /// `int M_Random(void)` -- advance and read the game-thinker random
 /// cursor. Returns the next byte from `RNDTABLE` masked to `0..=255`.
 /// Used for non-simulation effects (e.g. menu animation) so its use
 /// does not perturb demo determinism.
+///
+/// At the Boom tier this is Boom's `M_Random() == P_Random(pr_misc)`
+/// mapping (`boom m_random.h:126`): the draw comes from the `pr_misc`
+/// LCG and ticks `prndindex` (Boom's index split), not `rndindex`.
 #[no_mangle]
 pub extern "C" fn M_Random() -> c_int
 {
-    let (idx, val) = dtmc::random_advance(unsafe { rndindex });
-    unsafe { rndindex = idx; }
-    val
+    if crate::doom::compat::queries::boom_rng()
+    {
+        super::boom::draw(PrClass::Misc)
+    }
+    else
+    {
+        let (idx, val) = dtmc::random_advance(unsafe { rndindex });
+        unsafe { rndindex = idx; }
+        val
+    }
 }
 
 /// `void M_ClearRandom(void)` -- reset both `rndindex` and
 /// `prndindex` to 0 atomically. Called at the start of a new
 /// game/demo so the random sequence reproduces.
+///
+/// The Boom seed chain runs here too (`boom::reseed`,
+/// `boom m_random.c:126-133`): Boom's `M_ClearRandom` reseeds every class
+/// LCG from `rngseed` on every call, unconditionally -- at the Vanilla
+/// tier those seeds are dead state, so the vanilla-observable behavior is
+/// exactly the cursor zeroing it always was. The demo-load order
+/// guarantees the seed source: `do_play_demo` latches the Boom options
+/// (rngseed, demo_insurance) BEFORE `G_InitNew` lands here.
 #[no_mangle]
 pub extern "C" fn M_ClearRandom()
 {
+    super::boom::reseed();
     unsafe
     {
         rndindex = 0;

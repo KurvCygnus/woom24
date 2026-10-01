@@ -15,7 +15,7 @@ use crate::doom::g_game::{
 use crate::doom::hu_stuff::HU_Start;
 use crate::doom::info::{self, *};
 use crate::doom::m_fixed::FRACBITS;
-use crate::doom::m_random::P_Random;
+use crate::doom::m_random::{P_Random_class, PrClass};
 use crate::doom::p_pspr::P_SetupPsprites;
 use crate::doom::p_setup::{deathmatch_p, deathmatchstarts, playerstarts};
 use crate::doom::p_telept::mapthing_t;
@@ -231,7 +231,7 @@ pub unsafe extern "C" fn spawn_map_thing(mthing: *mut mapthing_t)
     let mobj = spawn_mobj(x, y, z, i as c_int);
     (*mobj).spawnpoint = *mthing;
 
-    if(*mobj).tics > 0 { (*mobj).tics = 1 + (P_Random() % (*mobj).tics); }
+    if(*mobj).tics > 0 { (*mobj).tics = 1 + (P_Random_class(PrClass::SpawnThing) % (*mobj).tics); }
     if(*mobj).flags & MF_COUNTKILL != 0 { totalkills += 1; }
     if(*mobj).flags & MF_COUNTITEM != 0 { totalitems += 1; }
 

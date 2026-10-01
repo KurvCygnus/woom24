@@ -21,7 +21,7 @@ use crate::doom::info::{
     MT_SKULL, MT_SPIDER, MT_UNDEAD, MT_VILE,
 };
 use crate::doom::m_fixed::{fixed_t, FRACUNIT};
-use crate::doom::m_random::P_Random;
+use crate::doom::m_random::{P_Random_class, PrClass};
 use crate::doom::p_map::{floatok, numspechit, spechit, tmfloorz, P_TryMove};
 use crate::doom::p_maputl::P_AproxDistance;
 use crate::doom::p_mobj::P_SetMobjState;
@@ -170,7 +170,7 @@ pub unsafe extern "C" fn check_missile_range(actor: *mut mobj_t) -> Boolean
         (*actor).mobjtype as c_uint == MT_SKULL as c_int as c_uint { dist >>= 1 as c_int; }
     if dist > 200 as c_int { dist = 200 as c_int as fixed_t; }
     if(*actor).mobjtype as c_uint == MT_CYBORG as c_int as c_uint && dist > 160 as c_int { dist = 160 as c_int as fixed_t; }
-    if P_Random() < dist { return Boolean::FALSE; }
+    if P_Random_class(PrClass::MissRange) < dist { return Boolean::FALSE; }
     Boolean::TRUE
 }
 
@@ -251,7 +251,7 @@ pub unsafe extern "C" fn move_step(actor: *mut mobj_t) -> Boolean
 pub unsafe extern "C" fn try_walk(actor: *mut mobj_t) -> Boolean
 {
     if move_step(actor).is_false() { return Boolean::FALSE; }
-    (*actor).movecount = P_Random() & 15 as c_int;
+    (*actor).movecount = P_Random_class(PrClass::TryWalk) & 15 as c_int;
     Boolean::TRUE
 }
 
@@ -297,7 +297,7 @@ pub unsafe extern "C" fn new_chase_dir(actor: *mut mobj_t)
             if(*actor).movedir != turnaround as c_int && try_walk(actor).is_truthy() { return; }
         }
     
-    if P_Random() > 200 as c_int || (deltay as c_int).abs() > (deltax as c_int).abs()
+    if P_Random_class(PrClass::NewChase) > 200 as c_int || (deltay as c_int).abs() > (deltax as c_int).abs()
     {
         tdir = d[1 as c_int as usize] as c_int;
         d[1 as c_int as usize] = d[2 as c_int as usize];
@@ -323,7 +323,7 @@ pub unsafe extern "C" fn new_chase_dir(actor: *mut mobj_t)
         (*actor).movedir = olddir as c_int;
         if try_walk(actor).is_truthy() { return; }
     }
-    if P_Random() & 1 as c_int != 0
+    if P_Random_class(PrClass::NewChaseDir) & 1 as c_int != 0
     {
         tdir = DI_EAST as c_int;
         while tdir <= DI_SOUTHEAST as c_int
@@ -459,8 +459,8 @@ pub unsafe extern "C" fn action_look(actor: *mut mobj_t)
     {
         let sound = match (*((*actor).info as *mut MobjInfo)).seesound
         {
-            Sfx::Posit1 | Sfx::Posit2 | Sfx::Posit3 => { Sfx::Posit1 as c_int + P_Random() % 3 as c_int }
-            Sfx::Bgsit1 | Sfx::Bgsit2 => Sfx::Bgsit1 as c_int + P_Random() % 2 as c_int,
+            Sfx::Posit1 | Sfx::Posit2 | Sfx::Posit3 => { Sfx::Posit1 as c_int + P_Random_class(PrClass::See) % 3 as c_int }
+            Sfx::Bgsit1 | Sfx::Bgsit2 => Sfx::Bgsit1 as c_int + P_Random_class(PrClass::See) % 2 as c_int,
             s => s as c_int,
         };
         if(*actor).mobjtype as c_uint == MT_SPIDER as c_int as c_uint ||
@@ -558,7 +558,7 @@ pub unsafe extern "C" fn action_chase(actor: *mut mobj_t)
     if netgame != 0 && (*actor).threshold == 0 && P_CheckSight(actor, (*actor).target) == 0 && look_for_players(actor, Boolean::TRUE).is_truthy() { return; }
     (*actor).movecount -= 1;
     if(*actor).movecount < 0 as c_int || move_step(actor).is_false() { new_chase_dir(actor); }
-    if(*((*actor).info as *mut MobjInfo)).activesound != Sfx::None && P_Random() < 3 as c_int
+    if(*((*actor).info as *mut MobjInfo)).activesound != Sfx::None && P_Random_class(PrClass::See) < 3 as c_int
     {
         S_StartSound(
             actor as *mut c_void,

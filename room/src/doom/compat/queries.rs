@@ -19,3 +19,9 @@ use super::profiles::profile;
 
 /// Whether capability `f` is enabled at the live tier.
 pub fn enabled(f: Feature) -> bool { profile(crate::doom::compat::complevel::live_complevel()).contains(&f) }
+
+/// Whether simulation random draws come from the killough per-class LCG.
+/// Vanilla: the rndtable walk (`m_random`'s `P_Random`, the dtmc-pinned
+/// surface) | Boom: the per-class LCG (`boom m_random.c:73-117`), each
+/// call site drawing from its Boom RNG class (`m_random::P_Random_class`).
+pub fn boom_rng() -> bool { enabled(Feature::BoomRng) }

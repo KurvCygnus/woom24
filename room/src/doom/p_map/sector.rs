@@ -8,7 +8,7 @@ use std::ptr;
 
 use crate::doom::c_ffi::{mobj_t, sector_t};
 use crate::doom::m_bbox::BBox;
-use crate::doom::m_random::P_Random;
+use crate::doom::m_random::{P_Random_class, PrClass};
 use crate::doom::p_inter::P_DamageMobj;
 use crate::doom::p_maputl::P_BlockThingsIterator;
 use crate::doom::p_mobj::{P_RemoveMobj, P_SetMobjState, P_SpawnMobj};
@@ -95,8 +95,8 @@ pub unsafe extern "C" fn pit_change_sector(thing: *mut mobj_t) -> c_uint
             10,
         );
         let mo = P_SpawnMobj(thing.x, thing.y, thing.z + thing.height / 2, MT_BLOOD);
-        (*mo).momx = (P_Random() - P_Random()) << 12;
-        (*mo).momy = (P_Random() - P_Random()) << 12;
+        (*mo).momx = (P_Random_class(PrClass::Crush) - P_Random_class(PrClass::Crush)) << 12;
+        (*mo).momy = (P_Random_class(PrClass::Crush) - P_Random_class(PrClass::Crush)) << 12;
     }
     1
 }

@@ -16,7 +16,7 @@ use super::thinker::T_PlatRaise;
 use crate::doom::c_ffi as cffi;
 use crate::doom::i_timer::TICRATE;
 use crate::doom::m_fixed::FRACUNIT;
-use crate::doom::m_random::P_Random;
+use crate::doom::m_random::{P_Random_class, PrClass};
 use crate::doom::p_lights::{line_t, sector_t};
 use crate::doom::p_setup::{sectors, sides};
 use crate::doom::p_spec::{
@@ -154,7 +154,7 @@ pub unsafe extern "C" fn EV_DoPlat(line: *mut line_t, plattype: c_int, amount: c
                 (*plat).high = P_FindHighestFloorSurrounding(sec);
                 if(*plat).high < (*sec).floorheight { (*plat).high = (*sec).floorheight; }
                 (*plat).wait = TICRATE * PLATWAIT;
-                (*plat).status = P_Random() & 1;
+                (*plat).status = P_Random_class(PrClass::Plats) & 1;
                 S_StartSound(
                     &(*sec).soundorg as *const [u8; 40] as *mut c_void,
                     Sfx::Pstart as c_int,

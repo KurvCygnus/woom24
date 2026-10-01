@@ -13,7 +13,7 @@ use crate::doom::d_player::MAXPLAYERS;
 use crate::doom::g_game::gameskill;
 use crate::doom::info::{self, *};
 use crate::doom::m_fixed::{FixedMul, FRACUNIT};
-use crate::doom::m_random::P_Random;
+use crate::doom::m_random::{P_Random_class, PrClass};
 use crate::doom::p_map::{attackrange, linetarget, P_AimLineAttack, P_TryMove};
 use crate::doom::p_maputl::{P_AproxDistance, P_SetThingPosition};
 use crate::doom::p_tick::{thinker_t, P_AddThinker};
@@ -94,7 +94,7 @@ pub unsafe extern "C" fn spawn_mobj(x: c_int, y: c_int, z: c_int, type_: c_int) 
         mobj_ref.reactiontime = (*info).reactiontime;
     }
 
-    mobj_ref.lastlook = P_Random() % MAXPLAYERS as c_int;
+    mobj_ref.lastlook = P_Random_class(PrClass::LastLook) % MAXPLAYERS as c_int;
 
     let st = &mut info::states[(*info).spawnstate as usize] as *mut State;
     mobj_ref.state = st as *mut crate::doom::p_telept::state_t;
@@ -146,10 +146,10 @@ pub unsafe extern "C" fn spawn_mobj(x: c_int, y: c_int, z: c_int, type_: c_int) 
 #[export_name = "P_SpawnPuff"]
 pub unsafe extern "C" fn spawn_puff(x: c_int, y: c_int, z: c_int)
 {
-    let z = z + ((P_Random() - P_Random()) << 10);
+    let z = z + ((P_Random_class(PrClass::SpawnPuff) - P_Random_class(PrClass::SpawnPuff)) << 10);
     let th = spawn_mobj(x, y, z, MT_PUFF);
     (*th).momz = FRACUNIT;
-    (*th).tics = tics_jitter_clamp((*th).tics, P_Random());
+    (*th).tics = tics_jitter_clamp((*th).tics, P_Random_class(PrClass::SpawnPuff));
     if attackrange == MELEERANGE { set_mobj_state(th, S_PUFF3); }
 }
 
@@ -179,10 +179,10 @@ pub unsafe extern "C" fn spawn_puff(x: c_int, y: c_int, z: c_int)
 #[export_name = "P_SpawnBlood"]
 pub unsafe extern "C" fn spawn_blood(x: c_int, y: c_int, z: c_int, damage: c_int)
 {
-    let z = z + ((P_Random() - P_Random()) << 10);
+    let z = z + ((P_Random_class(PrClass::SpawnBlood) - P_Random_class(PrClass::SpawnBlood)) << 10);
     let th = spawn_mobj(x, y, z, MT_BLOOD);
     (*th).momz = FRACUNIT * 2;
-    (*th).tics = tics_jitter_clamp((*th).tics, P_Random());
+    (*th).tics = tics_jitter_clamp((*th).tics, P_Random_class(PrClass::SpawnBlood));
     if(9..=12).contains(&damage) { set_mobj_state(th, S_BLOOD2); }
     else if damage < 9 { set_mobj_state(th, S_BLOOD3); }
 }
@@ -216,7 +216,7 @@ pub unsafe extern "C" fn spawn_blood(x: c_int, y: c_int, z: c_int, damage: c_int
 pub unsafe extern "C" fn check_missile_spawn(th: *mut mobj_t)
 {
     let th = &mut *th;
-    th.tics = tics_jitter_clamp(th.tics, P_Random());
+    th.tics = tics_jitter_clamp(th.tics, P_Random_class(PrClass::Missile));
     th.x += th.momx >> 1;
     th.y += th.momy >> 1;
     th.z += th.momz >> 1;
@@ -309,7 +309,7 @@ pub unsafe extern "C" fn spawn_missile(
     if(*info).seesound != Sfx::None { S_StartSound(th as *mut c_void, (*info).seesound as c_int); }
     (*th).target = source as *const mobj_t as *mut mobj_t;
     let mut an = R_PointToAngle2(source.x, source.y, dest.x, dest.y);
-    if dest.flags & MF_SHADOW != 0 { an = an.wrapping_add(((P_Random() - P_Random()) << 20) as u32); }
+    if dest.flags & MF_SHADOW != 0 { an = an.wrapping_add(((P_Random_class(PrClass::Shadow) - P_Random_class(PrClass::Shadow)) << 20) as u32); }
     (*th).angle = an;
     an >>= ANGLETOFINESHIFT;
     (*th).momx = FixedMul((*info).speed, *finecosine.0.add(an as usize));

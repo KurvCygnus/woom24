@@ -11,7 +11,7 @@ use std::os::raw::c_uint;
 
 use crate::doom::doomstat::gamemode;
 use crate::doom::info::{MF_SOLID, MobjInfo, MT_CYBORG, MT_SPIDER};
-use crate::doom::m_random::P_Random;
+use crate::doom::m_random::{P_Random_class, PrClass};
 use crate::doom::p_telept::mobj_t;
 use crate::doom::s_sound::S_StartSound;
 use crate::doom::sounds::Sfx;
@@ -35,8 +35,8 @@ pub unsafe extern "C" fn action_scream(actor: *mut mobj_t)
     let sound = match (*((*actor).info as *mut MobjInfo)).deathsound
     {
         Sfx::None => return,
-        Sfx::Podth1 | Sfx::Podth2 | Sfx::Podth3 => Sfx::Podth1 as c_int + P_Random() % 3 as c_int,
-        Sfx::Bgdth1 | Sfx::Bgdth2 => Sfx::Bgdth1 as c_int + P_Random() % 2 as c_int,
+        Sfx::Podth1 | Sfx::Podth2 | Sfx::Podth3 => Sfx::Podth1 as c_int + P_Random_class(PrClass::Scream) % 3 as c_int,
+        Sfx::Bgdth1 | Sfx::Bgdth2 => Sfx::Bgdth1 as c_int + P_Random_class(PrClass::Scream) % 2 as c_int,
         s => s as c_int,
     };
     if(*actor).mobjtype as c_uint == MT_SPIDER as c_int as c_uint ||

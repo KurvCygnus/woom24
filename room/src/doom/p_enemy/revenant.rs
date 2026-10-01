@@ -11,7 +11,7 @@ use std::os::raw::c_uint;
 use crate::doom::d_loop::gametic;
 use crate::doom::info::{MobjInfo, MT_SMOKE, MT_TRACER};
 use crate::doom::m_fixed::{fixed_t, FixedMul, FRACUNIT};
-use crate::doom::m_random::P_Random;
+use crate::doom::m_random::{P_Random_class, PrClass};
 use crate::doom::p_inter::P_DamageMobj;
 use crate::doom::p_maputl::P_AproxDistance;
 use crate::doom::p_mobj::{P_SpawnMissile, P_SpawnMobj, P_SpawnPuff};
@@ -84,7 +84,7 @@ pub unsafe extern "C" fn action_tracer(actor: *mut mobj_t)
         MT_SMOKE,
     );
     (*th).momz = FRACUNIT as fixed_t;
-    (*th).tics -= P_Random() & 3 as c_int;
+    (*th).tics -= P_Random_class(PrClass::Tracer) & 3 as c_int;
     if(*th).tics < 1 as c_int { (*th).tics = 1 as c_int; }
     let dest: *mut mobj_t = (*actor).tracer;
     if dest.is_null() || (*dest).health <= 0 as c_int { return; }
@@ -150,7 +150,7 @@ pub unsafe extern "C" fn action_skel_fist(actor: *mut mobj_t)
     super::attacks::action_face_target(actor);
     if check_melee_range(actor).is_truthy()
     {
-        damage = (P_Random() % 10 as c_int + 1 as c_int) * 6 as c_int;
+        damage = (P_Random_class(PrClass::SkelFist) % 10 as c_int + 1 as c_int) * 6 as c_int;
         S_StartSound(actor as *mut c_void, Sfx::Skepch as c_int);
         P_DamageMobj((*actor).target, actor, actor, damage);
     }

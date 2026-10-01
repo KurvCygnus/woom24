@@ -53,7 +53,7 @@ mod tests
             seen.push(row);
         }
         assert_eq!(profile(Complevel::Vanilla), &[] as &[Feature]);
-        assert_eq!(profile(Complevel::Boom), &[Feature::LimitRemoval] as &[Feature]);
+        assert_eq!(profile(Complevel::Boom), &[Feature::LimitRemoval, Feature::BoomRng] as &[Feature]);
     }
 
     /// The live tier defaults to Vanilla and round-trips through the setter.
