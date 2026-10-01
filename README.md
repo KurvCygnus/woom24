@@ -19,8 +19,9 @@ deployment: the engine is a pure library crate and every platform is a thin shel
   C-vs-Rust differential-test culture intact.
 - **Shells**: native desktop (winit + wgpu + rodio) and web (`wasm32-unknown-unknown` +
   wasm-bindgen, WebGL2/Canvas2D presenters, Web Audio, self-contained static deployment).
-- **Modern rendering** (in progress): uncapped FPS with full visible-motion interpolation,
-  arbitrary internal raster resolution, widescreen frustum.
+- **Modern rendering**: uncapped FPS with full visible-motion interpolation, arbitrary internal
+  raster resolution, widescreen frustum with an adjustable 4:3-equivalent FOV (60..=120, default
+  90; web `?aspect=wide&fov=N` / `woom24_set_video()`, native `-aspect wide -fov N`).
 - **Compatibility roadmap**: Vanilla → Limit-Removing → Boom → MBF → MBF21 → ID24
   (spec-first; see `docs/DESIGN.md`).
 

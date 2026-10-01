@@ -47,7 +47,7 @@ demo-synchronization surface and boundary shims re-exporting upstream names. Lan
 
 | Unit | Spec | Delivers | Depends on | Status |
 |---|---|---|---|---|
-| F1 modern rendering | local spec | uncapped FPS (full visible-motion interpolation), arbitrary internal raster resolution, 4:3 correction baseline, extended-frustum widescreen (configurable) | — | M1+M2 landed (r_interp + frame/pump split; `video_cfg` + arbitrary raster); M3 (widescreen) next |
+| F1 modern rendering | local spec | uncapped FPS (full visible-motion interpolation), arbitrary internal raster resolution, 4:3 correction baseline, extended-frustum widescreen (configurable) | — | **COMPLETE**: M1+M2+M3 landed (r_interp + frame/pump split; `video_cfg` + arbitrary raster; Wide extended frustum with adjustable 4:3-equivalent FOV 60..=120 via `?aspect=wide&fov=N` / `woom24_set_video` / native `-aspect`/`-fov`; VanillaStretch frames byte-identical, pinned by the Wide frame anchors `tests/video_wide.rs`) |
 | F2 complevel backbone | local spec | `Complevel` enum + detection + behavior/limit tables, demo format layer (vanilla/longtics/Boom/MBF), limit-removing | F1 (demo golden infrastructure) | spec ready |
 | F3 MBF/DeHacked | local spec | MBF behaviors, `deh` typed mutation pipeline (DSDHacked-ready), MBF21 | F2 | spec ready |
 | F4 ID24 | local spec | ID24 additive layer (the name's promise) | F3 | spec ready |

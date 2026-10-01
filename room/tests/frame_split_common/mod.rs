@@ -147,7 +147,9 @@ extern "C"
     static mut prndindex: c_int;
 }
 
-fn capture() -> FinalState
+/// Snapshot the engine's current simulation state (pub for the Wide frame
+/// anchors, whose phase 2 snapshots the state after its own settle pumps).
+pub fn capture() -> FinalState
 {
     use room::doom::d_player::{consoleplayer, players, MAXPLAYERS};
 
@@ -332,21 +334,30 @@ pub fn run(jittered: bool) -> FinalState
     got
 }
 
+/// Compare a run's final state against an arbitrary expected constant,
+/// field-by-field, naming the comparison in every message (F1 M3: the Wide
+/// frame anchors freeze their own per-config states instead of the canonical
+/// [`EXPECTED`], which is only valid for the no-apply drive).
+pub fn assert_matches(got: &FinalState, expected: &FinalState, what: &str)
+{
+    assert_eq!(got.gametic, expected.gametic, "{what}: gametic");
+    assert_eq!(got.leveltime, expected.leveltime, "{what}: leveltime");
+    assert_eq!(got.gamestate, expected.gamestate, "{what}: gamestate");
+    assert_eq!(got.rndindex, expected.rndindex, "{what}: rndindex");
+    assert_eq!(got.prndindex, expected.prndindex, "{what}: prndindex");
+    assert_eq!(got.health, expected.health, "{what}: health");
+    assert_eq!(got.armorpoints, expected.armorpoints, "{what}: armorpoints");
+    assert_eq!(got.killcount, expected.killcount, "{what}: killcount");
+    assert_eq!(got.readyweapon, expected.readyweapon, "{what}: readyweapon");
+    assert_eq!(got.ammo, expected.ammo, "{what}: ammo");
+    assert_eq!(got.mo_x, expected.mo_x, "{what}: mo_x");
+    assert_eq!(got.mo_y, expected.mo_y, "{what}: mo_y");
+    assert_eq!(got.mo_z, expected.mo_z, "{what}: mo_z");
+    assert_eq!(got.mo_angle, expected.mo_angle, "{what}: mo_angle");
+}
+
 /// Compare a run's final state against the shared EXPECTED constant.
 pub fn assert_matches_expected(got: &FinalState)
 {
-    assert_eq!(got.gametic, EXPECTED.gametic, "gametic");
-    assert_eq!(got.leveltime, EXPECTED.leveltime, "leveltime");
-    assert_eq!(got.gamestate, EXPECTED.gamestate, "gamestate");
-    assert_eq!(got.rndindex, EXPECTED.rndindex, "rndindex");
-    assert_eq!(got.prndindex, EXPECTED.prndindex, "prndindex");
-    assert_eq!(got.health, EXPECTED.health, "health");
-    assert_eq!(got.armorpoints, EXPECTED.armorpoints, "armorpoints");
-    assert_eq!(got.killcount, EXPECTED.killcount, "killcount");
-    assert_eq!(got.readyweapon, EXPECTED.readyweapon, "readyweapon");
-    assert_eq!(got.ammo, EXPECTED.ammo, "ammo");
-    assert_eq!(got.mo_x, EXPECTED.mo_x, "mo_x");
-    assert_eq!(got.mo_y, EXPECTED.mo_y, "mo_y");
-    assert_eq!(got.mo_z, EXPECTED.mo_z, "mo_z");
-    assert_eq!(got.mo_angle, EXPECTED.mo_angle, "mo_angle");
+    assert_matches(got, &EXPECTED, "canonical drive");
 }
