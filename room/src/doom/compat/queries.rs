@@ -274,6 +274,10 @@ mod tests
                         | Feature::BoomCheckAmmoNoSwitch
                         | Feature::BoomFastParms
                         | Feature::BoomFinale
+                        // GeneralizedSpecials: enabled at Boom, deferred at
+                        // the call sites until the p_genlin port (mod.rs
+                        // F2-M3-T5) -- no query exists for it yet.
+                        | Feature::GeneralizedSpecials
                 ),
                 "unhandled capability {cap:?}"
             );

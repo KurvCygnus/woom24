@@ -40,6 +40,11 @@ pub fn profile(c: Complevel) -> &'static [Feature]
                 Feature::BoomCheckAmmoNoSwitch,
                 Feature::BoomFastParms,
                 Feature::BoomFinale,
+                // GeneralizedSpecials: ENABLED at Boom (Boom demos carry
+                // generalized lines) with the p_genlin port deferred behind
+                // the documented desync window (mod.rs F2-M3-T5) -- the
+                // BoomSectorCheck/BoomSectorActive deferment pattern.
+                Feature::GeneralizedSpecials,
             ],
     }
 }

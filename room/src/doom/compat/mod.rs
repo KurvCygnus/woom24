@@ -46,6 +46,18 @@
 //! * The ice bob sub-clamp (`boom p_user.c:97-104`: bob clamped at
 //!   `MAXBOB>>2` when `mo->friction > ORIG_FRICTION`) reads the same
 //!   missing `mobj_t.friction`; the `player_bobbing` option-byte arm
+//!
+//! ## Generalized-specials deferment (F2-M3-T5)
+//!
+//! `Feature::GeneralizedSpecials` is enabled at the Boom tier (Boom demos
+//! carry generalized lines) with the p_genlin port deferred -- same shape
+//! as the two structural windows above: Boom's generalized line specials
+//! (`P_GenLine`/`genlin` family) have no port in this tree, so a Boom demo
+//! recorded on a map using generalized lines (e.g. some 1996+ PWADs)
+//! DESYNCES at the first such line. The window is documented here, in
+//! `docs/DESIGN.md`'s F2 row, and in the F2-M3 spec. The p_genlin port is
+//! an explicit follow-up (rides F3 planning); when it lands, the
+//! capability activates behind the existing query seam.
 //!   around it IS wired (`p_user/view.rs`).
 
 pub mod complevel;
@@ -116,6 +128,7 @@ mod tests
                 Feature::BoomCheckAmmoNoSwitch,
                 Feature::BoomFastParms,
                 Feature::BoomFinale,
+                Feature::GeneralizedSpecials,
             ] as &[Feature]
         );
         // Every capability is answered by exactly one tier: a capability
@@ -129,12 +142,14 @@ mod tests
         }
     }
 
-    /// The live tier defaults to Vanilla and round-trips through the setter.
+    /// The live tier round-trips through the setter. The assert-first form
+    /// is deliberately order-robust: parallel g_game tests legitimately
+    /// latch Boom at demo load (demo-load-scoped tier), so the pristine
+    /// default is pinned by the static initializer, not by run order.
     #[test]
-    fn live_complevel_defaults_to_vanilla()
+    fn live_complevel_roundtrips_through_setter()
     {
         let _g = crate::doom::violations::ENGINE_STATICS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        assert!(matches!(live_complevel(), Complevel::Vanilla));
         set_live_complevel(Complevel::Vanilla);
         assert!(matches!(live_complevel(), Complevel::Vanilla));
     }

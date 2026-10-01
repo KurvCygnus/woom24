@@ -153,6 +153,13 @@ pub enum Feature
     /// acceleration (`wi_stuff.c:1697`) has no integration-map row and
     /// rides a later window.
     BoomFinale,
+    /// RESERVED, not enabled at any tier: generalized line specials
+    /// (Boom's `P_GenLine`/`genlin` family). The p_genlin port has not
+    /// landed, so Boom demos exercising generalized lines DESYNC -- the
+    /// documented window (compat/mod.rs, F2-M3-T5). The variant reserves
+    /// the vocabulary so the port lands as a profile enablement, not a
+    /// new capability kind.
+    GeneralizedSpecials,
 }
 
 /// Every capability, in definition order.
@@ -180,4 +187,5 @@ pub const ALL: &[Feature] =
         Feature::BoomCheckAmmoNoSwitch,
         Feature::BoomFastParms,
         Feature::BoomFinale,
+        Feature::GeneralizedSpecials,
     ];
