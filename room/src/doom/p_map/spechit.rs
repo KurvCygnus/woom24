@@ -94,7 +94,6 @@ pub(super) unsafe fn spechit_overrun(ld: *mut line_t)
 mod tests
 {
     use std::ffi::{c_int, c_void};
-    use std::sync::Mutex;
 
     use crate::doom::c_ffi::{line_t, mobj_t, sector_t, vertex_t, DEFAULT_SPECHIT_MAGIC};
     use crate::doom::m_argv::{myargc, myargv};
@@ -112,7 +111,13 @@ mod tests
 
     use super::spechit_overrun;
 
-    static LOCK: Mutex<()> = Mutex::new(());
+    //* Serialised on the crate-wide engine-statics lock: these tests
+    //* snapshot/restore the spechit-drive statics AND the process-wide
+    //* `myargc` / `myargv` pair, the same global pair other argv-shaped
+    //* test groups mutate (compat/demo F2-M1, m_argv/lookup) -- one shared
+    //* lock keeps those windows from interleaving under cargo's default
+    //* parallel test execution.
+    use crate::doom::violations::ENGINE_STATICS_TEST_LOCK as LOCK;
 
     /// Drives `PIT_CheckLine` with a synthetic two-sided special line while
     /// `numspechit` is already at/after the array bound, and asserts the push
@@ -242,9 +247,9 @@ mod tests
     #[test]
     fn spechit_emulation_records_census_hit()
     {
-        // Census window: besides the module lock below, the crate-wide
-        // census lock must be held so no sibling census test's reset_all()
-        // zeroes the counter mid-window (see violations.rs).
+        // Census window: besides the shared engine-statics lock below, the
+        // crate-wide census lock must be held so no sibling census test's
+        // reset_all() zeroes the counter mid-window (see violations.rs).
         let _census = violations::CENSUS_TEST_LOCK
             .lock()
             .unwrap_or_else(|e| e.into_inner());
@@ -274,7 +279,7 @@ mod tests
     /// sentinel values pre-set in every trample-target slot; returns the
     /// full target-slot state so the caller can assert which slot took
     /// the write. Snapshot/restores every global it touches. The caller
-    /// must hold the module `LOCK`.
+    /// must hold the shared engine-statics lock (`ENGINE_STATICS_TEST_LOCK`).
     unsafe fn drive_spechit_overrun(count: c_int, line_index: usize) -> ([fixed_t; 4], c_int, c_int)
     {
         // Snapshot everything the emulation (or this drive) touches.

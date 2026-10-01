@@ -79,9 +79,12 @@ mod tests
     use super::super::state::{myargc, myargv};
     use super::*;
 
-    //* Serialises argv installation: the tests mutate the process-wide
-    //* `myargc` / `myargv` statics.
-    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    //* Serialises argv installation on the crate-wide engine-statics lock:
+    //* the tests mutate the process-wide `myargc` / `myargv` statics, the
+    //* same global pair other argv-shaped test groups mutate (compat/demo
+    //* F2-M1, p_map/spechit) -- one shared lock keeps those windows from
+    //* interleaving under cargo's default parallel test execution.
+    use crate::doom::violations::ENGINE_STATICS_TEST_LOCK as LOCK;
 
     //* Installs a fake argv whose storage leaks for the process
     //* lifetime (test-scale allocations); every test resets the
@@ -107,7 +110,7 @@ mod tests
     #[test]
     fn check_parm_with_args_matches_case_insensitively()
     {
-        let _g = LOCK.lock().unwrap();
+        let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
         unsafe
         {
             install_argv(&["woom", "-FILE", "x.wad", "-iwad", "y.wad"]);
@@ -132,7 +135,7 @@ mod tests
     #[test]
     fn check_parm_with_args_respects_num_args_window()
     {
-        let _g = LOCK.lock().unwrap();
+        let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
         unsafe
         {
             install_argv(&["woom", "-b", "y", "-iwad", "doom.wad"]);
@@ -157,7 +160,7 @@ mod tests
     #[test]
     fn check_parm_with_args_degenerate_windows()
     {
-        let _g = LOCK.lock().unwrap();
+        let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
         unsafe
         {
             install_argv(&["woom", "-file", "x.wad"]);
@@ -179,7 +182,7 @@ mod tests
     #[test]
     fn check_parm_and_parm_exists_wrap_the_scan()
     {
-        let _g = LOCK.lock().unwrap();
+        let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
         unsafe
         {
             install_argv(&["woom", "-nomusic", "-file", "x.wad"]);
