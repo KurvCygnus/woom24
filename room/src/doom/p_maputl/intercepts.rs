@@ -556,11 +556,16 @@ mod tests
 {
     use super::*;
     use std::ffi::c_int;
-    use std::sync::Mutex;
 
     use crate::doom::violations::{self, VanillaViolation};
 
-    static LOCK: Mutex<()> = Mutex::new(());
+    // ! The overrun-layout test TRAMPLES live engine statics (the
+    // ! emulation writes bmapwidth/bmaporgx/bmaporgy/bmapheight for
+    // ! real), so it must serialize against the whole engine-statics
+    // ! test family -- a private mutex here let the bfg draw pin and
+    // ! other ENGINE-lock holders read the trampled bmapwidth with a
+    // ! null blockmap (flaky STATUS_ACCESS_VIOLATION).
+    use crate::doom::violations::ENGINE_STATICS_TEST_LOCK as LOCK;
 
     /// Baseline contract (F10 wave B2a): this layout pin was written and
     /// run GREEN against the pre-move `InterceptsMemoryOverrun` body

@@ -51,7 +51,7 @@ pub unsafe extern "C" fn P_SpawnDoorCloseIn30(sec: *mut sector_t)
     (*door).r#type = vld_normal;
     (*door).speed = VDOORSPEED;
     (*door).topcountdown = 30 * TICRATE;
-    (*door).line = std::ptr::null_mut(); // jff 1/31/98 (boom p_doors.c:1670)
+    (*door).line = std::ptr::null_mut(); // jff 1/31/98 (boom p_doors.c:627)
 }
 
 /// Spawn a door thinker that opens `sec` after 5 minutes (`vld_raiseIn5Mins`).
@@ -92,5 +92,5 @@ pub unsafe extern "C" fn P_SpawnDoorRaiseIn5Mins(sec: *mut sector_t, _secnum: c_
     (*door).topheight -= 4 * FRACUNIT;
     (*door).topwait = VDOORWAIT;
     (*door).topcountdown = 5 * 60 * TICRATE;
-    (*door).line = std::ptr::null_mut(); // jff 1/31/98 (boom p_doors.c:1691)
+    (*door).line = std::ptr::null_mut(); // jff 1/31/98 (boom p_doors.c:660)
 }

@@ -86,7 +86,10 @@ pub enum Feature
     /// 251-273`).
     BoomDoorLight,
     /// [G] God mode is 100%: the `CF_GODMODE` cheat blocks any damage,
-    /// not just damage < 1000 (`boom p_inter.c:754-759`).
+    /// not just damage < 1000 (`boom p_inter.c:754-759`), and the
+    /// death-exit sector (special 11) stops stripping the cheat (`boom
+    /// p_spec.c:2196-2200` -- the strip runs only under Boom's
+    /// `compatibility` switch, byte 1).
     BoomGodMode,
     /// Tier-keyed (dsda `comp_floors` fix level 7: byte-INDEPENDENT --
     /// both references agree the clamp is on for the whole Boom tier,
@@ -105,10 +108,19 @@ pub enum Feature
     /// flag.
     BoomDoorStuck,
     /// [G] Stair builders increment the step height only for steps that
-    /// are actually started (after the busy check, not before it) and
-    /// initialize the stair's `crush` field (`boom p_floor.c:782-790,
-    /// 739-745, 807`).
+    /// are actually started (after the busy check, not before it) --
+    /// Boom's `compatibility`-byte arm (`boom p_floor.c:782-790`).
+    /// Vanilla increments before the busy check, so a skipped step
+    /// double-steps the whole rest of the stair.
     BoomStairs,
+    /// [BoomEngine] Stair builders initialize the thinker's `crush`
+    /// field from the stair type (`boom p_floor.c:739-745, 807`;
+    /// `build8` -> false, `turbo16` -> true). The upstream gate is
+    /// `demo_compatibility` -- byte-INDEPENDENT (always false at the
+    /// Boom tier, `boom g_game.c:1993`), unlike the stepsize order that
+    /// stays on [`Feature::BoomStairs`]. Vanilla leaves `crush`
+    /// uninitialized at this site.
+    BoomStairCrush,
     /// [G] Zero-tag lines are restricted: walkover/use/shoot dispatch
     /// refuses lines with tag 0 unless their special is on the
     /// zero-tag-allowed list (`boom p_spec.c:964-1023`, call sites
@@ -162,6 +174,7 @@ pub const ALL: &[Feature] =
         Feature::BoomFloorClamp,
         Feature::BoomDoorStuck,
         Feature::BoomStairs,
+        Feature::BoomStairCrush,
         Feature::BoomZeroTags,
         Feature::BoomSectorActive,
         Feature::BoomCheckAmmoNoSwitch,

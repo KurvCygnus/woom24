@@ -309,9 +309,11 @@ pub unsafe extern "C" fn EV_BuildStairs(line: *mut line_t, stype: c_int) -> c_in
         (*floor).speed = speed;
         let mut height: fixed_t = (*sec).floorheight + stairsize;
         (*floor).floordestheight = height;
-        // jff 2/27/98: fix the uninitialized crush field (boom
-        // p_floor.c:739-745); vanilla leaves it untouched at this tier.
-        if crate::doom::compat::queries::stairs()
+        // jff 2/27/98: fix the uninitialized crush field. Boom gates this
+        // on `demo_compatibility` (boom p_floor.c:739-745) -- byte-
+        // INDEPENDENT, unlike the stepsize order below (`compatibility`,
+        // :782-790); vanilla leaves `crush` untouched at this tier.
+        if crate::doom::compat::queries::stair_crush_init()
         {
             (*floor).crush = if stype == stair_turbo16 { 1 } else { 0 };
         }
@@ -371,9 +373,12 @@ pub unsafe extern "C" fn EV_BuildStairs(line: *mut line_t, stype: c_int) -> c_in
                 (*floor).sector = sec as *mut sector_t;
                 (*floor).speed = speed;
                 (*floor).floordestheight = height;
-                // jff 2/27/98 (boom p_floor.c:807): the stair's crush field
-                // follows the stair type at the Boom tier.
-                if crate::doom::compat::queries::stairs()
+                // jff 2/27/98 (boom p_floor.c:807): the stair's crush
+                // field follows the stair type. Same byte-INDEPENDENT
+                // `demo_compatibility` gate as the first step (:739-745);
+                // the `compatibility` byte governs only the stepsize
+                // order above.
+                if crate::doom::compat::queries::stair_crush_init()
                 {
                     (*floor).crush = if stype == stair_turbo16 { 1 } else { 0 };
                 }
@@ -384,4 +389,198 @@ pub unsafe extern "C" fn EV_BuildStairs(line: *mut line_t, stype: c_int) -> c_in
         }
     }
     rtn
+}
+
+#[cfg(test)]
+mod tests
+{
+    use super::*;
+
+    use crate::doom::compat::complevel::{set_live_complevel, Complevel};
+    use crate::doom::compat::demo::{clear_boom_demo_state, latch_boom_demo_state};
+    use crate::doom::p_setup::numsectors;
+    use crate::doom::p_tick::P_InitThinkers;
+    use crate::doom::violations::ENGINE_STATICS_TEST_LOCK;
+    use crate::doom::z_zone::Z_Init;
+
+    /// One-time engine boot for the stair drives: the Zone (`EV_BuildStairs`
+    /// `Z_Malloc`s its thinkers) and the thinker-list cap. `Z_Init` grabs
+    /// the platform zone once per process; the test binary never calls it
+    /// elsewhere.
+    fn boot_engine_once()
+    {
+        static BOOT: std::sync::Once = std::sync::Once::new();
+        BOOT.call_once(|| unsafe
+        {
+            Z_Init();
+            P_InitThinkers();
+        });
+    }
+
+    /// Synthetic stair chain: `s0` (tag 7, the trigger) lines onto the
+    /// BUSY `s1` and the free `s2`. All floors share `floorpic` 0 so the
+    /// texture walk never stops. The busy middle sector is exactly the
+    /// shape that separates the two upstream gates: the stepsize order
+    /// (`compatibility`, boom p_floor.c:782-790) decides whether the
+    /// skipped step still increments the running height (the vanilla
+    /// double-step), while the crush inits (`demo_compatibility`,
+    /// :739-745/:807) are byte-INDEPENDENT.
+    struct StairFixture
+    {
+        sec_storage: Vec<cffi::sector_t>,
+        line_storage: Vec<cffi::line_t>,
+        line_ptrs: Vec<*mut c_void>,
+    }
+
+    impl StairFixture
+    {
+        /// `build8` steps 8 units, `turbo16` 16. `s0` starts at 64 units.
+        unsafe fn new(stairsize: fixed_t) -> Self
+        {
+            let mut sec_storage: Vec<cffi::sector_t> =
+                (0..3).map(|_| unsafe { std::mem::zeroed() }).collect();
+            let mut line_storage: Vec<cffi::line_t> =
+                (0..2).map(|_| unsafe { std::mem::zeroed() }).collect();
+            let mut line_ptrs: Vec<*mut c_void> = Vec::with_capacity(2);
+
+            let s0 = &mut sec_storage[0] as *mut cffi::sector_t;
+            let s1 = &mut sec_storage[1] as *mut cffi::sector_t;
+            let s2 = &mut sec_storage[2] as *mut cffi::sector_t;
+
+            (*s0).tag = 7;
+            (*s0).floorheight = 64 * FRACUNIT;
+            (*s1).floorheight = 40 * FRACUNIT;
+            (*s2).floorheight = 16 * FRACUNIT;
+            // `s1` is already moving: the busy check must skip it.
+            (*s1).specialdata = std::ptr::NonNull::<u8>::dangling().as_ptr() as *mut c_void;
+
+            for (i, back) in [s1, s2].into_iter().enumerate()
+            {
+                let l = &mut line_storage[i] as *mut cffi::line_t;
+                (*l).flags = LinedefFlag::TWOSIDED as i16;
+                if i == 0 { (*l).tag = 7; } // the trigger line tags s0
+                (*l).frontsector = s0 as *mut _;
+                (*l).backsector = back as *mut _;
+                line_ptrs.push(l as *mut c_void);
+            }
+            (*s0).linecount = 2;
+            (*s0).lines = line_ptrs.as_mut_ptr();
+
+            let _ = stairsize;
+            StairFixture { sec_storage, line_storage, line_ptrs }
+        }
+
+        unsafe fn install(&mut self) -> (*mut cffi::sector_t, c_int)
+        {
+            assert_eq!(self.line_storage.len(), self.line_ptrs.len(), "fixture wiring");
+            let sectors_before = std::ptr::addr_of!(sectors).read();
+            let numsectors_before = std::ptr::addr_of!(numsectors).read();
+            sectors = self.sec_storage.as_mut_ptr();
+            numsectors = self.sec_storage.len() as c_int;
+            (sectors_before, numsectors_before)
+        }
+
+        unsafe fn restore(before: (*mut cffi::sector_t, c_int))
+        {
+            sectors = before.0;
+            numsectors = before.1;
+        }
+
+        /// The `floormove_t` EV_BuildStairs joined for `sec_storage[i]`.
+        unsafe fn thinker(&self, i: usize) -> *mut floormove_t
+        {
+            self.sec_storage[i].specialdata as *mut floormove_t
+        }
+    }
+
+    /// Site test for the M2 fix: the stair `crush` inits are
+    /// byte-INDEPENDENT (boom p_floor.c:739-745, 807 -- upstream's
+    /// `demo_compatibility`, false for every Boom-format demo whatever
+    /// the header byte, g_game.c:1993) while the stepsize order follows
+    /// the byte (boom p_floor.c:782-790): at byte 0 the skipped busy
+    /// step no longer increments the running height; vanilla and byte 1
+    /// keep the double-step.
+    #[test]
+    fn boom_stairs_crush_init_is_byte_independent_and_stepsize_order_follows_the_byte()
+    {
+        let _g = ENGINE_STATICS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        boot_engine_once();
+
+        // (tier, byte-latched) x stype: the full three-state matrix.
+        for (label, byte) in
+            [("vanilla", None), ("boom-byte-0", Some(false)), ("boom-byte-1", Some(true))]
+        {
+            match byte
+            {
+                Some(false) =>
+                {
+                    set_live_complevel(Complevel::Boom);
+                    latch_boom_demo_state(false, Default::default());
+                }
+                Some(true) =>
+                {
+                    set_live_complevel(Complevel::Boom);
+                    latch_boom_demo_state(true, Default::default());
+                }
+                None =>
+                {
+                    set_live_complevel(Complevel::Vanilla);
+                    clear_boom_demo_state();
+                }
+            }
+
+            for (stype, stairsize, crush_at_boom) in
+                [(stair_build8, 8 * FRACUNIT, 0), (stair_turbo16, 16 * FRACUNIT, 1)]
+            {
+                let mut fx = unsafe { StairFixture::new(stairsize) };
+                let before = unsafe { fx.install() };
+
+                let rtn = unsafe {
+                    EV_BuildStairs(
+                        fx.line_ptrs[0] as *mut cffi::line_t as *mut _,
+                        stype,
+                    )
+                };
+                assert_eq!(rtn, 1, "{label}: the stair starts");
+
+                unsafe
+                {
+                    // First step: started on s0, dest one stairsize up.
+                    let f0 = fx.thinker(0);
+                    assert!(!f0.is_null(), "{label}: s0 thinker joined");
+                    assert_eq!((*f0).floordestheight, 64 * FRACUNIT + stairsize);
+                    // The crush init: byte-INDEPENDENT at the Boom tier
+                    // (the M2 fix), untouched at vanilla -- which reads
+                    // as 0 here only because our Z_Malloc zero-fills.
+                    assert_eq!((*f0).crush, if byte.is_some() { crush_at_boom } else { 0 });
+
+                    // Second step lands on the free s2. The stepsize
+                    // order decides how much of the running height it
+                    // carries: Boom byte 0 skips the busy s1 WITHOUT
+                    // incrementing (dest = base + 2 steps); vanilla and
+                    // Boom byte 1 increment across the skipped sector
+                    // too (the vanilla double-step: base + 3 steps).
+                    let f2 = fx.thinker(2);
+                    assert!(!f2.is_null(), "{label}: s2 thinker joined");
+                    let expected_steps = if byte == Some(false) { 2 } else { 3 };
+                    assert_eq!((*f2).floordestheight, 64 * FRACUNIT + expected_steps * stairsize);
+                    // The :807 site: same byte-independence as the first.
+                    assert_eq!((*f2).crush, if byte.is_some() { crush_at_boom } else { 0 });
+
+                    // The busy s1 keeps its own marker: no thinker was
+                    // joined over it.
+                    assert!(std::ptr::eq(
+                        fx.sec_storage[1].specialdata,
+                        std::ptr::NonNull::<u8>::dangling().as_ptr() as *mut c_void
+                    ));
+                }
+
+                unsafe { StairFixture::restore(before); }
+            }
+        }
+
+        // Restore the session defaults for the rest of the binary.
+        set_live_complevel(Complevel::Vanilla);
+        clear_boom_demo_state();
+    }
 }

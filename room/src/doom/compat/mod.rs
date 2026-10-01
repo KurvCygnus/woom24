@@ -30,6 +30,23 @@
 //!   `specialdata` cannot classify independently-running thinkers).
 //!   Vanilla busy checks stay at every site at both tiers; the call
 //!   sites (stairs first-step, donut s2, plats) ride the window.
+//!
+//! ## Missing-engine-feature windows (F2-M3-T3 fix round)
+//!
+//! Two more Boom behaviors have no branch because the engine feature
+//! they gate does not exist in this tree yet; both desync only Boom
+//! demos recorded with the option byte off / played on friction maps:
+//!
+//! * `T_Friction` (variable-friction sector thinkers, `boom
+//!   p_spec.c:2779-2845` + the `variable_friction` option byte the
+//!   demo codec already parses): our doomgeneric baseline has no
+//!   friction thinker and no `mobj_t.friction`/`movefactor` fields --
+//!   the whole thinker is a port, not a branch. Boom demos on icy/muddy
+//!   sectors keep vanilla stopping until it lands.
+//! * The ice bob sub-clamp (`boom p_user.c:97-104`: bob clamped at
+//!   `MAXBOB>>2` when `mo->friction > ORIG_FRICTION`) reads the same
+//!   missing `mobj_t.friction`; the `player_bobbing` option-byte arm
+//!   around it IS wired (`p_user/view.rs`).
 
 pub mod complevel;
 pub mod demo;
@@ -93,6 +110,7 @@ mod tests
                 Feature::BoomFloorClamp,
                 Feature::BoomDoorStuck,
                 Feature::BoomStairs,
+                Feature::BoomStairCrush,
                 Feature::BoomZeroTags,
                 Feature::BoomSectorActive,
                 Feature::BoomCheckAmmoNoSwitch,

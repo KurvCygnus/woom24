@@ -768,4 +768,113 @@ mod tests
             GeometryFixture::restore(before);
         }
     }
+
+    /// Site test for the BoomTrueTwoSided + BoomHeightInits arms (boom
+    /// p_spec.c:226-263, 313-316, 470-474, 505-509): at Boom byte 0
+    /// `twoSided` answers real sidedef presence (the 2S flag alone no
+    /// longer counts), `getNextSector` refuses a self-referential back
+    /// sector, and the surrounding sweeps start at the overflow-safe
+    /// sentinels (-32000/32000/-32000 << FRACBITS). The compatibility
+    /// byte 1 restores every vanilla arm.
+    #[test]
+    fn boom_tier_true_two_sided_and_height_sentinels_match_the_reference()
+    {
+        use crate::doom::compat::complevel::{set_live_complevel, Complevel};
+        use crate::doom::compat::demo::{clear_boom_demo_state, latch_boom_demo_state};
+
+        let _engine = ENGINE_STATICS_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+
+        unsafe
+        {
+            // --- Phase A: the two-sidedness arms. The self-referential
+            // line here would legitimately poison the height sweeps at
+            // vanilla (getNextSector hands the center back -- the
+            // overrun emulation), so the sentinel finders get their own
+            // clean graph in phase B.
+            let mut fx = GeometryFixture::build(2, 0);
+            // Line 1: 2S flag set, but the back sidedef is missing --
+            // the exact case true two-sidedness exists for.
+            (*fx.line(1)).sidenum[1] = -1;
+            // Line 0: self-referential (front == back == center).
+            let center = fx.center();
+            (*fx.line(0)).frontsector = center as *mut c_void;
+            (*fx.line(0)).backsector = center as *mut c_void;
+            let before = fx.install();
+
+            // Vanilla: the flag-mask two-sidedness and the
+            // self-backsector return.
+            set_live_complevel(Complevel::Vanilla);
+            clear_boom_demo_state();
+            assert_eq!(two_sided(0, 1), LinedefFlag::TWOSIDED as c_int);
+            assert_eq!(get_next_sector(fx.line(0), fx.center()), fx.center());
+
+            // Boom, byte 0: real two-sidedness; the self-referential
+            // back sector is refused.
+            set_live_complevel(Complevel::Boom);
+            latch_boom_demo_state(false, Default::default());
+            assert_eq!(two_sided(0, 1), 0, "missing back sidedef is not two-sided");
+            assert!(get_next_sector(fx.line(0), fx.center()).is_null());
+
+            // Boom, byte 1: the compatibility byte restores the vanilla
+            // arms.
+            latch_boom_demo_state(true, Default::default());
+            assert_eq!(two_sided(0, 1), LinedefFlag::TWOSIDED as c_int);
+            assert_eq!(get_next_sector(fx.line(0), fx.center()), fx.center());
+
+            GeometryFixture::restore(before);
+
+            // --- Phase B: the surrounding-sweep sentinels over a clean
+            // neighbor graph: floors below vanilla's -500 sentinel,
+            // ceilings above Boom's 32000 sentinel.
+            let mut fxh = GeometryFixture::build(2, 0);
+            fxh.sec_storage[1].floorheight = -600 * FRACUNIT;
+            fxh.sec_storage[2].floorheight = -700 * FRACUNIT;
+            fxh.sec_storage[1].ceilingheight = 32001 * FRACUNIT;
+            fxh.sec_storage[2].ceilingheight = 32002 * FRACUNIT;
+            let before_h = fxh.install();
+
+            // Vanilla: the vanilla sentinels. (The highest-ceiling 0
+            // sentinel is asserted below with non-positive ceilings --
+            // positive ones legitimately beat it.)
+            set_live_complevel(Complevel::Vanilla);
+            clear_boom_demo_state();
+            assert_eq!(highest_floor_surrounding(fxh.center()), -500 * FRACUNIT);
+            assert_eq!(lowest_ceiling_surrounding(fxh.center()), 32001 * FRACUNIT);
+
+            // Boom, byte 0: the -32000/32000/-32000 sentinels.
+            set_live_complevel(Complevel::Boom);
+            latch_boom_demo_state(false, Default::default());
+            assert_eq!(highest_floor_surrounding(fxh.center()), -600 * FRACUNIT);
+            assert_eq!(
+                lowest_ceiling_surrounding(fxh.center()),
+                32000 * FRACUNIT,
+                "the 32000 sentinel is never beaten from above"
+            );
+
+            // Ceiling heights below zero separate the highest-ceiling
+            // sentinels: vanilla starts at 0, Boom at -32000.
+            fxh.sec_storage[1].ceilingheight = -100 * FRACUNIT;
+            fxh.sec_storage[2].ceilingheight = -200 * FRACUNIT;
+            set_live_complevel(Complevel::Vanilla);
+            clear_boom_demo_state();
+            assert_eq!(highest_ceiling_surrounding(fxh.center()), 0);
+            set_live_complevel(Complevel::Boom);
+            latch_boom_demo_state(false, Default::default());
+            assert_eq!(highest_ceiling_surrounding(fxh.center()), -100 * FRACUNIT);
+            fxh.sec_storage[1].ceilingheight = 32001 * FRACUNIT;
+            fxh.sec_storage[2].ceilingheight = 32002 * FRACUNIT;
+
+            // Boom, byte 1: the vanilla sentinels again (the
+            // highest-ceiling 0 sentinel has no positive-ceiling probe
+            // here -- the two finders above already prove the byte
+            // restores the vanilla arms).
+            latch_boom_demo_state(true, Default::default());
+            assert_eq!(highest_floor_surrounding(fxh.center()), -500 * FRACUNIT);
+            assert_eq!(lowest_ceiling_surrounding(fxh.center()), 32001 * FRACUNIT);
+
+            GeometryFixture::restore(before_h);
+        }
+    }
 }

@@ -287,3 +287,64 @@ pub unsafe extern "C" fn P_MovePsprites(player: *mut PlayerT)
     (*player).psprites[1].sx = (*player).psprites[0].sx;
     (*player).psprites[1].sy = (*player).psprites[0].sy;
 }
+
+#[cfg(test)]
+mod tests
+{
+    use super::*;
+
+    use super::super::state::{am_misl, wp_fist, wp_missile, wp_nochange};
+    use crate::doom::compat::complevel::{set_live_complevel, Complevel};
+    use crate::doom::compat::demo::{clear_boom_demo_state, latch_boom_demo_state};
+    use crate::doom::violations::ENGINE_STATICS_TEST_LOCK;
+
+    /// Site test for the `P_CheckAmmo` no-switch arm (`boom p_pspr.c
+    /// :250-262`): out of ammo, the vanilla arm switches weapons here
+    /// and now (pendingweapon + the lowering psprite), while the Boom
+    /// arm leaves `pendingweapon` untouched -- the switch belongs to the
+    /// recording-side `G_BuildTiccmd` and must not run during playback.
+    /// The gate is a plain Boom-engine query: byte-INDEPENDENT.
+    #[test]
+    fn check_ammo_no_switch_leaves_pendingweapon_untouched_at_boom()
+    {
+        let _g = ENGINE_STATICS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+
+        let out_of_ammo_player = || unsafe
+        {
+            let mut player = std::mem::zeroed::<PlayerT>();
+            player.readyweapon = wp_missile;
+            player.pendingweapon = wp_nochange;
+            player.ammo[am_misl as usize] = 0;
+            player
+        };
+
+        // Vanilla: the switch happens here and now -- fist is the only
+        // weapon left (everything else is unowned/dry).
+        set_live_complevel(Complevel::Vanilla);
+        clear_boom_demo_state();
+        let mut player = out_of_ammo_player();
+        let rtn = unsafe { P_CheckAmmo(&mut player) };
+        assert_eq!(rtn, 0);
+        assert_eq!(player.pendingweapon, wp_fist, "vanilla switches to the fist");
+
+        // Boom, byte 0: pendingweapon untouched, no lowering psprite.
+        set_live_complevel(Complevel::Boom);
+        latch_boom_demo_state(false, Default::default());
+        let mut player = out_of_ammo_player();
+        let rtn = unsafe { P_CheckAmmo(&mut player) };
+        assert_eq!(rtn, 0);
+        assert_eq!(player.pendingweapon, wp_nochange, "Boom keeps the pending weapon");
+        assert!(player.psprites[0].state.is_null(), "no lowering psprite started");
+
+        // Boom, byte 1: the gate is byte-INDEPENDENT -- still untouched.
+        latch_boom_demo_state(true, Default::default());
+        let mut player = out_of_ammo_player();
+        let rtn = unsafe { P_CheckAmmo(&mut player) };
+        assert_eq!(rtn, 0);
+        assert_eq!(player.pendingweapon, wp_nochange);
+
+        // Restore the session defaults.
+        set_live_complevel(Complevel::Vanilla);
+        clear_boom_demo_state();
+    }
+}

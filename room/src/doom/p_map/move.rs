@@ -7,6 +7,11 @@
 //! trajectory probe (`check_sides` / `pit_cross_line`, boom
 //! p_map.c:264-276, 484-520) lives at the tail -- Boom-tier only.
 
+// ! The file-private statics (`pe_x`/`pe_y`/`ls_x`/`ls_y`) keep their
+// ! upstream C names verbatim: they are Boom-private data-tier surfaces,
+// ! and data-tier renaming is deferred to freeze-zone retirement (the
+// ! F10 naming ruling covers functions only) -- the case mismatch is
+// ! contractual, not sloppiness.
 #![allow(non_upper_case_globals)]
 
 use std::ffi::{c_int, c_uint};

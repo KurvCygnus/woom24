@@ -341,6 +341,18 @@ mod tests
         );
     }
 
+    /// Clears the Boom demo latch when the test exits. The latched
+    /// options block is global state other tests observe through the
+    /// semantic queries (`P_CalcHeight` reads `player_bobbing`, the
+    /// per-class RNG dispatch reads the tier): Drop also covers the
+    /// panic path, so a failing test cannot leak the latch into the
+    /// rest of the binary.
+    struct ClearBoomLatch;
+    impl Drop for ClearBoomLatch
+    {
+        fn drop(&mut self) { clear_boom_demo_state(); }
+    }
+
     /// The class table is Boom's frozen order: the ordinal picks the seed
     /// slot AND the `+ class*2` LCG addend (`boom m_random.c:102`), so a
     /// reordering would silently reshuffle every Boom demo. The extremes
@@ -421,6 +433,7 @@ mod tests
     fn insured_per_class_first_draws_match_the_reference()
     {
         let _g = ENGINE_STATICS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _boom_latch = ClearBoomLatch;
         reset_rng_state();
         latch_options(1993, 2);
         reseed();
@@ -446,6 +459,7 @@ mod tests
     fn insurance_adds_the_tic_shuffle()
     {
         let _g = ENGINE_STATICS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _boom_latch = ClearBoomLatch;
         let probe = |delta_tics: i32|
         {
             reset_rng_state();
@@ -493,6 +507,7 @@ mod tests
     fn fixed_seed_replays_identically()
     {
         let _g = ENGINE_STATICS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _boom_latch = ClearBoomLatch;
         let script: [PrClass; 12] = [
             PrClass::SpawnFly,
             PrClass::Punch,

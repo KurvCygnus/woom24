@@ -96,8 +96,10 @@ pub fn skull_wall() -> bool { gate_b(Feature::BoomSkullWall) }
 pub fn door_light() -> bool { gate_b(Feature::BoomDoorLight) }
 
 /// Whether the `CF_GODMODE` cheat blocks all damage. Vanilla: only
-/// damage < 1000 is blocked. Boom, compat=0: 100% god mode
-/// (`boom p_inter.c:754-759`).
+/// damage < 1000 is blocked, and the death-exit sector strips the
+/// cheat. Boom, compat=0: 100% god mode (`boom p_inter.c:754-759`) and
+/// the special-11 strip is skipped (`boom p_spec.c:2196-2200` -- the
+/// strip runs only when Boom's `compatibility` switch is set).
 pub fn god_mode() -> bool { gate_b(Feature::BoomGodMode) }
 
 /// Whether moving planes clamp against the opposite plane, a lowering
@@ -113,10 +115,20 @@ pub fn floor_clamp() -> bool { enabled(Feature::BoomFloorClamp) }
 pub fn door_stuck() -> bool { gate_b(Feature::BoomDoorStuck) }
 
 /// Whether stair builders increment the step height only for started
-/// steps and initialize `crush`. Vanilla: increment before the busy
-/// check, `crush` untouched. Boom, compat=0: `boom p_floor.c:739-745,
-/// 782-790, 807`.
+/// steps. Vanilla: increment before the busy check (a skipped step
+/// double-steps the rest of the stair). Boom, compat=0: the increment
+/// moved after the check (`boom p_floor.c:782-790`). The stair `crush`
+/// initialization is a separate, byte-independent gate -- see
+/// [`stair_crush_init`].
 pub fn stairs() -> bool { gate_b(Feature::BoomStairs) }
+
+/// Whether stair builders initialize the thinker's `crush` field from
+/// the stair type (`build8` -> false, `turbo16` -> true). Vanilla:
+/// `crush` left uninitialized. Boom: `boom p_floor.c:739-745, 807`,
+/// gated on upstream's `demo_compatibility` -- byte-INDEPENDENT (false
+/// for every Boom-format demo regardless of the header byte, `boom
+/// g_game.c:1993`), unlike the stepsize order in [`stairs`].
+pub fn stair_crush_init() -> bool { enabled(Feature::BoomStairCrush) }
 
 /// Whether zero-tag lines are refused by walkover/use/shoot dispatch.
 /// Vanilla: tag-0 lines dispatch onto sector 0. Boom, compat=0:
@@ -161,9 +173,11 @@ mod tests
     /// golden suite depends on the vanilla arm being the only arm at this
     /// tier. Boom byte 0: every query is true. Boom byte 1: the ten
     /// gate-B queries restore their vanilla arm (`enabled &&
-    /// !boom_bug_compat`), everything else stays true. `floor_clamp` is
-    /// deliberately byte-INDEPENDENT (dsda comp_floors fix level 7; both
-    /// references agree -- see the query doc).
+    /// !boom_bug_compat`), everything else stays true. `floor_clamp` and
+    /// `stair_crush_init` are deliberately byte-INDEPENDENT (dsda
+    /// comp_floors fix level 7; the stair crush inits ride upstream's
+    /// `demo_compatibility`, always false at this tier -- both
+    /// references agree; see the query docs).
     #[test]
     fn boom_behavior_query_arm_selection_matrix()
     {
@@ -180,6 +194,7 @@ mod tests
                 ("sky_hack", sky_hack),
                 ("pass_use", pass_use),
                 ("floor_clamp", floor_clamp),
+                ("stair_crush_init", stair_crush_init),
                 ("sector_active", sector_active),
                 ("check_ammo_no_switch", check_ammo_no_switch),
                 ("fast_parms", fast_parms),
@@ -231,7 +246,7 @@ mod tests
         }
 
         // Every T3 capability is represented by exactly one query above.
-        assert_eq!(plain.len() + gate_b.len(), 20);
+        assert_eq!(plain.len() + gate_b.len(), 21);
         for cap in ALL
         {
             assert!(
@@ -251,9 +266,10 @@ mod tests
                         | Feature::BoomDoorLight
                         | Feature::BoomGodMode
                         | Feature::BoomFloorClamp
-                        | Feature::BoomDoorStuck
-                        | Feature::BoomStairs
-                        | Feature::BoomZeroTags
+                    | Feature::BoomDoorStuck
+                    | Feature::BoomStairs
+                    | Feature::BoomStairCrush
+                    | Feature::BoomZeroTags
                         | Feature::BoomSectorActive
                         | Feature::BoomCheckAmmoNoSwitch
                         | Feature::BoomFastParms

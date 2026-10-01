@@ -34,6 +34,7 @@ pub fn profile(c: Complevel) -> &'static [Feature]
                 Feature::BoomFloorClamp,
                 Feature::BoomDoorStuck,
                 Feature::BoomStairs,
+                Feature::BoomStairCrush,
                 Feature::BoomZeroTags,
                 Feature::BoomSectorActive,
                 Feature::BoomCheckAmmoNoSwitch,

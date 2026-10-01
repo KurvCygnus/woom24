@@ -273,3 +273,82 @@ pub unsafe extern "C" fn P_DamageMobj(
         if std::ptr::eq(state_ptr, spawnstate_ptr) && (*info).seestate != S_NULL { P_SetMobjState(target, (*info).seestate); }
     }
 }
+
+#[cfg(test)]
+mod tests
+{
+    use super::*;
+
+    use crate::doom::compat::complevel::{set_live_complevel, Complevel};
+    use crate::doom::compat::demo::{clear_boom_demo_state, latch_boom_demo_state};
+    use crate::doom::violations::ENGINE_STATICS_TEST_LOCK;
+
+    /// Site test for the landed comp_god arm (`boom p_inter.c:754-759`):
+    /// at Boom byte 0 the `CF_GODMODE` cheat blocks even 1000+ damage
+    /// (100% god); vanilla and Boom byte 1 let the cap through -- the
+    /// telefrag kills-god behavior.
+    #[test]
+    fn god_mode_100_percent_blocks_damage_above_1000_only_at_boom_byte_0()
+    {
+        let _g = ENGINE_STATICS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+
+        let mut minfo: MobjInfo = unsafe { std::mem::zeroed() };
+        let mut sec: crate::doom::c_ffi::sector_t = unsafe { std::mem::zeroed() };
+        let mut sub: crate::doom::c_ffi::subsector_t = unsafe { std::mem::zeroed() };
+        sub.sector = &mut sec as *mut crate::doom::c_ffi::sector_t as *mut _;
+
+        let run_telefrag = |player: *mut PlayerT, target: *mut mobj_t| unsafe {
+            P_DamageMobj(target, std::ptr::null_mut(), std::ptr::null_mut(), 1000);
+            ((*player).health, (*target).health, (*player).damagecount)
+        };
+
+        let reset = |player: *mut PlayerT, target: *mut mobj_t| unsafe
+        {
+            (*player).health = 1500;
+            (*player).cheats = CF_GODMODE;
+            (*player).armortype = 0;
+            (*player).armorpoints = 0;
+            (*player).damagecount = 0;
+            (*target).health = 1500;
+        };
+
+        let mut player = unsafe { std::mem::zeroed::<PlayerT>() };
+        let mut target: mobj_t = unsafe { std::mem::zeroed() };
+        target.flags = MF_SHOOTABLE;
+        target.player = &mut player as *mut PlayerT as *mut _;
+        target.subsector = &mut sub as *mut crate::doom::c_ffi::subsector_t as *mut _;
+        target.info = &mut minfo as *mut MobjInfo as *mut _;
+
+        // Not the baby skill: the halving would shrink 1000 under the
+        // 1000 cap and the gate would return for the wrong reason.
+        let gameskill_before = unsafe { gameskill };
+        unsafe { gameskill = 2 };
+
+        // Boom, byte 0: 100% god -- the 1000 cap does not bite.
+        set_live_complevel(Complevel::Boom);
+        latch_boom_demo_state(false, Default::default());
+        reset(&mut player, &mut target);
+        let (php, thp, dc) = run_telefrag(&mut player, &mut target);
+        assert_eq!(php, 1500, "byte 0 god blocks the 1000-damage tick");
+        assert_eq!(thp, 1500);
+        assert_eq!(dc, 0);
+
+        // Boom, byte 1: the compatibility arm -- the cap applies.
+        latch_boom_demo_state(true, Default::default());
+        reset(&mut player, &mut target);
+        let (php, thp, dc) = run_telefrag(&mut player, &mut target);
+        assert_eq!(php, 500, "byte 1 lets the 1000 damage through");
+        assert_eq!(thp, 500);
+        assert_eq!(dc, 100, "damagecount clamps at 100");
+
+        // Vanilla: same cap-through as Boom's compatibility arm.
+        set_live_complevel(Complevel::Vanilla);
+        clear_boom_demo_state();
+        reset(&mut player, &mut target);
+        let (php, thp, _) = run_telefrag(&mut player, &mut target);
+        assert_eq!(php, 500, "vanilla lets the 1000 damage through");
+        assert_eq!(thp, 500);
+
+        unsafe { gameskill = gameskill_before };
+    }
+}

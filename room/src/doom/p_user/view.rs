@@ -34,8 +34,29 @@ pub extern "C" fn P_CalcHeight(player: *mut PlayerT)
     {
         let mo = (*player).mo as *mut mobj_t;
 
-        // Regular movement bobbing
-        (*player).bob = bob_amplitude((*mo).momx, (*mo).momy);
+        // Regular movement bobbing. phares 2/26/98 (boom p_user.c:86-88):
+        // Boom zeroes the bob when the demo header's `player_bobbing`
+        // option byte is 0 -- upstream's `demo_compatibility` clause is
+        // always false at the Boom tier (boom g_game.c:1993), so the byte
+        // alone decides there; vanilla demos have no options block and
+        // always bob. Boom's else arm additionally clamps the bob at
+        // MAXBOB>>2 on ice (`mo->friction > ORIG_FRICTION`) -- that
+        // sub-clamp reads the friction engine and rides the T_Friction
+        // deferment window (see `compat` module docs), as does the
+        // `T_Friction` thinker itself (`boom p_spec.c:2829`).
+        let bobbing = match crate::doom::compat::demo::boom_options()
+        {
+            Some(o) => o.player_bobbing != 0,
+            None => true,
+        };
+        if bobbing
+        {
+            (*player).bob = bob_amplitude((*mo).momx, (*mo).momy);
+        }
+        else
+        {
+            (*player).bob = 0;
+        }
 
         if ((*player).cheats & CF_NOMOMENTUM) != 0 || onground == 0
         {
