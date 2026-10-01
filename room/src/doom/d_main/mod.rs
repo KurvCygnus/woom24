@@ -121,7 +121,7 @@
 //! | `D_IdentifyVersion` | `identify::identify_version` | glue | IWAD mission/mode identification; upstream *input* to the demo surface; shim + pin |
 //! | `D_SetGameDescription` | `identify::set_game_description` | glue | description-string selection; shim + pin |
 //! | `PrintGameVersion` | `identify::print_game_version` | glue | startup message; shim + pin |
-//! | `D_DoomMain` | `boot::doom_main` | glue | one-shot boot orchestration; the init ORDER (Z_Init -> parm scan -> M_LoadDefaults -> D_FindIWAD -> W_AddFile -> identify -> subsystems -> `-playdemo`/`-timedemo` early returns) is hash-bearing and moved verbatim; shim + pin `D_DoomMain` -- LOAD-BEARING (extern-declared `doomgeneric.rs:189`, called `doomgeneric.rs:285`; the vendored C `vendor/doomgeneric/doomgeneric.c:25` names the same symbol but is not compiled) |
+//! | `D_DoomMain` | `boot::doom_main` | glue | one-shot boot orchestration; the init ORDER (Z_Init -> parm scan -> compat argv latch (F2-M1) -> M_LoadDefaults -> D_FindIWAD -> W_AddFile -> identify -> subsystems -> `-playdemo`/`-timedemo` early returns) is hash-bearing and moved verbatim; shim + pin `D_DoomMain` -- LOAD-BEARING (extern-declared `doomgeneric.rs:189`, called `doomgeneric.rs:285`; the vendored C `vendor/doomgeneric/doomgeneric.c:25` names the same symbol but is not compiled) |
 //! | (private) `D_GrabMouseCallback` | `display::grab_mouse_callback` | glue | address-taken via `doom_loop`'s inner `grab_cb` -> `I_SetGrabMouseCallback`; never linker-resolved -- no pin; alias only |
 //! | (private) `D_Endoom` | `boot::endoom` | glue | `I_AtExit`-registered in `doom_main`; no pin; alias only |
 //! | (private) `DEH_String` | `compat::deh_string` | glue | identity seam (`FEATURE_DEHACKED` undefined); alias `DEH_String` |

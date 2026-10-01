@@ -5,9 +5,10 @@
 
 /// A compatibility tier: which reference executable's behavior the engine
 /// reproduces for this session. Boot-time configuration, never changed
-/// mid-session. In M1 nothing sets or reads it yet: the live tier stays
-/// `Vanilla` (M2+ capability queries become its readers; F2-M3 turns
-/// `-complevel` into a real tier selector).
+/// mid-session. The M1 `-complevel` argv selector lands as the demo-format
+/// override (`demo::init_from_argv`), NOT a tier write: the live tier
+/// stays `Vanilla` and nothing reads it yet (M2+ capability queries become
+/// its readers; F2-M3 turns the selector into a real tier table).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Complevel
 {

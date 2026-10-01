@@ -305,6 +305,11 @@ pub extern "C" fn doom_main() {
             c"doom.cfg".as_ptr().cast_mut(),
         );
         D_BindVariables();
+        //* F2-M1: latch the compat entry points (-complevel /
+        // -strict-demo) once here at boot, strictly before any playback
+        // detection can run (G_DoPlayDemo is deferred to the tic loop);
+        // afterwards the policy accessors answer from the latched statics.
+        crate::doom::compat::demo::init_from_argv();
         M_LoadDefaults();
 
         I_AtExit(M_SaveDefaults, Boolean::FALSE);
