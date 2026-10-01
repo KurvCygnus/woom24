@@ -148,53 +148,61 @@ pub unsafe extern "C" fn P_CheckAmmo(player: *mut PlayerT) -> c_int
     if ammo == am_noammo || (*player).ammo[ammo as usize] >= count { return 1; }
 
     // Out of ammo, pick a weapon to change to.
-    loop
+    //
+    // killough 3/22/98 (boom p_pspr.c:250-262): for old demos the switch
+    // happens here and now; for Boom games it belongs to the
+    // G_BuildTiccmd interface -- during playback pendingweapon stays
+    // untouched and the weapon is not lowered.
+    if !crate::doom::compat::queries::check_ammo_no_switch()
     {
-        if (*player).weaponowned[wp_plasma as usize] != 0
-            && (*player).ammo[am_cell as usize] != 0
-            && gamemode != shareware
+        loop
         {
-            (*player).pendingweapon = wp_plasma;
-        }
-        else if(*player).weaponowned[wp_supershotgun as usize] != 0
-            && (*player).ammo[am_shell as usize] > 2
-            && gamemode == commercial
-        {
-            (*player).pendingweapon = wp_supershotgun;
-        }
-        else if(*player).weaponowned[wp_chaingun as usize] != 0
-            && (*player).ammo[am_clip as usize] != 0
-        {
-            (*player).pendingweapon = wp_chaingun;
-        }
-        else if(*player).weaponowned[wp_shotgun as usize] != 0
-            && (*player).ammo[am_shell as usize] != 0
-        {
-            (*player).pendingweapon = wp_shotgun;
-        }
-        else if(*player).ammo[am_clip as usize] != 0 { (*player).pendingweapon = wp_pistol; }
-        else if(*player).weaponowned[wp_chainsaw as usize] != 0 { (*player).pendingweapon = wp_chainsaw; }
-        else if(*player).weaponowned[wp_missile as usize] != 0
-            && (*player).ammo[am_misl as usize] != 0
-        {
-            (*player).pendingweapon = wp_missile;
-        }
-        else if(*player).weaponowned[wp_bfg as usize] != 0
-            && (*player).ammo[am_cell as usize] > 40
-            && gamemode != shareware
-        {
-            (*player).pendingweapon = wp_bfg;
-        }
-        else { (*player).pendingweapon = wp_fist; }
+            if (*player).weaponowned[wp_plasma as usize] != 0
+                && (*player).ammo[am_cell as usize] != 0
+                && gamemode != shareware
+            {
+                (*player).pendingweapon = wp_plasma;
+            }
+            else if(*player).weaponowned[wp_supershotgun as usize] != 0
+                && (*player).ammo[am_shell as usize] > 2
+                && gamemode == commercial
+            {
+                (*player).pendingweapon = wp_supershotgun;
+            }
+            else if(*player).weaponowned[wp_chaingun as usize] != 0
+                && (*player).ammo[am_clip as usize] != 0
+            {
+                (*player).pendingweapon = wp_chaingun;
+            }
+            else if(*player).weaponowned[wp_shotgun as usize] != 0
+                && (*player).ammo[am_shell as usize] != 0
+            {
+                (*player).pendingweapon = wp_shotgun;
+            }
+            else if(*player).ammo[am_clip as usize] != 0 { (*player).pendingweapon = wp_pistol; }
+            else if(*player).weaponowned[wp_chainsaw as usize] != 0 { (*player).pendingweapon = wp_chainsaw; }
+            else if(*player).weaponowned[wp_missile as usize] != 0
+                && (*player).ammo[am_misl as usize] != 0
+            {
+                (*player).pendingweapon = wp_missile;
+            }
+            else if(*player).weaponowned[wp_bfg as usize] != 0
+                && (*player).ammo[am_cell as usize] > 40
+                && gamemode != shareware
+            {
+                (*player).pendingweapon = wp_bfg;
+            }
+            else { (*player).pendingweapon = wp_fist; }
 
-        if(*player).pendingweapon != wp_nochange { break; }
+            if(*player).pendingweapon != wp_nochange { break; }
+        }
+
+        P_SetPsprite(
+            player,
+            0,
+            weaponinfo[(*player).readyweapon as usize].downstate,
+        );
     }
-
-    P_SetPsprite(
-        player,
-        0,
-        weaponinfo[(*player).readyweapon as usize].downstate,
-    );
 
     0
 }

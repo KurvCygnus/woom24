@@ -2,7 +2,10 @@
 //! a `vldoor_t` through `T_MovePlane` on its sector's ceiling, runs
 //! the direction / countdown machine, and removes finished doors --
 //! bit-exact with the `T_VerticalDoor` half of
-//! `vendor/doomgeneric/p_doors.c`.
+//! `vendor/doomgeneric/p_doors.c`. The `BoomDoorLight` capability
+//! branches (double-closing-sound removal + tagged-sector light
+//! toggling, `boom p_doors.c:143, 172-191, 251-273`) gate off the
+//! vanilla arms at the Boom tier.
 
 #![allow(non_snake_case)]
 
@@ -13,11 +16,48 @@ use super::state::{
     result_crushed, result_pastdest, vld_blazeClose, vld_blazeOpen, vld_blazeRaise, vld_close,
     vld_close30ThenOpen, vld_normal, vld_open, vld_raiseIn5Mins, vldoor_t,
 };
+use crate::doom::compat::queries::door_light;
 use crate::doom::i_timer::TICRATE;
 use crate::doom::p_floor::T_MovePlane;
+use crate::doom::p_lights::{EV_LightTurnOn, EV_TurnTagLightsOff};
 use crate::doom::p_tick::P_RemoveThinker;
 use crate::doom::s_sound::S_StartSound;
 use crate::doom::sounds::Sfx;
+
+/// `GenLockedBase` (`boom p_spec.h:91`): manual-door generalized specials
+/// sit above this bound; `(special & 6) == 6` marks the locked-door ones.
+const GEN_LOCKED_BASE: c_int = 0x3800;
+
+/// Whether `special` is on jff's manual-door list whose tagged sectors
+/// toggle lights with the door (boom p_doors.c:178-190, 258-270).
+fn door_light_special(special: c_int) -> bool
+{
+    matches!(special, 1 | 31 | 26 | 27 | 28 | 32 | 33 | 34 | 117 | 118)
+}
+
+/// The `BoomDoorLight` tail of a completed door move: drive the tagged
+/// sectors' lights through the trigger line (boom p_doors.c:172-191 /
+/// 251-273). `turn_on` picks `EV_LightTurnOn(line, 0)` vs
+/// `EV_TurnTagLightsOff(line)`.
+///
+/// # Safety
+///
+/// `door` must be a valid door thinker with a valid (or null) `line`.
+unsafe fn boom_door_light(door: *mut vldoor_t, turn_on: bool)
+{
+    let line = (*door).line;
+    if line.is_null() { return; }
+    if (*line).tag == 0 { return; }
+    let special = (*line).special as c_int;
+    // Both Boom arms (the generalized-locked check and jff's manual-door
+    // list) drive the same light call -- the C switch/default split only
+    // decides WHICH specials participate, so the port merges the arms.
+    if (special > GEN_LOCKED_BASE && (special & 6) == 6) || door_light_special(special)
+    {
+        if turn_on { EV_LightTurnOn(line, 0); }
+        else { EV_TurnTagLightsOff(line); }
+    }
+}
 
 /// Per-tic update for a vertical door.
 ///
@@ -116,10 +156,16 @@ pub unsafe extern "C" fn T_VerticalDoor(door: *mut vldoor_t)
                     {
                         (*(*door).sector).specialdata = std::ptr::null_mut();
                         P_RemoveThinker(&mut (*door).thinker);
-                        S_StartSound(
-                            &(*(*door).sector).soundorg as *const [u8; 40] as *mut c_void,
-                            Sfx::Bdcls as c_int,
-                        );
+                        // killough 4/15/98: remove double-closing sound of
+                        // blazing doors (boom p_doors.c:143): the vanilla
+                        // sound is the compatibility arm.
+                        if !door_light()
+                        {
+                            S_StartSound(
+                                &(*(*door).sector).soundorg as *const [u8; 40] as *mut c_void,
+                                Sfx::Bdcls as c_int,
+                            );
+                        }
                     }
                     x if x == vld_normal || x == vld_close =>
                     {
@@ -133,6 +179,9 @@ pub unsafe extern "C" fn T_VerticalDoor(door: *mut vldoor_t)
                     }
                     _ => {}
                 }
+                // jff 1/31/98: turn lighting off in tagged sectors of
+                // manual doors (boom p_doors.c:172-191).
+                if door_light() { boom_door_light(door, false); }
             }
             else if res == result_crushed
             {
@@ -170,6 +219,9 @@ pub unsafe extern "C" fn T_VerticalDoor(door: *mut vldoor_t)
                     }
                     _ => {}
                 }
+                // jff 1/31/98: turn lighting on in tagged sectors of
+                // manual doors (boom p_doors.c:251-273).
+                if door_light() { boom_door_light(door, true); }
             }
         }
         _ => {}

@@ -109,7 +109,16 @@ pub unsafe extern "C" fn two_sided(sector: c_int, line: c_int) -> c_int
     let line_ptr = *(*sectors.offset(sector as isize))
         .lines
         .offset(line as isize) as *mut line_t;
-    ((*line_ptr).flags as c_int) & (LinedefFlag::TWOSIDED as c_int)
+    // jff 1/26/98 (boom p_spec.c:226-234): the Boom tier answers real
+    // two-sidedness (both sidedefs present); vanilla answers the 2S flag.
+    if crate::doom::compat::queries::true_two_sided()
+    {
+        ((*line_ptr).sidenum[1] != -1) as c_int
+    }
+    else
+    {
+        ((*line_ptr).flags as c_int) & (LinedefFlag::TWOSIDED as c_int)
+    }
 }
 
 /// Returns the sector on the opposite side of `line` from `sec`, or null.
@@ -139,6 +148,22 @@ pub unsafe extern "C" fn get_next_sector(
     sec: *mut sector_t,
 ) -> *mut sector_t
 {
+    // jff 1/26/98 + killough (boom p_spec.c:247-263): at the Boom tier the
+    // two-sidedness gate is dropped (backsector is null for one-sided
+    // lines anyway) and a self-referential back sector no longer returns
+    // the sector itself.
+    if crate::doom::compat::queries::true_two_sided()
+    {
+        if (*line).frontsector == sec as *mut c_void
+        {
+            if (*line).backsector != sec as *mut c_void
+            {
+                return (*line).backsector as *mut sector_t;
+            }
+            return ptr::null_mut();
+        }
+        return (*line).frontsector as *mut sector_t;
+    }
     if((*line).flags as c_int) & (LinedefFlag::TWOSIDED as c_int) == 0 { return ptr::null_mut(); }
     if(*line).frontsector == sec as *mut c_void { return (*line).backsector as *mut sector_t; }
     (*line).frontsector as *mut sector_t
@@ -201,7 +226,17 @@ pub unsafe extern "C" fn lowest_floor_surrounding(sec: *mut sector_t) -> c_int
 #[export_name = "P_FindHighestFloorSurrounding"]
 pub unsafe extern "C" fn highest_floor_surrounding(sec: *mut sector_t) -> c_int
 {
-    let mut floor = -500 * FRACUNIT;
+    // jff 3/12/98 (boom p_spec.c:313-316): the Boom tier starts at
+    // -32000 so maps with floors below -500 behave; vanilla's sentinel
+    // is the -500 floor itself.
+    let mut floor = if crate::doom::compat::queries::height_inits()
+    {
+        -32000 * FRACUNIT
+    }
+    else
+    {
+        -500 * FRACUNIT
+    };
     for i in 0..(*sec).linecount
     {
         let check = *(*sec).lines.offset(i as isize) as *mut line_t;
@@ -289,7 +324,17 @@ pub unsafe extern "C" fn next_highest_floor(sec: *mut sector_t, currentheight: c
 #[export_name = "P_FindLowestCeilingSurrounding"]
 pub unsafe extern "C" fn lowest_ceiling_surrounding(sec: *mut sector_t) -> c_int
 {
-    let mut height = c_int::MAX;
+    // jff 3/12/98 (boom p_spec.c:470-474): the Boom tier starts at
+    // 32000*FRACUNIT to avoid overflow in height math; vanilla's
+    // sentinel is MAXINT.
+    let mut height = if crate::doom::compat::queries::height_inits()
+    {
+        32000 * FRACUNIT
+    }
+    else
+    {
+        c_int::MAX
+    };
     for i in 0..(*sec).linecount
     {
         let check = *(*sec).lines.offset(i as isize) as *mut line_t;
@@ -320,7 +365,16 @@ pub unsafe extern "C" fn lowest_ceiling_surrounding(sec: *mut sector_t) -> c_int
 #[export_name = "P_FindHighestCeilingSurrounding"]
 pub unsafe extern "C" fn highest_ceiling_surrounding(sec: *mut sector_t) -> c_int
 {
-    let mut height = 0;
+    // jff 1/26/98 + 3/12/98 (boom p_spec.c:505-509): the Boom tier starts
+    // at -32000*FRACUNIT; vanilla's sentinel is 0.
+    let mut height = if crate::doom::compat::queries::height_inits()
+    {
+        -32000 * FRACUNIT
+    }
+    else
+    {
+        0
+    };
     for i in 0..(*sec).linecount
     {
         let check = *(*sec).lines.offset(i as isize) as *mut line_t;

@@ -230,6 +230,16 @@ pub unsafe extern "C" fn move_step(actor: *mut mobj_t) -> Boolean
                 0 as c_int,
             ) != 0 { good = Boolean::TRUE; }
         }
+        // Boom, compat=0: the door attempt succeeds 3-of-4 -- and the retry
+        // DRAW is pr_trywalk (boom p_enemy.c:271). Vanilla returns the bare
+        // `good` flag without drawing (the `compatibility ||` arm
+        // short-circuits first); the draw only fires when the branch is
+        // live (table D row 1 of the RNG classification).
+        if good.is_false() { return good; }
+        if crate::doom::compat::queries::door_stuck()
+        {
+            return Boolean::from_raw((P_Random_class(PrClass::TryWalk) & 3 as c_int) as c_uint);
+        }
         return good;
     }
     else { (*actor).flags &= !(MF_INFLOAT as c_int); }

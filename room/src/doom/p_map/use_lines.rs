@@ -75,6 +75,16 @@ pub unsafe extern "C" fn ptr_use_traverse(in_: *mut intercept_t) -> c_uint
         in_.d.line as *mut crate::doom::p_lights::line_t,
         side,
     );
+    // jff 3/21/98 (boom p_map.c:1384-1388): at the Boom tier a linedef
+    // carrying ML_PASSUSE keeps the traversal alive; vanilla stops on the
+    // first special no matter what.
+    if crate::doom::compat::queries::pass_use()
+        && ((*in_.d.line).flags as c_int
+            & crate::doom::c_ffi::LinedefFlag::PASSUSE as c_int)
+            != 0
+    {
+        return 1;
+    }
     0
 }
 

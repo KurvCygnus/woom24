@@ -11,7 +11,7 @@ use std::ffi::c_char;
 use std::os::raw::c_int;
 
 use crate::doom::m_fixed::{fixed_t, FRACUNIT};
-use crate::doom::p_lights::sector_t;
+use crate::doom::p_lights::{line_t, sector_t};
 use crate::doom::p_tick::thinker_t;
 
 /// Movement speed for normal vertical doors (in fixed-point units per tic).
@@ -142,6 +142,11 @@ pub struct vldoor_t
     pub topwait: c_int,
     /// Countdown tics remaining in the current wait phase.
     pub topcountdown: c_int,
+    /// The line the door was triggered by (Boom's `vldoor_t.line`,
+    /// `boom p_spec.h:606-624`): the `BoomDoorLight` capability reads its
+    /// tag/special at open/close completion. Null for tag-activated doors
+    /// spawned before the field existed (vanilla layouts never read it).
+    pub line: *mut line_t,
 }
 
 /// Compile-time layout checks for `vldoor_t` against the C struct on 64-bit.
@@ -149,7 +154,7 @@ pub struct vldoor_t
 mod layout_checks
 {
     use super::*;
-    const _: () = assert!(size_of::<vldoor_t>() == 64);
+    const _: () = assert!(size_of::<vldoor_t>() == 72);
     const _: () = assert!(std::mem::offset_of!(vldoor_t, thinker) == 0);
     const _: () = assert!(std::mem::offset_of!(vldoor_t, r#type) == 24);
     const _: () = assert!(std::mem::offset_of!(vldoor_t, sector) == 32);
@@ -158,6 +163,7 @@ mod layout_checks
     const _: () = assert!(std::mem::offset_of!(vldoor_t, direction) == 48);
     const _: () = assert!(std::mem::offset_of!(vldoor_t, topwait) == 52);
     const _: () = assert!(std::mem::offset_of!(vldoor_t, topcountdown) == 56);
+    const _: () = assert!(std::mem::offset_of!(vldoor_t, line) == 64);
 }
 
 #[cfg(test)]
@@ -168,7 +174,7 @@ mod tests
 
     static LOCK: Mutex<()> = Mutex::new(());
 
-    const VLDOOR_T_SIZEOF: usize = 64;
+    const VLDOOR_T_SIZEOF: usize = 72;
     const VLDOOR_T_THINKER: usize = 0;
     const VLDOOR_T_TYPE: usize = 24;
     const VLDOOR_T_SECTOR: usize = 32;
@@ -177,6 +183,7 @@ mod tests
     const VLDOOR_T_DIRECTION: usize = 48;
     const VLDOOR_T_TOPWAIT: usize = 52;
     const VLDOOR_T_TOPCOUNTDOWN: usize = 56;
+    const VLDOOR_T_LINE: usize = 64;
 
     #[test]
     fn vldoor_t_layout_matches_c()
@@ -206,6 +213,7 @@ mod tests
             std::mem::offset_of!(vldoor_t, topcountdown),
             VLDOOR_T_TOPCOUNTDOWN
         );
+        assert_eq!(std::mem::offset_of!(vldoor_t, line), VLDOOR_T_LINE);
     }
 
     #[test]

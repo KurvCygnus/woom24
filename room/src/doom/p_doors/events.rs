@@ -131,6 +131,7 @@ pub unsafe extern "C" fn EV_DoDoor(line: *mut line_t, r#type: c_int) -> c_int
         (*door).r#type = r#type;
         (*door).topwait = VDOORWAIT;
         (*door).speed = VDOORSPEED;
+        (*door).line = line;
 
         match r#type
         {
@@ -344,6 +345,7 @@ pub unsafe extern "C" fn EV_VerticalDoor(line: *mut line_t, thing: *mut mobj_t)
     (*door).direction = 1;
     (*door).speed = VDOORSPEED;
     (*door).topwait = VDOORWAIT;
+    (*door).line = line;
 
     match(*line).special as c_int
     {

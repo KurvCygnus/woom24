@@ -584,7 +584,16 @@ pub unsafe extern "C" fn set_fast_monsters(fast: c_int)
 
     for i in S_SARG_RUN1 as usize..=S_SARG_PAIN2 as usize
     {
-        if fast != 0 { states[i].tics >>= 1; }
+        if fast != 0
+        {
+            // killough 4/10/98 (boom g_game.c:1644): don't change 1->0,
+            // it causes cycles -- the guard is the Boom tier's arm;
+            // vanilla halves blindly.
+            if states[i].tics != 1 || !crate::doom::compat::queries::fast_parms()
+            {
+                states[i].tics >>= 1;
+            }
+        }
         else { states[i].tics <<= 1; }
     }
 
@@ -594,4 +603,93 @@ pub unsafe extern "C" fn set_fast_monsters(fast: c_int)
     mobjinfo[MT_BRUISERSHOT as usize].speed = bruiser_spd;
     mobjinfo[MT_HEADSHOT as usize].speed = head_spd;
     mobjinfo[MT_TROOPSHOT as usize].speed = troop_spd;
+}
+
+#[cfg(test)]
+mod tests
+{
+    use super::set_fast_monsters;
+    use crate::doom::compat::complevel::{set_live_complevel, Complevel};
+    use crate::doom::compat::demo::{clear_boom_demo_state, latch_boom_demo_state};
+    use crate::doom::info::{mobjinfo, states, MT_BRUISERSHOT, MT_HEADSHOT, MT_TROOPSHOT};
+    use crate::doom::statenum::{S_SARG_PAIN2, S_SARG_RUN1};
+    use crate::doom::violations::ENGINE_STATICS_TEST_LOCK;
+    use std::ffi::c_int;
+
+    /// killough 4/10/98 (boom g_game.c:1644) at the branch level: at
+    /// vanilla, fast-parm halving is blind (`tics >>= 1` for every state
+    /// in `S_SARG_RUN1..=S_SARG_PAIN2`); at the Boom tier a state already
+    /// at `tics == 1` stays at 1 (1 -> 0 would cycle). The speed triples
+    /// are tier-independent.
+    #[test]
+    fn fast_parms_halving_skips_tics_one_at_boom()
+    {
+        let _g = ENGINE_STATICS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+
+        unsafe
+        {
+        let range = S_SARG_RUN1 as usize..=S_SARG_PAIN2 as usize;
+        let tics_before: Vec<c_int> = range.clone().map(|i| states[i].tics).collect();
+        let speeds_before = [
+            mobjinfo[MT_BRUISERSHOT as usize].speed,
+            mobjinfo[MT_HEADSHOT as usize].speed,
+            mobjinfo[MT_TROOPSHOT as usize].speed,
+        ];
+        // Force at least one tics==1 member into the range's tail so the
+        // skip arm is exercised on every run.
+        let probe = range.clone().rev().find(|i| states[*i].tics > 2);
+        if let Some(i) = probe { states[i].tics = 1; }
+
+        {
+            // Vanilla: everything >= 1 halves; the tics==1 member becomes 0.
+            set_live_complevel(Complevel::Vanilla);
+            clear_boom_demo_state();
+            set_fast_monsters(1);
+            let vanilla_tics: Vec<c_int> = range.clone().map(|i| states[i].tics).collect();
+            assert!(
+                vanilla_tics.contains(&0),
+                "vanilla halving turns a 1 into 0 (the blind arm)"
+            );
+            assert_eq!(mobjinfo[MT_BRUISERSHOT as usize].speed, 20 * 65536);
+
+            // Restore the table by running the un-halving pass from the
+            // same starting point; then re-apply the fixture.
+            set_fast_monsters(0);
+            for (i, t) in range.clone().zip(tics_before.iter())
+            {
+                states[i].tics = *t;
+            }
+            states[probe.unwrap()].tics = 1;
+
+            // Boom: the tics==1 member survives; everything else halves.
+            set_live_complevel(Complevel::Boom);
+            latch_boom_demo_state(false, Default::default());
+            set_fast_monsters(1);
+            assert_eq!(states[probe.unwrap()].tics, 1, "boom keeps tics == 1");
+            for i in range.clone()
+            {
+                if i == probe.unwrap() { continue; } // the fixture's tics==1 member
+                let before = tics_before[i - S_SARG_RUN1 as usize];
+                if before != 1 { assert_eq!(states[i].tics, before >> 1, "state {i}"); }
+            }
+
+            // Restore the full table.
+            set_fast_monsters(0);
+            for (i, t) in range.clone().zip(tics_before.iter())
+            {
+                states[i].tics = *t;
+            }
+            mobjinfo[MT_BRUISERSHOT as usize].speed = speeds_before[0];
+            mobjinfo[MT_HEADSHOT as usize].speed = speeds_before[1];
+            mobjinfo[MT_TROOPSHOT as usize].speed = speeds_before[2];
+
+            set_live_complevel(Complevel::Vanilla);
+            clear_boom_demo_state();
+            for (i, t) in range.zip(tics_before.iter())
+            {
+                assert_eq!(states[i].tics, *t, "state table restored");
+            }
+        }
+        }
+    }
 }

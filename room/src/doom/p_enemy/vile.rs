@@ -9,7 +9,8 @@ use std::os::raw::c_int;
 use std::os::raw::c_uint;
 
 use crate::doom::c_ffi::MAPBLOCKSHIFT;
-use crate::doom::info::{mobjinfo, MF_CORPSE, MobjInfo, MT_VILE, S_NULL, S_VILE_HEAL1};
+use crate::doom::compat::queries::vile_ghost_fix;
+use crate::doom::info::{mobjinfo, MF_CORPSE, MF_SOLID, MobjInfo, MT_VILE, S_NULL, S_VILE_HEAL1};
 use crate::doom::m_fixed::{fixed_t, FRACUNIT};
 use crate::doom::p_map::P_CheckPosition;
 use crate::doom::p_maputl::P_BlockThingsIterator;
@@ -78,15 +79,38 @@ pub unsafe extern "C" fn pit_vile_check(thing: *mut mobj_t) -> Boolean
     corpsehit = thing;
     (*corpsehit).momy = 0 as c_int as fixed_t;
     (*corpsehit).momx = (*corpsehit).momy;
-    (*corpsehit).height <<= 2 as c_int;
-    let check: Boolean = Boolean::from_raw(
-        P_CheckPosition(
+    // Vanilla: the original height<<=2 Ghost probe (the crushed corpse's
+    // zeroed dimensions leak through). Boom, compat=0: stand the corpse at
+    // its info dimensions behind a temporary MF_SOLID for the fit check
+    // (boom p_enemy.c:980-992).
+    let check: Boolean = if vile_ghost_fix()
+    {
+        let height = (*corpsehit).height;
+        let radius = (*corpsehit).radius;
+        (*corpsehit).height = (*((*corpsehit).info as *mut MobjInfo)).height;
+        (*corpsehit).radius = (*((*corpsehit).info as *mut MobjInfo)).radius;
+        (*corpsehit).flags |= MF_SOLID as c_int;
+        let check = Boolean::from_raw(P_CheckPosition(
             corpsehit as *mut CffiMobj,
             (*corpsehit).x,
             (*corpsehit).y,
-        )
-    );
-    (*corpsehit).height >>= 2 as c_int;
+        ));
+        (*corpsehit).height = height;
+        (*corpsehit).radius = radius;
+        (*corpsehit).flags &= !MF_SOLID as c_int;
+        check
+    }
+    else
+    {
+        (*corpsehit).height <<= 2 as c_int;
+        let check = Boolean::from_raw(P_CheckPosition(
+            corpsehit as *mut CffiMobj,
+            (*corpsehit).x,
+            (*corpsehit).y,
+        ));
+        (*corpsehit).height >>= 2 as c_int;
+        check
+    };
     if check.is_false() { return Boolean::TRUE; }
     Boolean::FALSE
 }
@@ -155,7 +179,18 @@ pub unsafe extern "C" fn action_vile_chase(actor: *mut mobj_t)
                     S_StartSound(corpsehit as *mut std::ffi::c_void, Sfx::Slop as c_int);
                     info = (*corpsehit).info as *mut MobjInfo;
                     P_SetMobjState(corpsehit, (*info).raisestate as statenum_t);
-                    (*corpsehit).height <<= 2 as c_int;
+                    // Vanilla: `height <<= 2` leaves the Ghost monster (the
+                    // crushed corpse's small height persists). Boom, compat=0:
+                    // restore info height/radius (boom p_enemy.c:1054-1062).
+                    if vile_ghost_fix()
+                    {
+                        (*corpsehit).height = (*info).height;
+                        (*corpsehit).radius = (*info).radius;
+                    }
+                    else
+                    {
+                        (*corpsehit).height <<= 2 as c_int;
+                    }
                     (*corpsehit).flags = (*info).flags;
                     (*corpsehit).health = (*info).spawnhealth;
                     (*corpsehit).target = core::ptr::null_mut::<mobj_t>();

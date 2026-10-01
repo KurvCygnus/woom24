@@ -110,6 +110,8 @@ impl LinedefFlag {
     pub const DONTDRAW: u16 = 128; // Hidden on automap
     #[doc(alias = "ML_MAPPED")]
     pub const MAPPED: u16 = 256; // Already revealed on automap
+    #[doc(alias = "ML_PASSUSE")]
+    pub const PASSUSE: u16 = 512; // Boom (jff 3/21/98): usable through, use traversal continues
 }
 
 const _: () = assert!(

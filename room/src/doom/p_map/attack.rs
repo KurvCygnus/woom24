@@ -292,7 +292,14 @@ unsafe fn spawn_wall_puff(li: *mut line_t, in_: &intercept_t)
     {
         if z > (*front).ceilingheight { return; }
         let back = (*li).backsector as *mut sector_t;
-        if !back.is_null() && (*back).ceilingpic as c_int == skyflatnum { return; }
+        if !back.is_null() && (*back).ceilingpic as c_int == skyflatnum
+        {
+            // killough 1/18/98 (boom p_map.c:1229-1231): the sky wall eats
+            // the puff outright at vanilla; at the Boom tier only when the
+            // impact z is above the back sector's ceiling.
+            if !crate::doom::compat::queries::sky_hack() { return; }
+            if (*back).ceilingheight < z { return; }
+        }
     }
     P_SpawnPuff(x, y, z);
 }

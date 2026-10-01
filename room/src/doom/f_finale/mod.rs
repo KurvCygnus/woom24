@@ -78,6 +78,8 @@
 //! | (Rust addition) `F_Finale_Link_Anchor` | `anchor::finale_link_anchor` | glue | dead-but-exported (zero callers in the tree; the `doomgeneric.rs` anchor list has no f_finale entry): kept for symbol-set byte-identity, retires with the freeze zone; shim + pin |
 //! | statics `finaletext`/`finaleflat`/`castnum`/`casttics`/`castdeath`/`castframes`/`castonmelee`/`castattacking`/`caststate` | module root | data | upstream names + `#[no_mangle]` retained |
 //! | statics `FINALE_STAGE`/`FINALE_COUNT` | module root | data | private stage machine, `pub(super)` for the subfiles |
+//! | `Get_TextSpeed` (Boom-only port, F2-M3-T3) | `lifecycle::get_text_speed` | branch gate (`compat::queries::finale`) | the accelerated text-speed state machine (float arithmetic is Boom's own; f32 IEEE-754 basic ops are host-deterministic); file-private in Boom (`static`) and here; upstream `f_finale.c:229-234` |
+//! | `WI_checkForAccelerate` (Boom-only port, F2-M3-T3, finale call site only) | `lifecycle::wi_check_for_accelerate` | branch gate (`compat::queries::finale`) | attack/use edge scan latching `ACCELERATESTAGE`; the intermission caller (`wi_stuff.c:1697`) has no integration-map row and is NOT ported; file-private here; upstream `wi_stuff.c:1645-1673` via `f_finale.c:250` |
 //! | static `LAST_STAGE` | `artscreen` | data | private; single-consumer (bunny-scroll frame latch) |
 //! | types `TextScreen`/`CastInfo` | `text_tables` | data | upstream shapes kept beside their tables |
 //! | types `spriteframe_t`/`spritedef_t` | `cast` | data | local sprite mirror types, single consumer `cast_drawer` |

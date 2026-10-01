@@ -10,6 +10,8 @@
 
 use std::ffi::{c_int, c_void};
 
+use crate::doom::m_fixed::FRACBITS;
+
 use super::state::{
     floormove_t, FLOORSPEED, floor_lowerAndChange, floor_lowerFloor, floor_lowerFloorToLowest,
     floor_raiseFloor, floor_raiseFloor24, floor_raiseFloor24AndChange, floor_raiseFloor512,
@@ -174,26 +176,41 @@ pub unsafe extern "C" fn EV_DoFloor(line: *mut line_t, floortype: c_int) -> c_in
                 (*floor).direction = 1;
                 (*floor).sector = sec as *mut sector_t;
                 (*floor).speed = FLOORSPEED;
-                let mut minsize: c_int = INT_MAX;
+                // jff 3/13/98 (boom p_floor.c:555-604): the Boom tier
+                // initializes minsize at 32000<<FRACBITS (overflow-safe),
+                // skips texture 0 (a placeholder, not a real texture), and
+                // clamps the integral destination at 32000. Vanilla: the
+                // MAXINT start, texture 0 counted, the raw sum.
+                let boom = crate::doom::compat::queries::height_inits();
+                let mut minsize: c_int = if boom { 32000 << FRACBITS } else { INT_MAX };
                 for i in 0..(*sec).linecount as usize
                 {
                     if twoSided(secnum, i as c_int) != 0
                     {
-                        let side = getSide(secnum, i as c_int, 0);
-                        if (*side).bottomtexture >= 0
+                        for side_idx in 0..2
                         {
-                            let th = *textureheight.offset((*side).bottomtexture as isize);
-                            if th < minsize { minsize = th; }
-                        }
-                        let side = getSide(secnum, i as c_int, 1);
-                        if (*side).bottomtexture >= 0
-                        {
-                            let th = *textureheight.offset((*side).bottomtexture as isize);
-                            if th < minsize { minsize = th; }
+                            let side = getSide(secnum, i as c_int, side_idx);
+                            // Vanilla counts texture 0 (`>= 0`, the jff
+                            // 8/14/98 complaint); Boom scans real textures
+                            // only (`> 0`).
+                            if if boom { (*side).bottomtexture > 0 } else { (*side).bottomtexture >= 0 }
+                            {
+                                let th = *textureheight.offset((*side).bottomtexture as isize);
+                                if th < minsize { minsize = th; }
+                            }
                         }
                     }
                 }
-                (*floor).floordestheight = (*sec).floorheight + minsize;
+                if boom
+                {
+                    let mut destheight = ((*sec).floorheight >> FRACBITS) + (minsize >> FRACBITS);
+                    if destheight > 32000 { destheight = 32000; }
+                    (*floor).floordestheight = destheight << FRACBITS;
+                }
+                else
+                {
+                    (*floor).floordestheight = (*sec).floorheight + minsize;
+                }
             }
             floor_lowerAndChange =>
             {
@@ -292,6 +309,12 @@ pub unsafe extern "C" fn EV_BuildStairs(line: *mut line_t, stype: c_int) -> c_in
         (*floor).speed = speed;
         let mut height: fixed_t = (*sec).floorheight + stairsize;
         (*floor).floordestheight = height;
+        // jff 2/27/98: fix the uninitialized crush field (boom
+        // p_floor.c:739-745); vanilla leaves it untouched at this tier.
+        if crate::doom::compat::queries::stairs()
+        {
+            (*floor).crush = if stype == stair_turbo16 { 1 } else { 0 };
+        }
 
         let texture = (*sec).floorpic;
 
@@ -314,9 +337,20 @@ pub unsafe extern "C" fn EV_BuildStairs(line: *mut line_t, stype: c_int) -> c_in
 
                 if(*tsec).floorpic != texture { continue; }
 
-                height += stairsize;
-
-                if !(*tsec).specialdata.is_null() { continue; }
+                // jff 6/19/98 (boom p_floor.c:782-790): the step height
+                // increments BEFORE the busy check at vanilla, but only for
+                // steps that actually start at Boom (the increment moved
+                // after the check).
+                if crate::doom::compat::queries::stairs()
+                {
+                    if !(*tsec).specialdata.is_null() { continue; }
+                    height += stairsize;
+                }
+                else
+                {
+                    height += stairsize;
+                    if !(*tsec).specialdata.is_null() { continue; }
+                }
 
                 sec = tsec as *mut cffi::sector_t;
                 let _secnum_new = newsecnum;
@@ -337,6 +371,12 @@ pub unsafe extern "C" fn EV_BuildStairs(line: *mut line_t, stype: c_int) -> c_in
                 (*floor).sector = sec as *mut sector_t;
                 (*floor).speed = speed;
                 (*floor).floordestheight = height;
+                // jff 2/27/98 (boom p_floor.c:807): the stair's crush field
+                // follows the stair type at the Boom tier.
+                if crate::doom::compat::queries::stairs()
+                {
+                    (*floor).crush = if stype == stair_turbo16 { 1 } else { 0 };
+                }
                 ok = 1;
                 break;
             }

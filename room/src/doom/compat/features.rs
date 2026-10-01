@@ -2,7 +2,17 @@
 //! tiers. F2-M2 added the first variant (limit removal); `profiles.rs`
 //! answers it per tier, and the matrix test in `mod.rs` pins every tier's
 //! decision. Vanilla's profile stays empty (the capability is defined but
-//! not enabled at this tier); F2-M3's Boom row is the first to answer it.
+//! not enabled at this tier); the Boom row answers the F2-M3 set.
+//!
+//! ## The F2-M3-T3 behavior branches (annex §3.4 table)
+//!
+//! Two flag families: `[BoomEngine]` variants gate Boom's
+//! `demo_compatibility` sites (always on at the Boom tier -- Boom-format
+//! demos force that flag false, `boom g_game.c:1993`), and `[G]` variants
+//! gate Boom's `compatibility`-byte sites (the demo header's byte 7; the
+//! query additionally reads `boom_bug_compat()`). Vanilla's arm of every
+//! query is the current code; the Boom arm cites its reference line in
+//! the query doc.
 
 /// One behavior capability that tiers may disagree on.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -22,7 +32,139 @@ pub enum Feature
     /// golden suite pins it (F2-M3-T2; the callsite classification is the
     /// task report's completeness table).
     BoomRng,
+    /// [BoomEngine] Sector-height changes propagate through a periphery
+    /// scan of the sector's touching-thing list instead of the vanilla
+    /// blockmap sweep (`boom p_map.c:1644-1681` `P_CheckSector`), which
+    /// changes crusher damage order/timing. The faithful arm needs Boom's
+    /// msecnode `touching_thinglist` infrastructure (p_map.c:1690-1900 +
+    /// `mobj_t`/`sector_t` fields) -- the branch is deferred behind the
+    /// documented desync window until that port lands (F2-M3-T3 report).
+    BoomSectorCheck,
+    /// [BoomEngine] The blockmap linedef scan skips the leading 0
+    /// delimiter (`boom p_maputl.c:385-390`); vanilla reads it as linedef
+    /// 0 once per `validcount` pass. Boom demos rely on the skip.
+    BoomBlockmapSkip,
+    /// [BoomEngine] Sky-wall hits do not stop the trace by sky-wall
+    /// presence alone: hitscan puffs stop only when the impact z is above
+    /// the back sector's ceiling (`boom p_map.c:1229-1230`), and sky-backed
+    /// missiles vanish only above it too (`boom p_mobj.c:213-221`).
+    /// Vanilla stops on the sky ceilingpic alone.
+    BoomSkyHit,
+    /// [BoomEngine] Use traversals continue past linedefs carrying
+    /// `ML_PASSUSE` (0x0200) instead of stopping on the first special
+    /// (`boom p_map.c:1384-1388`).
+    BoomPassUse,
+    /// [G] `twoSided`/`getNextSector` answer true two-sidedness (real
+    /// sidedefs / backsector identity) instead of the `ML_TWOSIDED` flag
+    /// (`boom p_spec.c:226-263`). Every surrounding sweep inherits the
+    /// fix through these two queries.
+    BoomTrueTwoSided,
+    /// [G] Height-overflow-safe finder initial values and targets:
+    /// `P_FindHighestFloorSurrounding` starts at -32000
+    /// (`boom p_spec.c:313-316`), `P_FindLowestCeilingSurrounding` at
+    /// 32000 (`:470-474`), `P_FindHighestCeilingSurrounding` at -32000
+    /// (`:505-509`), and `raiseToTexture` clamps its target to
+    /// 32000 << FRACBITS with the texture-0 scan fix
+    /// (`boom p_floor.c:555-604`).
+    BoomHeightInits,
+    /// [G] Archvile resurrects restore the corpse's `info->height` and
+    /// `info->radius` (the Ghost-monster fix) instead of the vanilla
+    /// `height <<= 2` probe and leave-behind (`boom p_enemy.c:980-992,
+    /// 1054-1062`).
+    BoomVileGhostFix,
+    /// [G] The Pain Elemental's 20-skull census is skipped: skulls spawn
+    /// regardless of the count already on the level
+    /// (`boom p_enemy.c:1290-1308`).
+    BoomPainSkulls,
+    /// [G] Lost Soul spawn checks the line between shooter and spawn spot
+    /// (`Check_Sides`) and kills out-of-bounds spawns instead of the
+    /// vanilla `P_TryMove` fallback (`boom p_enemy.c:1323-1345`).
+    BoomSkullWall,
+    /// [G] Doors: the double-closing sound of blazing doors is removed
+    /// (`boom p_doors.c:143`) and tagged manual doors drive their tagged
+    /// sectors' lights at open/close completion (`boom p_doors.c:172-191,
+    /// 251-273`).
+    BoomDoorLight,
+    /// [G] God mode is 100%: the `CF_GODMODE` cheat blocks any damage,
+    /// not just damage < 1000 (`boom p_inter.c:754-759`).
+    BoomGodMode,
+    /// Tier-keyed (dsda `comp_floors` fix level 7: byte-INDEPENDENT --
+    /// both references agree the clamp is on for the whole Boom tier,
+    /// annex §3.2). Moving floors clamp against the sector's ceiling and
+    /// ceilings against the floor (`boom p_floor.c:106-112, 150-157`), a
+    /// lowering floor no longer stops on things (`:85-102`), and a
+    /// raising floor always restores before reporting `crushed`
+    /// (`:126-142`). The `P_CheckSector` swap inside these arms is
+    /// [`Feature::BoomSectorCheck`]'s deferred window.
+    BoomFloorClamp,
+    /// [G] A monster whose move is blocked by a usable door special may
+    /// retry: the use-triggered door opens and `P_Move` succeeds with a
+    /// 3-of-4 `pr_trywalk` draw instead of failing outright
+    /// (`boom p_enemy.c:271`; the draw only fires when the retry arm is
+    /// live -- RNG class table D row 1). Vanilla returns the bare `good`
+    /// flag.
+    BoomDoorStuck,
+    /// [G] Stair builders increment the step height only for steps that
+    /// are actually started (after the busy check, not before it) and
+    /// initialize the stair's `crush` field (`boom p_floor.c:782-790,
+    /// 739-745, 807`).
+    BoomStairs,
+    /// [G] Zero-tag lines are restricted: walkover/use/shoot dispatch
+    /// refuses lines with tag 0 unless their special is on the
+    /// zero-tag-allowed list (`boom p_spec.c:964-1023`, call sites
+    /// `p_spec.c:1232`, `:2091`, `p_switch.c:359`). Vanilla lets tag-0
+    /// lines dispatch onto sector 0.
+    BoomZeroTags,
+    /// [BoomEngine] Sector busy checks classify by thinker class
+    /// (`floordata`/`ceilingdata`/`lightingdata`,
+    /// `boom p_spec.c:933-953`) instead of vanilla's single
+    /// `specialdata` any-thinker pointer. The faithful arm needs Boom's
+    /// sector_t pointer split -- the branch is deferred behind the
+    /// documented desync window until that reform lands (F2-M3-T3
+    /// report); the capability reserves the name.
+    BoomSectorActive,
+    /// [BoomEngine] `P_CheckAmmo` does not switch weapons when out of
+    /// ammo: `pendingweapon` stays untouched and the weapon-lowering
+    /// psprite is not started (`boom p_pspr.c:250-262`); the switch
+    /// belongs to `G_BuildTiccmd` (recording-side, not simulated during
+    /// playback). Vanilla switches here and now.
+    BoomCheckAmmoNoSwitch,
+    /// [BoomEngine] Nightmare/fast-parm state halving skips `tics == 1`
+    /// states (1 -> 0 would spin cycles) instead of halving blindly
+    /// (`boom g_game.c:1636-1646`).
+    BoomFastParms,
+    /// [BoomEngine] The finale accelerates on attack/use presses
+    /// (`WI_checkForAccelerate`) and the text scroll speed follows
+    /// `Get_TextSpeed()` (NEWTEXTSPEED after acceleration) instead of the
+    /// vanilla constant rate and button-skip
+    /// (`boom f_finale.c:229-234, 245-287`). The intermission-side
+    /// acceleration (`wi_stuff.c:1697`) has no integration-map row and
+    /// rides a later window.
+    BoomFinale,
 }
 
 /// Every capability, in definition order.
-pub const ALL: &[Feature] = &[Feature::LimitRemoval, Feature::BoomRng];
+pub const ALL: &[Feature] =
+    &[
+        Feature::LimitRemoval,
+        Feature::BoomRng,
+        Feature::BoomSectorCheck,
+        Feature::BoomBlockmapSkip,
+        Feature::BoomSkyHit,
+        Feature::BoomPassUse,
+        Feature::BoomTrueTwoSided,
+        Feature::BoomHeightInits,
+        Feature::BoomVileGhostFix,
+        Feature::BoomPainSkulls,
+        Feature::BoomSkullWall,
+        Feature::BoomDoorLight,
+        Feature::BoomGodMode,
+        Feature::BoomFloorClamp,
+        Feature::BoomDoorStuck,
+        Feature::BoomStairs,
+        Feature::BoomZeroTags,
+        Feature::BoomSectorActive,
+        Feature::BoomCheckAmmoNoSwitch,
+        Feature::BoomFastParms,
+        Feature::BoomFinale,
+    ];

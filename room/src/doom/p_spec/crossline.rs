@@ -34,6 +34,35 @@ type TeleptLine = crate::doom::p_telept::line_t;
 /// `mobj_t` as seen by `p_telept` - `#[repr(C)]` layout identical to `c_ffi::mobj_t`.
 type TeleptMobj = crate::doom::p_telept::mobj_t;
 
+/// Whether `line` may dispatch with a zero tag (boom p_spec.c:964-1023
+/// `P_CheckTag`): any tag, or a special on the zero-tag-allowed list.
+/// Only the walkover/push/shoot-activated specials are checked by this
+/// routine; at the vanilla tier the check is bypassed entirely (the
+/// `compatibility` arm returns 1 for everything).
+///
+/// # Safety
+///
+/// `line` must be a valid, non-null linedef pointer.
+pub unsafe fn check_tag(line: *const line_t) -> bool
+{
+    if !crate::doom::compat::queries::zero_tags() { return true; }
+    if (*line).tag != 0 { return true; }
+    matches!(
+        (*line).special as c_int,
+        // Manual doors
+        1 | 26 | 27 | 28 | 31 | 32 | 33 | 34 | 117 | 118
+        // Lighting
+        | 139 | 170 | 79 | 35 | 138 | 171 | 81 | 13 | 192 | 169 | 80 | 12
+        | 194 | 173 | 157 | 104 | 193 | 172 | 156 | 17
+        // Thing teleporters
+        | 195 | 174 | 97 | 39 | 126 | 125 | 210 | 209 | 208 | 207
+        // Exits
+        | 11 | 52 | 197 | 51 | 124 | 198
+        // Scrolling walls
+        | 48 | 85
+    )
+}
+
 /// Processes the special action for a linedef that a map object has just crossed.
 ///
 /// Mirrors `P_CrossSpecialLine` in `p_spec.c`; called from the `try_move`
@@ -86,6 +115,10 @@ pub unsafe extern "C" fn cross_special_line(linenum: c_int, side: c_int, thing: 
         }
         if ok == 0 { return; }
     }
+
+    // jff 2/27/98 (boom p_spec.c:1232): disallow zero tags on the
+    // restricted special types.
+    if !check_tag(line) { return; }
 
     match (*line).special as c_int
     {
@@ -351,6 +384,10 @@ pub unsafe extern "C" fn shoot_special_line(thing: *mut mobj_t, line: *mut line_
         if ok == 0 { return; }
     }
 
+    // jff 2/27/98 (boom p_spec.c:2091): disallow zero tags on the
+    // restricted special types.
+    if !check_tag(line) { return; }
+
     match (*line).special as c_int
     {
         24 =>
@@ -369,5 +406,60 @@ pub unsafe extern "C" fn shoot_special_line(thing: *mut mobj_t, line: *mut line_
             P_ChangeSwitchTexture(line as *mut LightsLine, 0);
         }
         _ => {}
+    }
+}
+
+#[cfg(test)]
+mod tests
+{
+    use super::check_tag;
+    use crate::doom::compat::complevel::{set_live_complevel, Complevel};
+    use crate::doom::compat::demo::{clear_boom_demo_state, latch_boom_demo_state};
+    use crate::doom::c_ffi::line_t;
+    use crate::doom::violations::ENGINE_STATICS_TEST_LOCK;
+
+    /// boom p_spec.c:964-1023 at the branch level: vanilla lets every
+    /// zero-tag line dispatch (the whole `P_CheckTag` gate is bypassed);
+    /// the Boom tier refuses tag-0 lines whose special is off the
+    /// zero-tag-allowed list and admits the listed ones; the
+    /// compatibility byte restores the vanilla arm.
+    #[test]
+    fn zero_tag_gate_follows_the_reference_lists()
+    {
+        let _g = ENGINE_STATICS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+
+        let mut restricted: line_t = unsafe { std::mem::zeroed() };
+        restricted.tag = 0;
+        restricted.special = 2; // W1 open door: NOT on the zero-tag list
+        let mut allowed: line_t = unsafe { std::mem::zeroed() };
+        allowed.tag = 0;
+        allowed.special = 11; // S1 exit: on the list
+        let mut tagged: line_t = unsafe { std::mem::zeroed() };
+        tagged.tag = 7;
+        tagged.special = 2;
+
+        unsafe
+        {
+            // Vanilla: no gate at all.
+            set_live_complevel(Complevel::Vanilla);
+            clear_boom_demo_state();
+            assert!(check_tag(&restricted));
+            assert!(check_tag(&allowed));
+            assert!(check_tag(&tagged));
+
+            // Boom, byte 0: the list applies.
+            set_live_complevel(Complevel::Boom);
+            latch_boom_demo_state(false, Default::default());
+            assert!(!check_tag(&restricted), "tag-0 W1 door is refused");
+            assert!(check_tag(&allowed), "tag-0 exit is admitted");
+            assert!(check_tag(&tagged), "any tagged line is admitted");
+
+            // Boom, byte 1 (vanilla-bug mode): the gate is bypassed again.
+            latch_boom_demo_state(true, Default::default());
+            assert!(check_tag(&restricted));
+
+            set_live_complevel(Complevel::Vanilla);
+            clear_boom_demo_state();
+        }
     }
 }

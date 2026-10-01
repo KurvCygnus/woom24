@@ -89,6 +89,10 @@ pub unsafe extern "C" fn P_UseSpecialLine(
         }
     }
 
+    // jff 2/27/98 (boom p_switch.c:359): disallow zero tags on the
+    // restricted special types.
+    if !crate::doom::p_spec::check_tag(line as *const CffiLine) { return 0; }
+
     // do something
     match (*line).special
     {

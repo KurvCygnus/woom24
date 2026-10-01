@@ -4,6 +4,11 @@
 //! `vendor/doomgeneric/p_floor.c`. The overshoot/landing decision
 //! routes through [`dtmc::step_toward`]; every `P_ChangeSector`
 //! call/restore pair stays at this call site in the original order.
+//! The `BoomFloorClamp` capability branches (plane clamps + the
+//! restore-always crushed shape, `boom p_floor.c:85-157`) gate the
+//! vanilla arms at the Boom tier; the `P_CheckSector` swap inside
+//! Boom's arms is the deferred msecnode window (compat::queries::
+//! sector_check, F2-M3-T3 report).
 
 #![allow(non_snake_case)]
 
@@ -12,6 +17,7 @@ use std::ffi::c_int;
 use super::dtmc;
 use super::state::{result_crushed, result_ok, result_pastdest};
 use crate::doom::c_ffi as cffi;
+use crate::doom::compat::queries::floor_clamp;
 use crate::doom::m_fixed::fixed_t;
 use crate::doom::p_lights::sector_t;
 use crate::doom::p_map::P_ChangeSector;
@@ -67,8 +73,12 @@ pub extern "C" fn T_MovePlane(
                         let lastpos = sec.floorheight;
                         sec.floorheight = new_height;
                         let flag = P_ChangeSector(sector as *mut cffi::sector_t, crush);
-                        if flag != 0
+                        if flag != 0 && !floor_clamp()
                         {
+                            // Vanilla: a thing under the plane stops the
+                            // lowering (restore + report crushed). Boom:
+                            // the plane keeps descending through the
+                            // things (flag ignored, boom p_floor.c:93-102).
                             sec.floorheight = lastpos;
                             P_ChangeSector(sector as *mut cffi::sector_t, crush);
                             return result_crushed;
@@ -77,7 +87,18 @@ pub extern "C" fn T_MovePlane(
                     1 =>
                     {
                         // UP
-                        let (new_height, reached) = dtmc::step_toward(sec.floorheight, speed, dest, 1);
+                        // jff 02/04/98: keep the floor from moving through
+                        // the ceiling (boom p_floor.c:106-109); vanilla
+                        // heads straight for `dest`.
+                        let destheight = if floor_clamp() && dest > sec.ceilingheight
+                        {
+                            sec.ceilingheight
+                        }
+                        else
+                        {
+                            dest
+                        };
+                        let (new_height, reached) = dtmc::step_toward(sec.floorheight, speed, destheight, 1);
                         if reached
                         {
                             let lastpos = sec.floorheight;
@@ -95,7 +116,12 @@ pub extern "C" fn T_MovePlane(
                         let flag = P_ChangeSector(sector as *mut cffi::sector_t, crush);
                         if flag != 0
                         {
-                            if crush != 0 { return result_crushed; }
+                            if !floor_clamp()
+                            {
+                                // Vanilla bug: the height stays at the moved
+                                // position when crushing (the early return).
+                                if crush != 0 { return result_crushed; }
+                            }
                             sec.floorheight = lastpos;
                             P_ChangeSector(sector as *mut cffi::sector_t, crush);
                             return result_crushed;
@@ -112,7 +138,18 @@ pub extern "C" fn T_MovePlane(
                     -1 =>
                     {
                         // DOWN
-                        let (new_height, reached) = dtmc::step_toward(sec.ceilingheight, speed, dest, -1);
+                        // jff 02/04/98: keep the ceiling from moving through
+                        // the floor (boom p_floor.c:150-153); vanilla heads
+                        // straight for `dest`.
+                        let destheight = if floor_clamp() && dest < sec.floorheight
+                        {
+                            sec.floorheight
+                        }
+                        else
+                        {
+                            dest
+                        };
+                        let (new_height, reached) = dtmc::step_toward(sec.ceilingheight, speed, destheight, -1);
                         if reached
                         {
                             let lastpos = sec.ceilingheight;

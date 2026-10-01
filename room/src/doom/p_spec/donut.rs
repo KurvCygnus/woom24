@@ -158,6 +158,10 @@ pub unsafe extern "C" fn do_donut(line: *mut line_t) -> c_int
                 (*((*(*s2).lines.offset(i as isize)) as *mut line_t)).backsector as *mut sector_t;
 
             if s3 == s1 { continue; }
+            // jff 3/29/98 (boom p_floor.c:856-862): the Boom tier skips a
+            // line with no back sector outright -- the vanilla overrun
+            // emulation is the vanilla arm and stays dead here.
+            if crate::doom::compat::queries::true_two_sided() && s3.is_null() { continue; }
 
             let (s3_floorheight, s3_floorpic) = if s3.is_null()
             {

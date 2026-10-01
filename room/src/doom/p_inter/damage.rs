@@ -212,8 +212,12 @@ pub unsafe extern "C" fn P_DamageMobj(
         // end of game hell hack
         if(*(*(*target).subsector).sector).special == 11 && damage >= (*target).health { damage = (*target).health - 1; }
 
-        if damage < 1000
-            && (((*player).cheats & CF_GODMODE) != 0 || (*player).powers[pw_invulnerability] != 0)
+        // killough 3/26/98: 100% god mode (boom p_inter.c:754-759): at the
+        // Boom tier the CF_GODMODE cheat ignores the 1000-damage cap;
+        // invulnerability keeps it. Vanilla: both gated below the cap.
+        let god = ((*player).cheats & CF_GODMODE) != 0;
+        if (damage < 1000 || (god && crate::doom::compat::queries::god_mode()))
+            && (god || (*player).powers[pw_invulnerability] != 0)
         {
             return;
         }

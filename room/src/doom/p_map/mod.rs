@@ -102,8 +102,10 @@
 //! | `SpechitOverrun` | `spechit::spechit_overrun` | dtmc (whole-body; pure cores extracted to `dtmc`) | catalog entry-1 emulation core: `-spechit` parse + lazy `baseaddr` + census record + writes stay at the call site; private before and after -- no C symbol, doc alias only; upstream `p_map.c:1391` |
 //! | -- (new extraction; no named C counterpart) | `dtmc::spechit_trample_addr` | dtmc (extracted) | pure addr formula `baseaddr + (ld - lines) * 0x3e`, 32-bit wrap; no alias required; baseline vectors written/run against the pre-split body |
 //! | -- (new extraction; no named C counterpart) | `dtmc::trample_target` / `dtmc::TrampleTarget` | dtmc (extracted) | the chocolate/woof case table: 9..=12 -> `tmbbox[0..=3]`, 13 -> `crushchange`, 14 -> `nofit` (NOT dsda's 13/14 swap); baseline vectors as above |
+//! | `Check_Sides` (Boom-only port, F2-M3-T3) | `move_::check_sides` | dtmc (whole-body) | the Lost-Soul spawn trajectory probe: `tmbbox` repurposed as the trajectory box, `validcount++` same-lune-once guard; file-private statics `pe_x`/`pe_y`/`ls_x`/`ls_y` (Boom keeps them `static`, no C symbols); no `#[no_mangle]` -- Boom-private; upstream `p_map.c:484-520` |
+//! | `PIT_CrossLine` (Boom-only port, F2-M3-T3) | `move_::pit_cross_line` | dtmc (whole-body) | one-sided/impassable/monster-blocking lines on the trajectory bbox block when the endpoints sit on opposite sides; file-private (Boom `static`), called only through `check_sides`; upstream `p_map.c:264-276` |
 //! | 31 `#[no_mangle]` statics (`tmbbox` ... `usething`, `crushchange`, `nofit`) | `state` / `slide` / `attack` / `use_lines` / `radius` / `sector` | data | upstream names + `#[no_mangle]` retained; every freeze-zone/c_tests root path held by the `path-stability re-export` blocks below |
-//! | `MAXSPECIALCROSS` / `MAXSPECIALCROSS_ORIGINAL` / `MAXRADIUS` / `USERANGE` / `MF_*` / `MT_*` / `S_GIBS` / `ST_*` / `DEH_DEFAULT_SPECIES_INFIGHTING` | `consts` | data | `MAXSPECIALCROSS` stays `pub(crate)` via the root re-export (`p_enemy.rs` reads it by full path); the rest are `pub(super)` |
+//! | `MAXSPECIALCROSS` / `MAXSPECIALCROSS_ORIGINAL` / `MAXRADIUS` / `USERANGE` / `MF_*` / `MT_*` / `S_GIBS` / `ST_*` / `DEH_DEFAULT_SPECIES_INFIGHTING` | `consts` | data | `MAXSPECIALCROSS` stays `pub(crate)` via the root re-export (`compat::limits::max_specialcross` reads it by full path post-conversion); the rest are `pub(super)` |
 //! | `type TeleptMobj` | `state` | data | alias for `p_telept::mobj_t`; load-bearing for the `p_inter` / `p_mobj` calls -- carried verbatim, do not "simplify" the casts |
 //!
 //! ## Deterministic Aspects
@@ -166,6 +168,7 @@ pub use move_::{
     teleport_move as P_TeleportMove, thing_height_clip as P_ThingHeightClip,
     try_move as P_TryMove,
 };
+pub(crate) use move_::check_sides;
 pub use radius::{pit_radius_attack as PIT_RadiusAttack, radius_attack as P_RadiusAttack};
 pub use sector::{change_sector as P_ChangeSector, pit_change_sector as PIT_ChangeSector};
 pub use slide::{

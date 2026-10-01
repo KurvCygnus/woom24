@@ -3,7 +3,11 @@
 //! bounded spechit drain, and the post-sector-move height clip --
 //! bit-exact with the movement half of `vendor/doomgeneric/p_map.c`.
 //! The guarded spechit store and the emulation trigger (catalog entry 1
-//! / G1) live in `pit_check_line` here.
+//! / G1) live in `pit_check_line` here. Boom's Lost-Soul spawn
+//! trajectory probe (`check_sides` / `pit_cross_line`, boom
+//! p_map.c:264-276, 484-520) lives at the tail -- Boom-tier only.
+
+#![allow(non_upper_case_globals)]
 
 use std::ffi::{c_int, c_uint};
 use std::ptr;
@@ -527,3 +531,103 @@ pub unsafe extern "C" fn thing_height_clip(thing: *mut mobj_t) -> c_uint
     if(*thing).ceilingz - (*thing).floorz < (*thing).height { return 0; }
     1
 }
+
+//* Boom's Lost-Soul spawn trajectory probes (boom p_map.c:51-54, 264-276,
+//* 484-520): Pain Elemental / Lost Soul positions plus the blocked-line
+//* callback. Boom keeps these `static` (no C symbols); the port keeps them
+//* file-private for the same reason. Reachable only through
+//* `check_sides`, whose only caller is the Boom-tier skull spawn
+//* (compat::queries::skull_wall()).
+
+/// Pain Elemental x, set by `check_sides` (boom p_map.c:51).
+static mut pe_x: fixed_t = 0;
+/// Pain Elemental y, set by `check_sides` (boom p_map.c:52).
+static mut pe_y: fixed_t = 0;
+/// Lost Soul spawn-spot x, set by `check_sides` (boom p_map.c:53).
+static mut ls_x: fixed_t = 0;
+/// Lost Soul spawn-spot y, set by `check_sides` (boom p_map.c:54).
+static mut ls_y: fixed_t = 0;
+
+/// Blockmap line callback for `check_sides`: decides whether linedef `ld`
+/// blocks the Pain Elemental -> Lost Soul trajectory (boom p_map.c:264-276).
+/// One-sided/impassable lines whose bounding box overlaps `tmbbox` block
+/// when the trajectory endpoints sit on opposite sides.
+///
+/// # Safety
+///
+/// `tmbbox` / `pe_x` / `pe_y` / `ls_x` / `ls_y` must be set by
+/// `check_sides` before the iteration; `ld` must point into the loaded
+/// lines array.
+#[doc(alias = "PIT_CrossLine")]
+unsafe extern "C" fn pit_cross_line(ld: *mut line_t) -> c_uint
+{
+    if ((*ld).flags as c_int & LinedefFlag::TWOSIDED as c_int == 0
+        || (*ld).flags as c_int & LinedefFlag::BLOCKING as c_int != 0
+        || (*ld).flags as c_int & LinedefFlag::BLOCKMONSTERS as c_int != 0)
+        && {
+            let ld_bbox = (*ld).bbox;
+            !(tmbbox[BBox::LEFT] > ld_bbox[BBox::RIGHT]
+                || tmbbox[BBox::RIGHT] < ld_bbox[BBox::LEFT]
+                || tmbbox[BBox::TOP] < ld_bbox[BBox::BOTTOM]
+                || tmbbox[BBox::BOTTOM] > ld_bbox[BBox::TOP])
+        }
+        && P_PointOnLineSide(pe_x, pe_y, ld) != P_PointOnLineSide(ls_x, ls_y, ld)
+    {
+        return 0; // line blocks trajectory
+    }
+    1 // line doesn't block trajectory
+}
+
+/// Check whether the line from `actor` to `(x, y)` crosses a blocking
+/// linedef (boom p_map.c:484-520 `Check_Sides`). Used by the Boom-tier
+/// Lost Soul spawn to refuse spawns across one-sided, impassable, or
+/// monster-blocking lines.
+///
+/// Returns 1 when the trajectory is blocked (the spawn must be refused),
+/// 0 when clear.
+///
+/// ## Technical Details
+///
+/// `tmbbox` is repurposed as the trajectory bounding box for the
+/// duration of the scan (Boom shares the global the same way); the
+/// `validcount` bump is the same-lune-once guard shared with
+/// `P_BlockLinesIterator`.
+///
+/// # Safety
+///
+/// Map globals must be loaded; `actor` must be a valid mobj.
+#[doc(alias = "Check_Sides")]
+pub unsafe fn check_sides(actor: *mut mobj_t, x: fixed_t, y: fixed_t) -> c_int
+{
+    pe_x = (*actor).x;
+    pe_y = (*actor).y;
+    ls_x = x;
+    ls_y = y;
+
+    // Here is the bounding box of the trajectory.
+    tmbbox[BBox::LEFT] = if pe_x < x { pe_x } else { x };
+    tmbbox[BBox::RIGHT] = if pe_x > x { pe_x } else { x };
+    tmbbox[BBox::TOP] = if pe_y > y { pe_y } else { y };
+    tmbbox[BBox::BOTTOM] = if pe_y < y { pe_y } else { y };
+
+    // Determine which blocks to look in for blocking lines.
+    let xl = (tmbbox[BBox::LEFT] - bmaporgx) >> MAPBLOCKSHIFT;
+    let xh = (tmbbox[BBox::RIGHT] - bmaporgx) >> MAPBLOCKSHIFT;
+    let yl = (tmbbox[BBox::BOTTOM] - bmaporgy) >> MAPBLOCKSHIFT;
+    let yh = (tmbbox[BBox::TOP] - bmaporgy) >> MAPBLOCKSHIFT;
+
+    // Prevents checking same line twice.
+    validcount += 1;
+    for bx in xl..=xh
+    {
+        for by in yl..=yh
+        {
+            if P_BlockLinesIterator(bx, by, Some(pit_cross_line)) == 0
+            {
+                return 1; // blocked
+            }
+        }
+    }
+    0 // clear
+}
+

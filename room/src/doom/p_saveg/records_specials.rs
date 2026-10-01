@@ -86,6 +86,11 @@ pub(super) unsafe fn read_door_record(door: *mut vldoor_t)
     s.direction = read_le32() as c_int;
     s.topwait = read_le32() as c_int;
     s.topcountdown = read_le32() as c_int;
+    // The vanilla save format carries no trigger line (Boom swizzles one
+    // through its own format, boom p_saveg.c:754). The vanilla record
+    // cannot express it, so the restored door takes Boom's no-line shape;
+    // Z_Malloc leaves the new field garbage otherwise.
+    s.line = std::ptr::null_mut();
 }
 
 /// Writes a `vldoor_t` thinker to the save stream.

@@ -568,6 +568,25 @@ mod tests
         assert_eq!(h.header_len, 109);
     }
 
+    /// The compatibility byte 0 (the default Boom-fixes flavor) decodes
+    /// and latches as `boom_bug_compat() == false` (T1 review NIT 2: the
+    /// `compat_byte != 0` seam driven exactly as the g_game caller drives
+    /// it, `g_game/demo.rs` `read_boom_header_fields`).
+    #[test]
+    fn parse_boom_header_compat_byte_0_latches_false()
+    {
+        let demo = boom_header_demo(202, 0);
+        let h = parse_boom_header(&demo).expect("a full 202 demo parses");
+        assert_eq!(h.compat_byte, 0);
+        let _g = crate::doom::violations::ENGINE_STATICS_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        latch_boom_demo_state(h.compat_byte != 0, h.options);
+        assert!(!boom_bug_compat());
+        clear_boom_demo_state();
+        assert!(!boom_bug_compat());
+    }
+
     /// A v2.00 demo (byte 0 = 200) reads the same options block but the
     /// playeringame block sits 64 bytes further out (Boom 2.02 drops
     /// `128 - GAME_OPTION_SIZE` extra bytes for v2.00's wider block,

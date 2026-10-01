@@ -9,7 +9,8 @@ use std::ffi::c_void;
 use std::os::raw::c_int;
 use std::os::raw::c_uint;
 
-use crate::doom::info::{MF_SKULLFLY, MobjInfo, MT_SKULL};
+use crate::doom::compat::queries::{pain_skulls, skull_wall};
+use crate::doom::info::{mobjinfo, MF_SKULLFLY, MobjInfo, MT_SKULL};
 use crate::doom::m_fixed::{fixed_t, FixedMul, FRACUNIT};
 use crate::doom::p_inter::P_DamageMobj;
 use crate::doom::p_map::P_TryMove;
@@ -57,11 +58,12 @@ pub unsafe extern "C" fn action_skull_attack(actor: *mut mobj_t)
 
 /// Spawns a Lost Soul (`MT_SKULL`) at `angle` from `actor` and launches it at the target.
 ///
-/// Counts all live `MT_SKULL` thinkers; if more than 20 already exist, does nothing.
-/// Computes the spawn point `prestep` units ahead (4 + 1.5 * combined radii) to avoid
-/// spawning inside the Pain Elemental. If the skull cannot move at its spawn point
-/// (`P_TryMove` fails), it is instantly killed with 10000 damage instead. On success,
-/// the skull inherits `actor->target` and immediately calls `A_SkullAttack`.
+/// Vanilla: counts all live `MT_SKULL` thinkers and refuses past 20, then
+/// falls back to a 10000-damage kill when the spawn spot fails `P_TryMove`.
+/// Boom (compat=0): no census (`boom p_enemy.c:1290-1308`), the spawn spot
+/// is refused when the shooter->spot line crosses a blocking line
+/// (`check_sides`, `boom p_map.c:1323-1336`), and a spot outside the
+/// sector's floor/ceiling span is killed instantly (`:1339-1345`).
 ///
 /// # Safety
 ///
@@ -70,36 +72,60 @@ pub unsafe extern "C" fn action_skull_attack(actor: *mut mobj_t)
 #[export_name = "A_PainShootSkull"]
 pub unsafe extern "C" fn action_pain_shoot_skull(actor: *mut mobj_t, angle: angle_t)
 {
-    let mut count: c_int;
-
-    let mut currentthinker: *mut thinker_t;
-
-    count = 0 as c_int;
-    currentthinker = thinkercap.next;
-    while !std::ptr::eq(currentthinker, &raw const thinkercap)
+    if !pain_skulls()
     {
-        if super::map_events::is_mobj_thinker(currentthinker) &&
-            (*(currentthinker as *mut mobj_t)).mobjtype as c_uint == MT_SKULL as c_int as c_uint { count += 1; }
-        currentthinker = (*currentthinker).next;
+        // The original code checked for 20 skulls on the level, and
+        // wouldn't spit another one if there were (boom p_enemy.c:1294-1307).
+        let mut count: c_int = 0;
+        let mut currentthinker: *mut thinker_t = thinkercap.next;
+        while !std::ptr::eq(currentthinker, &raw const thinkercap)
+        {
+            if super::map_events::is_mobj_thinker(currentthinker) &&
+                (*(currentthinker as *mut mobj_t)).mobjtype as c_uint == MT_SKULL as c_int as c_uint { count += 1; }
+            currentthinker = (*currentthinker).next;
+        }
+        if count > 20 as c_int { return; }
     }
-    if count > 20 as c_int { return; }
+
     let an: angle_t = angle >> ANGLETOFINESHIFT;
     let prestep: c_int = 4 as c_int * FRACUNIT +
         3 as c_int * (
             (*((*actor).info as *mut MobjInfo)).radius +
-            crate::doom::info::mobjinfo[MT_SKULL as c_int as usize].radius
+            mobjinfo[MT_SKULL as c_int as usize].radius
         ) / 2 as c_int;
     let x: fixed_t = (*actor).x + FixedMul(prestep as fixed_t, *finecosine.0.add(an as usize));
     let y: fixed_t = (*actor).y + FixedMul(prestep as fixed_t, finesine[an as usize]);
     let z: fixed_t = ((*actor).z as c_int + 8 as c_int * FRACUNIT) as fixed_t;
-    let newmobj: *mut mobj_t = P_SpawnMobj(x, y, z, MT_SKULL);
-    if P_TryMove(newmobj as *mut CffiMobj, (*newmobj).x, (*newmobj).y) == 0
+
+    if skull_wall()
     {
-        P_DamageMobj(newmobj, actor, actor, 10000 as c_int);
-        return;
+        // Boom, compat=0: refuse the spawn when a blocking line sits
+        // between the shooter and the spot (boom p_enemy.c:1323-1336).
+        if crate::doom::p_map::check_sides(actor as *mut CffiMobj, x, y) != 0 { return; }
+        let newmobj: *mut mobj_t = P_SpawnMobj(x, y, z, MT_SKULL);
+        // Kill a spot outside the destination sector's floor/ceiling span
+        // immediately (boom p_enemy.c:1339-1345).
+        let sec = (*(*newmobj).subsector).sector;
+        if (*newmobj).z > (*sec).ceilingheight - (*newmobj).height
+            || (*newmobj).z < (*sec).floorheight
+        {
+            P_DamageMobj(newmobj, actor, actor, 10000 as c_int);
+            return;
+        }
+        (*newmobj).target = (*actor).target;
+        action_skull_attack(newmobj);
     }
-    (*newmobj).target = (*actor).target;
-    action_skull_attack(newmobj);
+    else
+    {
+        let newmobj: *mut mobj_t = P_SpawnMobj(x, y, z, MT_SKULL);
+        if P_TryMove(newmobj as *mut CffiMobj, (*newmobj).x, (*newmobj).y) == 0
+        {
+            P_DamageMobj(newmobj, actor, actor, 10000 as c_int);
+            return;
+        }
+        (*newmobj).target = (*actor).target;
+        action_skull_attack(newmobj);
+    }
 }
 
 /// Pain Elemental attack: spawns a Lost Soul in the direction the actor is facing.

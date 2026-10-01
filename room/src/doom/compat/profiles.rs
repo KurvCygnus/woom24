@@ -6,16 +6,39 @@ use super::complevel::Complevel;
 use super::features::Feature;
 
 /// The capability set a tier enables. Vanilla enables nothing: every query
-/// falls back to vanilla behavior at this tier. Boom is the first tier to
-/// answer a capability: `LimitRemoval` flips on (the pool-growth
-/// activations are F2-M3-T4) and `BoomRng` switches simulation draws to the
-/// killough per-class LCG (F2-M3-T2; the behavior capabilities join this
-/// row in F2-M3-T3).
+/// falls back to vanilla behavior at this tier. Boom answers the full
+/// F2-M3 set: `LimitRemoval` (pool growth is F2-M3-T4), `BoomRng` (the
+/// per-class LCG, F2-M3-T2), the `demo_compatibility` engine set, and the
+/// compatibility-byte set (`Feature::GeneralizedSpecials` stays
+/// reserved -- F2-M3-T5 carries the deferment).
 pub fn profile(c: Complevel) -> &'static [Feature]
 {
     match c
     {
         Complevel::Vanilla => &[],
-        Complevel::Boom => &[Feature::LimitRemoval, Feature::BoomRng],
+        Complevel::Boom =>
+            &[
+                Feature::LimitRemoval,
+                Feature::BoomRng,
+                Feature::BoomSectorCheck,
+                Feature::BoomBlockmapSkip,
+                Feature::BoomSkyHit,
+                Feature::BoomPassUse,
+                Feature::BoomTrueTwoSided,
+                Feature::BoomHeightInits,
+                Feature::BoomVileGhostFix,
+                Feature::BoomPainSkulls,
+                Feature::BoomSkullWall,
+                Feature::BoomDoorLight,
+                Feature::BoomGodMode,
+                Feature::BoomFloorClamp,
+                Feature::BoomDoorStuck,
+                Feature::BoomStairs,
+                Feature::BoomZeroTags,
+                Feature::BoomSectorActive,
+                Feature::BoomCheckAmmoNoSwitch,
+                Feature::BoomFastParms,
+                Feature::BoomFinale,
+            ],
     }
 }

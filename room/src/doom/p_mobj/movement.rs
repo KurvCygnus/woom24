@@ -116,8 +116,20 @@ pub unsafe extern "C" fn xy_movement(mo: *mut mobj_t)
                     if !(*line).backsector.is_null()
                         && (*(*line).backsector).ceilingpic == skyflatnum as i16
                     {
-                        remove_mobj(mo as *mut mobj_t);
-                        return;
+                        // killough (boom p_mobj.c:213-221): the sky-backed
+                        // missile vanishes outright at vanilla; at the Boom
+                        // tier only when it sits above the back sector's
+                        // ceiling (otherwise it explodes normally).
+                        if !crate::doom::compat::queries::sky_hack()
+                        {
+                            remove_mobj(mo as *mut mobj_t);
+                            return;
+                        }
+                        if mo.z > (*(*line).backsector).ceilingheight
+                        {
+                            remove_mobj(mo as *mut mobj_t);
+                            return;
+                        }
                     }
                 }
                 explode_missile(mo as *mut mobj_t);

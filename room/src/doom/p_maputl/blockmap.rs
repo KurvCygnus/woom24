@@ -42,6 +42,13 @@ pub extern "C" fn P_BlockLinesIterator(
         let offset = (y * crate::doom::p_setup::bmapwidth + x) as isize;
         let offset = *crate::doom::p_setup::blockmap.offset(offset) as isize;
         let mut list = crate::doom::p_setup::blockmaplump.offset(offset);
+        // killough 1/31/98 (boom p_maputl.c:385-390): the Boom tier skips
+        // the leading 0 delimiter; vanilla reads it as linedef 0 once per
+        // validcount pass.
+        if crate::doom::compat::queries::blockmap_skip()
+        {
+            list = list.offset(1);
+        }
         while *list != -1
         {
             let ld = crate::doom::p_setup::lines.offset(*list as isize);
@@ -100,5 +107,86 @@ pub extern "C" fn P_BlockThingsIterator(
             mobj = (*mobj).bnext as *mut mobj_t;
         }
         1
+    }
+}
+
+#[cfg(test)]
+mod tests
+{
+    use super::*;
+    use crate::doom::compat::complevel::{set_live_complevel, Complevel};
+    use crate::doom::compat::demo::{clear_boom_demo_state, latch_boom_demo_state};
+    use crate::doom::p_setup::{bmapheight, bmapwidth, blockmap, blockmaplump, lines};
+    use crate::doom::r_main::validcount;
+    use crate::doom::violations::ENGINE_STATICS_TEST_LOCK;
+    use std::ffi::c_short;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    /// killough 1/31/98 (boom p_maputl.c:385-390) at the branch level:
+    /// a blockmap cell whose lump list is `[0, 1, -1]` -- the leading 0
+    /// delimiter, linedef index 1, terminator. Vanilla reads the
+    /// delimiter as linedef 0 and walks BOTH entries; the Boom tier
+    /// skips it and walks only linedef 1. The callback counts distinct
+    /// visits and always continues.
+    #[test]
+    fn blockmap_lines_iterator_skips_leading_delimiter_at_boom()
+    {
+        let _g = ENGINE_STATICS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+
+        let mut line_array: [line_t; 2] = [unsafe { std::mem::zeroed() }; 2];
+        let lump: [c_short; 3] = [0, 1, -1];
+
+        unsafe
+        {
+            let lines_before = std::ptr::addr_of!(lines).read();
+            let bm_before = std::ptr::addr_of!(blockmap).read();
+            let bml_before = std::ptr::addr_of!(blockmaplump).read();
+            let w_before = std::ptr::addr_of!(bmapwidth).read();
+            let h_before = std::ptr::addr_of!(bmapheight).read();
+            let vc_before = std::ptr::addr_of!(validcount).read();
+
+            lines = line_array.as_mut_ptr();
+            blockmap = [0 as c_short].as_mut_ptr();
+            blockmaplump = lump.as_ptr() as *mut c_short;
+            bmapwidth = 1;
+            bmapheight = 1;
+            validcount += 1;
+            let vc = validcount;
+
+            static VISITS: AtomicUsize = AtomicUsize::new(0);
+            unsafe extern "C" fn count_visits(_ld: *mut line_t) -> c_uint
+            {
+                VISITS.fetch_add(1, Ordering::SeqCst);
+                1
+            }
+
+            // Vanilla: delimiter (as linedef 0) + linedef 1 = 2 visits.
+            set_live_complevel(Complevel::Vanilla);
+            clear_boom_demo_state();
+            VISITS.store(0, Ordering::SeqCst);
+            assert_eq!(P_BlockLinesIterator(0, 0, Some(count_visits)), 1);
+            assert_eq!(VISITS.load(Ordering::SeqCst), 2, "vanilla reads the 0 delimiter as linedef 0");
+
+            // The delimiter visit marked linedef 0 as visited; bump again
+            // for the Boom pass so the marked flag cannot suppress it.
+            validcount = vc + 1;
+
+            // Boom: the delimiter is skipped = 1 visit.
+            set_live_complevel(Complevel::Boom);
+            latch_boom_demo_state(false, Default::default());
+            VISITS.store(0, Ordering::SeqCst);
+            assert_eq!(P_BlockLinesIterator(0, 0, Some(count_visits)), 1);
+            assert_eq!(VISITS.load(Ordering::SeqCst), 1, "boom skips the leading 0 delimiter");
+
+            set_live_complevel(Complevel::Vanilla);
+            clear_boom_demo_state();
+
+            lines = lines_before;
+            blockmap = bm_before;
+            blockmaplump = bml_before;
+            bmapwidth = w_before;
+            bmapheight = h_before;
+            validcount = vc_before;
+        }
     }
 }

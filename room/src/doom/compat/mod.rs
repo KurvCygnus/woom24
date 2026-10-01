@@ -10,6 +10,26 @@
 //! `profiles` maps each tier to its set (exhaustive match), `queries` is the
 //! only surface modules touch, and the matrix test in this file pins the
 //! whole table. See the module tests.
+//!
+//! ## Structural deferment windows (F2-M3-T3)
+//!
+//! Two Boom capabilities are enabled in the profile with their query live
+//! but the call-site branch deferred until a structural port lands; both
+//! are desync windows on Boom-tier play until then, never silent ones:
+//!
+//! * `Feature::BoomSectorCheck` — Boom's periphery scan
+//!   (`P_CheckSector`, `boom p_map.c:1646-1681`) needs the msecnode
+//!   `touching_thinglist` infrastructure (p_map.c:1690-1900 + `mobj_t`
+//!   /`sector_t` fields). The `sector_check()` query is the reserved
+//!   selection point; until the port, both tiers keep the vanilla
+//!   blockmap sweep. The `BoomFloorClamp` arms landed on this shared
+//!   oracle (disclosed in the T3 report).
+//! * `Feature::BoomSectorActive` — per-class sector busy checks
+//!   (`boom p_spec.c:933-953`) need Boom's sector_t
+//!   `floordata`/`ceilingdata`/`lightingdata` split (our single
+//!   `specialdata` cannot classify independently-running thinkers).
+//!   Vanilla busy checks stay at every site at both tiers; the call
+//!   sites (stairs first-step, donut s2, plats) ride the window.
 
 pub mod complevel;
 pub mod demo;
@@ -53,7 +73,41 @@ mod tests
             seen.push(row);
         }
         assert_eq!(profile(Complevel::Vanilla), &[] as &[Feature]);
-        assert_eq!(profile(Complevel::Boom), &[Feature::LimitRemoval, Feature::BoomRng] as &[Feature]);
+        assert_eq!(
+            profile(Complevel::Boom),
+            &[
+                Feature::LimitRemoval,
+                Feature::BoomRng,
+                Feature::BoomSectorCheck,
+                Feature::BoomBlockmapSkip,
+                Feature::BoomSkyHit,
+                Feature::BoomPassUse,
+                Feature::BoomTrueTwoSided,
+                Feature::BoomHeightInits,
+                Feature::BoomVileGhostFix,
+                Feature::BoomPainSkulls,
+                Feature::BoomSkullWall,
+                Feature::BoomDoorLight,
+                Feature::BoomGodMode,
+                Feature::BoomFloorClamp,
+                Feature::BoomDoorStuck,
+                Feature::BoomStairs,
+                Feature::BoomZeroTags,
+                Feature::BoomSectorActive,
+                Feature::BoomCheckAmmoNoSwitch,
+                Feature::BoomFastParms,
+                Feature::BoomFinale,
+            ] as &[Feature]
+        );
+        // Every capability is answered by exactly one tier: a capability
+        // defined but enabled by NO profile arm is a dead query.
+        for cap in ALL
+        {
+            assert!(
+                tiers.iter().any(|t| profile(*t).contains(cap)),
+                "capability {cap:?} is in features::ALL but no tier's profile enables it"
+            );
+        }
     }
 
     /// The live tier defaults to Vanilla and round-trips through the setter.
