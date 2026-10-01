@@ -33,13 +33,14 @@ mod tests
     /// The Feature x Complevel matrix is the compat layer's golden: `profile`
     /// is an exhaustive match (no wildcard), so M3/M4 tiers are compiler-forced
     /// to answer every capability, and this test pins the whole table per tier.
-    /// M2 adds `Feature::LimitRemoval`; Vanilla's profile stays empty (the
-    /// capability is defined but not enabled at this tier -- F2-M3's Boom row
-    /// flips it), so the vanilla caps remain the pinned rows of `limits`.
+    /// M2 added `Feature::LimitRemoval`; Vanilla's profile stays empty (the
+    /// capability is defined but not enabled at this tier), and F2-M3's Boom
+    /// row is the first to answer it -- the tier lands with its profile arm in
+    /// the same change, so the matrix pin and the arm move together.
     #[test]
     fn capability_profile_matrix_is_complete()
     {
-        let tiers = [Complevel::Vanilla];
+        let tiers = [Complevel::Vanilla, Complevel::Boom];
         let mut seen: Vec<&[Feature]> = Vec::new();
         for tier in tiers
         {
@@ -52,6 +53,7 @@ mod tests
             seen.push(row);
         }
         assert_eq!(profile(Complevel::Vanilla), &[] as &[Feature]);
+        assert_eq!(profile(Complevel::Boom), &[Feature::LimitRemoval] as &[Feature]);
     }
 
     /// The live tier defaults to Vanilla and round-trips through the setter.

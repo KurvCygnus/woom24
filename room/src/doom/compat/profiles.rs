@@ -6,11 +6,15 @@ use super::complevel::Complevel;
 use super::features::Feature;
 
 /// The capability set a tier enables. Vanilla enables nothing: every query
-/// falls back to vanilla behavior at this tier.
+/// falls back to vanilla behavior at this tier. Boom is the first tier to
+/// answer a capability: `LimitRemoval` flips on (the pool-growth
+/// activations are F2-M3-T4; the behavior capabilities join this row in
+/// F2-M3-T3).
 pub fn profile(c: Complevel) -> &'static [Feature]
 {
     match c
     {
         Complevel::Vanilla => &[],
+        Complevel::Boom => &[Feature::LimitRemoval],
     }
 }

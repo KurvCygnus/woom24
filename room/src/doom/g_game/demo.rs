@@ -17,8 +17,10 @@
 use std::ffi::{CStr, c_char, c_int, c_uint, c_void};
 
 use crate::doom::compat::demo::{
-    detect_outcome, explicit_format, strict_demo, DetectOutcome, DetectionPolicy, DemoFormat,
+    clear_boom_demo_state, detect_outcome, explicit_format, latch_boom_demo_state, parse_boom_header,
+    strict_demo, DetectOutcome, DetectionPolicy, DemoFormat,
 };
+use crate::doom::compat::{set_live_complevel, Complevel};
 use crate::doom::crt::{c_printf3, c_snprintf1, c_snprintf2};
 use crate::doom::d_main::{fastparm, nomonsters, respawnparm, D_AdvanceDemo};
 use crate::doom::d_player::{TiccmdT, MAXPLAYERS};
@@ -36,8 +38,8 @@ use super::consts::{boolean, byte, ga_nothing, ga_playdemo, skill_t, DEMOMARKER}
 use super::state::{
     consoleplayer, deathmatch, defdemoname, demobuffer, demoname, demoend, demo_p, demoplayback,
     demorecording, gameaction, gameepisode, gamemap, gameskill, longtics, lowres_turn, netdemo,
-    netgame, nodrawers, playeringame, precache, singledemo, starttime, timingdemo, usergame,
-    vanilla_demo_limit,
+    netgame, nodrawers, playeringame, players, precache, singledemo, starttime, timingdemo,
+    usergame, vanilla_demo_limit,
 };
 
 use self::{
@@ -393,6 +395,101 @@ unsafe fn demo_version_description(version: c_int) -> *const c_char
     }
 }
 
+/// The vanilla-shaped header read shared by the Vanilla / Longtics /
+/// Unknown detection arms (verbatim move of the pre-M3 inline block):
+/// the seven gameplay bytes, the consoleplayer range guard and the four
+/// playeringame bytes.
+///
+/// # Safety
+/// Reads and advances `demo_p`; the caller guarantees the 13-byte
+/// vanilla header is in bounds (it just read the version byte from the
+/// same buffer).
+unsafe fn read_vanilla_header_fields() -> (skill_t, c_int, c_int)
+{
+    let skill = *demo_p as skill_t;
+    demo_p = demo_p.add(1);
+    let episode = *demo_p as c_int;
+    demo_p = demo_p.add(1);
+    let map = *demo_p as c_int;
+    demo_p = demo_p.add(1);
+    deathmatch = *demo_p as c_int;
+    demo_p = demo_p.add(1);
+    respawnparm = *demo_p as c_int;
+    demo_p = demo_p.add(1);
+    fastparm = *demo_p as c_int;
+    demo_p = demo_p.add(1);
+    nomonsters = *demo_p as c_int;
+    demo_p = demo_p.add(1);
+    consoleplayer = *demo_p as c_int;
+    demo_p = demo_p.add(1);
+    if consoleplayer < 0 || consoleplayer >= MAXPLAYERS as c_int { I_Error(c"G_DoPlayDemo: consoleplayer %d out of range\n".as_ptr()); }
+
+    for i in 0..MAXPLAYERS
+    {
+        playeringame[i] = *demo_p as boolean;
+        demo_p = demo_p.add(1);
+    }
+
+    (skill, episode, map)
+}
+
+/// The Boom-format header decode (the `G_DoPlayDemo` new-versions
+/// branch, `boom g_game.c:1989-2017`): parse via
+/// `compat::demo::parse_boom_header`, latch the demo-scoped Boom state
+/// (bug-compat byte + options block) and the `Complevel::Boom` tier,
+/// apply the gameplay fields the engine owns today, and advance
+/// `demo_p` onto the first tic (the tics themselves decode through the
+/// unchanged vanilla 4-byte read loop -- one continuous stream, no
+/// per-level blocks).
+///
+/// The options-block flags the engine does not consume yet stay in the
+/// latched `BoomOptions`: `rngseed` feeds the Boom RNG (F2-M3-T2), the
+/// behavior flags the F2-M3-T3 capability queries. `G_ReadOptions`
+/// itself reloads respawnparm / fastparm / nomonsters
+/// (`boom g_game.c:1866-1868`) -- those exist today and are applied
+/// here. Boom's `players[i].cheats = 0` tail applies at Boom
+/// (`boom g_game.c:2039-2040`; Boom-format arm only in this port -- the
+/// vanilla path stays byte-identical).
+///
+/// A truncated header aborts through `I_Error` (corrupt demo, the same
+/// policy as the consoleplayer guard).
+///
+/// # Safety
+/// Reads and advances `demo_p` and mutates the demo-start globals;
+/// `demo` must alias the cached demo lump (guaranteed for the
+/// detection-routed 200-202 case; the explicitly forced case is the
+/// user's command, and a too-short buffer aborts).
+unsafe fn read_boom_header_fields(demo: &[u8]) -> (skill_t, c_int, c_int)
+{
+    let header = match parse_boom_header(demo)
+    {
+        Some(h) => h,
+        None => I_Error(c"G_DoPlayDemo: Boom demo header truncated".as_ptr()),
+    };
+    latch_boom_demo_state(header.compat_byte != 0, header.options);
+    set_live_complevel(Complevel::Boom);
+    deathmatch = header.deathmatch as c_int;
+    respawnparm = header.options.respawnparm as c_int;
+    fastparm = header.options.fastparm as c_int;
+    nomonsters = header.options.nomonsters as c_int;
+    consoleplayer = header.consoleplayer as c_int;
+    if consoleplayer < 0 || consoleplayer >= MAXPLAYERS as c_int { I_Error(c"G_DoPlayDemo: consoleplayer %d out of range\n".as_ptr()); }
+
+    for i in 0..MAXPLAYERS
+    {
+        playeringame[i] = header.playeringame[i] as boolean;
+    }
+    // The version byte is already consumed; land on the first tic.
+    demo_p = demo_p.add(header.header_len - 1);
+
+    for i in 0..MAXPLAYERS
+    {
+        players[i].cheats = 0;
+    }
+
+    (header.skill as skill_t, header.episode as c_int, header.map as c_int)
+}
+
 /// Execute the deferred `ga_playdemo` action: cache the demo lump, parse
 /// its header, configure netgame / netdemo / game parameters, then call
 /// `G_InitNew` and flip `demoplayback = 1`.
@@ -402,6 +499,10 @@ unsafe fn demo_version_description(version: c_int) -> *const c_char
 ///
 /// * Vanilla format: clears `longtics`.
 /// * Longtics format: sets `longtics`.
+/// * Boom format (F2-M3): clears `longtics`, decodes the 109-byte
+///   header through `read_boom_header_fields` (which latches the
+///   demo-scoped Boom state and writes the `Complevel::Boom` tier),
+///   then feeds the SAME vanilla 4-byte tic loop.
 /// * Unrecognized header: with `-strict-demo` the same message the C
 ///   source printed is raised through `I_Error`; otherwise the message is
 ///   printed via `printf` (not `I_Error`) and playback continues as
@@ -433,16 +534,31 @@ pub unsafe extern "C" fn do_play_demo()
     let lumpnum = W_CheckNumForName(defdemoname);
     let lump_len = if lumpnum < 0 { 0 } else { W_LumpLength(lumpnum as c_uint).max(0) as usize };
     let consumed = demo_p.offset_from(demobuffer) as usize;
-    let outcome = detect_outcome(
-        std::slice::from_raw_parts(demobuffer as *const u8, lump_len.max(consumed)),
-        demoversion,
-        policy,
-        G_VanillaVersionCode(),
-    );
-    match outcome
+    let demo = std::slice::from_raw_parts(demobuffer as *const u8, lump_len.max(consumed));
+    let outcome = detect_outcome(demo, demoversion, policy, G_VanillaVersionCode());
+
+    //* The per-format header decode: each arm consumes its format's
+    //* header fields (the version byte is already consumed above) and
+    //* yields the (skill, episode, map) start parameters the common tail
+    //* below boots the game with. The Boom arm additionally latches the
+    //* demo-scoped Boom state and the `Complevel::Boom` tier.
+    let (skill, episode, map) = match outcome
     {
-        DetectOutcome::Format(DemoFormat::Longtics) => { longtics = 1; }
-        DetectOutcome::Format(DemoFormat::Vanilla) => { longtics = 0; }
+        DetectOutcome::Format(DemoFormat::Longtics) =>
+        {
+            longtics = 1;
+            read_vanilla_header_fields()
+        }
+        DetectOutcome::Format(DemoFormat::Vanilla) =>
+        {
+            longtics = 0;
+            read_vanilla_header_fields()
+        }
+        DetectOutcome::Format(DemoFormat::Boom) =>
+        {
+            longtics = 0;
+            read_boom_header_fields(demo)
+        }
         DetectOutcome::Unknown { demoversion } =>
         {
             let message = b"Demo is from a different game version!\n\
@@ -472,32 +588,9 @@ pub unsafe extern "C" fn do_play_demo()
                 demo_version_description(demoversion),
             );
             longtics = 0;
+            read_vanilla_header_fields()
         }
-    }
-
-    let skill = *demo_p as skill_t;
-    demo_p = demo_p.add(1);
-    let episode = *demo_p as c_int;
-    demo_p = demo_p.add(1);
-    let map = *demo_p as c_int;
-    demo_p = demo_p.add(1);
-    deathmatch = *demo_p as c_int;
-    demo_p = demo_p.add(1);
-    respawnparm = *demo_p as c_int;
-    demo_p = demo_p.add(1);
-    fastparm = *demo_p as c_int;
-    demo_p = demo_p.add(1);
-    nomonsters = *demo_p as c_int;
-    demo_p = demo_p.add(1);
-    consoleplayer = *demo_p as c_int;
-    demo_p = demo_p.add(1);
-    if consoleplayer < 0 || consoleplayer >= MAXPLAYERS as c_int { I_Error(c"G_DoPlayDemo: consoleplayer %d out of range\n".as_ptr()); }
-
-    for i in 0..MAXPLAYERS
-    {
-        playeringame[i] = *demo_p as boolean;
-        demo_p = demo_p.add(1);
-    }
+    };
 
     if playeringame[1] != 0 ||
         M_CheckParm(c"-solo-net".as_ptr().cast_mut()) > 0 ||
@@ -589,6 +682,12 @@ pub unsafe extern "C" fn check_demo_status() -> boolean
         fastparm = 0;
         nomonsters = 0;
         consoleplayer = 0;
+
+        // Demo-scoped Boom state + tier clear (F2-M3): playback end
+        // returns the session to Vanilla, the same lifecycle every
+        // demo-scoped flag in this branch already follows (report §7 R8).
+        clear_boom_demo_state();
+        set_live_complevel(Complevel::Vanilla);
 
         if singledemo != 0 { I_Quit(); }
         else { D_AdvanceDemo(); }
