@@ -52,8 +52,10 @@
 //!   [`R_RenderMaskedSegRange`]) -- vanilla `R_StoreWallRange` behaviour,
 //!   frame-visible and sim-invisible. Not a bug emulation; no
 //!   `docs/vanilla-workarounds.md` row.
-//! - A wall range is silently ignored when the `drawsegs[MAXDRAWSEGS]`
-//!   pool is full -- a vanilla LIMIT kept, not limit-removed.
+//! - A wall range is silently ignored when the drawsegs pool is full --
+//!   a vanilla LIMIT kept at the Vanilla tier; at Boom the pool is the
+//!   heap backing and "full" grows it by doubling (F2-M3-T4,
+//!   `Feature::LimitRemoval`, boom `r_segs.c:410-417`).
 //! - No module link anchor exists today -- absence preserved.
 //!
 //! Cross-module contracts documented once here:
@@ -97,8 +99,8 @@
 //! fake-contrast light nudges -- pinned by the F9 frame goldens
 //! (`video_anchor.rs`, scenario `frame_hash`), while `harness_hash`'s
 //! state ledger never reads renderer state. The `drawsegs`-pool-full
-//! silent ignore is a vanilla limit kept (failure mode discussion belongs
-//! to limit-removal intake, not this module).
+//! silent ignore is a vanilla limit kept at the Vanilla tier (the Boom
+//! tier grows the pool instead -- F2-M3-T4).
 
 #![allow(non_upper_case_globals, non_snake_case, non_camel_case_types)]
 

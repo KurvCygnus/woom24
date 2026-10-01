@@ -11,7 +11,7 @@ use crate::doom::d_player::{PspdefT, NUMPSPRITES};
 use crate::i_error;
 use crate::doom::info::*;
 use crate::doom::m_fixed::{fixed_t, FixedMul, FRACBITS, FRACUNIT};
-use crate::doom::r_bsp::{drawsegs, ds_p, subsector_t};
+use crate::doom::r_bsp::{ds_p, subsector_t};
 use crate::doom::r_data::{colormaps, firstspritelump, spriteoffset, spritetopoffset, spritewidth};
 use crate::doom::r_draw::{
     dc_colormap, dc_iscale, dc_source, dc_texturemid, dc_translation, dc_x, dc_yl, dc_yh,
@@ -27,7 +27,7 @@ use crate::doom::w_wad::W_CacheLumpNum;
 use super::state::{
     LIGHTLEVELS, LIGHTSEGSHIFT, MAXLIGHTSCALE, MAXW, SIL_BOTTOM, SIL_TOP, mceilingclip,
     mfloorclip, negonearray, pspriteiscale, pspritescale, screenheightarray, spritedef_t,
-    spritelights, sprtopscreen, spryscale, sprites, vsprsortedhead, vissprite_p, vissprites,
+    spritelights, sprtopscreen, spryscale, sprites, vsprsortedhead, vissprite_p,
     FF_FRAMEMASK, FF_FULLBRIGHT, pw_invisibility,
 };
 
@@ -363,7 +363,9 @@ pub unsafe extern "C" fn draw_player_sprites() {
 #[doc(alias = "R_SortVisSprites")]
 #[export_name = "R_SortVisSprites"]
 pub unsafe extern "C" fn sort_vis_sprites() {
-    let count = vissprite_p.offset_from(std::ptr::addr_of_mut!(vissprites[0]));
+    // The pool base reads the live backing (heap at Boom, F2-M3-T4).
+    let vissprites_base = super::project::vissprites_pool_base();
+    let count = vissprite_p.offset_from(vissprites_base);
 
     let mut unsorted: vissprite_t = unsafe { std::mem::zeroed() };
     unsorted.next = &mut unsorted;
@@ -372,13 +374,13 @@ pub unsafe extern "C" fn sort_vis_sprites() {
     if count == 0 { return; }
 
     for i in 0..count {
-        let ds = std::ptr::addr_of_mut!(vissprites[0]).add(i as usize);
+        let ds = vissprites_base.add(i as usize);
         (*ds).next = ds.add(1);
         (*ds).prev = ds.sub(1);
     }
 
-    vissprites[0].prev = &mut unsorted;
-    unsorted.next = std::ptr::addr_of_mut!(vissprites[0]);
+    (*vissprites_base).prev = &mut unsorted;
+    unsorted.next = vissprites_base;
     (*vissprite_p.sub(1)).next = &mut unsorted;
     unsorted.prev = vissprite_p.sub(1);
 
@@ -447,9 +449,10 @@ pub unsafe extern "C" fn draw_sprite(spr: *mut vissprite_t) {
         CLIPTOP[x as usize] = -2;
     }
 
-    // Scan drawsegs from end to start for obscuring segs.
+    // Scan drawsegs from end to start for obscuring segs. The pool
+    // base reads the live backing (heap at Boom, F2-M3-T4).
     let mut ds = ds_p.sub(1);
-    let drawsegs_base = std::ptr::addr_of_mut!(drawsegs[0]);
+    let drawsegs_base = crate::doom::r_bsp::state::drawsegs_pool_base();
     while ds >= drawsegs_base {
         // Determine if the drawseg obscures the sprite.
         if (*ds).x1 > spr.x2
@@ -545,7 +548,7 @@ pub unsafe extern "C" fn draw_sprite(spr: *mut vissprite_t) {
 pub unsafe extern "C" fn draw_masked() {
     sort_vis_sprites();
 
-    if vissprite_p > std::ptr::addr_of_mut!(vissprites[0]) {
+    if vissprite_p > super::project::vissprites_pool_base() {
         // Draw all vissprites back to front.
         let mut spr = vsprsortedhead.next;
         while spr != &raw mut vsprsortedhead {
@@ -556,7 +559,7 @@ pub unsafe extern "C" fn draw_masked() {
 
     // Render any remaining masked mid textures.
     let mut ds = ds_p.sub(1);
-    let drawsegs_base = std::ptr::addr_of_mut!(drawsegs[0]);
+    let drawsegs_base = crate::doom::r_bsp::state::drawsegs_pool_base();
     while ds >= drawsegs_base {
         if !(*ds).maskedtexturecol.is_null() { R_RenderMaskedSegRange(ds, (*ds).x1, (*ds).x2); }
         ds = ds.sub(1);

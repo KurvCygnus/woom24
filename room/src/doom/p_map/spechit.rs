@@ -17,7 +17,82 @@ use crate::doom::violations::{self, VanillaViolation};
 
 use super::dtmc::{spechit_trample_addr, trample_target, TrampleTarget};
 use super::sector::{crushchange, nofit};
-use super::state::{numspechit, tmbbox};
+use super::state::{
+    numspechit, spechit, SPECHIT_HEAP, SPECHIT_HEAP_CAP, SPECHIT_LIVE_BASE, SPECHIT_LIVE_CAP,
+    tmbbox,
+};
+
+// ---------------------------------------------------------------------------
+// Boom-tier spechit pool (F2-M3-T4, `Feature::LimitRemoval`)
+// ---------------------------------------------------------------------------
+
+/// Base of the live spechit table (heap backing at Boom, else the
+/// static array). The store and both drain sites read the table
+/// through this; at Vanilla it is `&spechit[0]` exactly as before.
+#[inline]
+pub(crate) fn spechit_pool_base() -> *mut *mut line_t
+{
+    let base = unsafe { SPECHIT_LIVE_BASE };
+    if base.is_null() { unsafe { std::ptr::addr_of_mut!(spechit[0]) } } else { base }
+}
+
+/// Live bound of the spechit table: the capacity the drain guards
+/// compare `numspechit` against. At Vanilla this is the M2 query
+/// answered with today's 20 slots, so the guards are unchanged; at
+/// Boom the table doubles past it and the bound follows
+/// (`boom p_map.c:341-347` -- no fixed cap).
+#[inline]
+pub(crate) fn spechit_pool_bound() -> usize
+{
+    let cap = unsafe { SPECHIT_LIVE_CAP };
+    if cap == 0 { crate::doom::compat::limits::max_specialcross() } else { cap }
+}
+
+/// Store crossing `ld` at slot `i` of the Boom table, doubling the heap
+/// backing when the slot is past its capacity (`boom p_map.c:341-347`:
+/// the limit is removed by array doubling; the vanilla width is the
+/// initial capacity, contents carried over).
+///
+/// # Safety
+///
+/// Boom-tier only (`Feature::LimitRemoval`): callers branch on the
+/// capability before reaching here. `i` must equal `numspechit` (the
+/// one-past-the-last store position of this tic's drive).
+pub(crate) unsafe fn spechit_pool_store(i: usize, ld: *mut line_t)
+{
+    let base = spechit_pool_base();
+    let cap = spechit_pool_bound();
+    if i >= cap
+    {
+        let mut new_cap = if cap == 0 { crate::doom::compat::limits::max_specialcross() } else { cap * 2 };
+        while new_cap <= i { new_cap *= 2; }
+        let fresh = crate::doom::compat::pool::alloc_zeroed_elems::<*mut line_t>(new_cap);
+        if !base.is_null()
+        {
+            std::ptr::copy_nonoverlapping(base, fresh, i.min(cap));
+        }
+        if !SPECHIT_HEAP.is_null()
+        {
+            crate::doom::compat::pool::free_elems(SPECHIT_HEAP, SPECHIT_HEAP_CAP);
+        }
+        SPECHIT_HEAP = fresh;
+        SPECHIT_HEAP_CAP = new_cap;
+        SPECHIT_LIVE_BASE = fresh;
+        SPECHIT_LIVE_CAP = new_cap;
+        *fresh.add(i) = ld;
+    }
+    else
+    {
+        *base.add(i) = ld;
+    }
+}
+
+/// Load slot `i` of the live spechit table (drain sites).
+#[inline]
+pub(crate) fn spechit_pool_load(i: usize) -> *mut line_t
+{
+    unsafe { *spechit_pool_base().add(i) }
+}
 
 /// Emulate the vanilla Doom memory-corruption behaviour when more than
 /// `MAXSPECIALCROSS_ORIGINAL` (8) special lines are crossed in a single
@@ -102,8 +177,11 @@ mod tests
     use crate::doom::p_map::PIT_CheckLine;
     use crate::doom::p_map::consts::{MAXSPECIALCROSS, MF_MISSILE};
     use crate::doom::p_map::sector::{crushchange, nofit};
+    use crate::doom::compat::complevel::{set_live_complevel, Complevel};
+    use crate::doom::p_map::spechit::{spechit_pool_bound, spechit_pool_load};
     use crate::doom::p_map::state::{
         ceilingline, numspechit, spechit, tmbbox, tmceilingz, tmdropoffz, tmfloorz, tmthing,
+        SPECHIT_HEAP, SPECHIT_HEAP_CAP, SPECHIT_LIVE_BASE, SPECHIT_LIVE_CAP,
     };
     use crate::doom::p_maputl::{lowfloor, openbottom, openrange, opentop};
     use crate::doom::p_setup::lines;
@@ -119,15 +197,19 @@ mod tests
     //* parallel test execution.
     use crate::doom::violations::ENGINE_STATICS_TEST_LOCK as LOCK;
 
-    /// Drives `PIT_CheckLine` with a synthetic two-sided special line while
-    /// `numspechit` is already at/after the array bound, and asserts the push
-    /// stays inside `spechit` (the words directly after the array act as the
-    /// sentinel). This pins the woof/dsda-style bound on the spechit store:
-    /// the pre-fix port wrote `spechit[numspechit]` unguarded, trampling
-    /// whatever .bss symbol the linker had placed after the array (observed
-    /// in the browser as the ticdup=0 freeze). Shared fixture: both spechit
-    /// tests below drive exactly this construction; do not duplicate it.
-    fn drive_pit_check_line_past_spechit_bound()
+    /// Drives `PIT_CheckLine` with a synthetic two-sided special line at
+    /// each `counts` entry (the counter is preset to the entry, one
+    /// crossing follows), and asserts the push stays inside the spechit
+    /// table (the words directly after the static array act as the
+    /// sentinel). This pins the woof/dsda-style bound on the spechit
+    /// store: the pre-fix port wrote `spechit[numspechit]` unguarded,
+    /// trampling whatever .bss symbol the linker had placed after the
+    /// array (observed in the browser as the ticdup=0 freeze). Shared
+    /// fixture: every spechit drive test uses exactly this construction
+    /// (do not duplicate it); `post` runs after the drive loop but
+    /// before the snapshot restore, so tier-specific assertions can read
+    /// the end state.
+    fn drive_pit_check_line_past_spechit_bound(counts: &[c_int], post: &dyn Fn(*mut line_t))
     {
         unsafe
         {
@@ -143,6 +225,7 @@ mod tests
             let (opentop_b, openbottom_b, openrange_b, lowfloor_b) =
                 (opentop, openbottom, openrange, lowfloor);
             let (myargc_b, myargv_b) = (myargc, myargv);
+            let heap_b = (SPECHIT_HEAP, SPECHIT_HEAP_CAP, SPECHIT_LIVE_BASE, SPECHIT_LIVE_CAP);
 
             // Synthetic map: a vertical two-sided special line at x=0.
             let mut line: Box<line_t> = Box::new(std::mem::zeroed());
@@ -195,28 +278,37 @@ mod tests
             let after_end = std::ptr::addr_of!(spechit) as *const c_int;
             let sentinel_before: [c_int; 8] = core::array::from_fn(|i| after_end.add(20 + i).read());
 
-            // Push while the counter is already at and past the bound: the
-            // pre-fix build wrote spechit[20] and spechit[25] here.
-            for expected in [20, 25]
+            // Push while the counter is at/past the bound: the pre-fix
+            // build wrote spechit[20] and spechit[25] here.
+            for expected in counts
             {
-                numspechit = expected;
+                numspechit = *expected;
                 let rc = PIT_CheckLine(&mut *line);
                 assert_eq!(rc, 1, "line must not block");
                 assert_eq!(numspechit, expected + 1, "counter must still advance");
             }
+            post(&mut *line);
 
-            let sentinel_after: [c_int; 8] = core::array::from_fn(|i| after_end.add(20 + i).read());
-            assert_eq!(
-                sentinel_after, sentinel_before,
-                "spechit overflow wrote past the array (tmbbox/static neighbors clobbered)"
-            );
-            for i in 0..MAXSPECIALCROSS
+            //* The static-array sentinel pin is the VANILLA shape: at the
+            //* Boom tier the store grew the live table onto the heap, the
+            //* static array is no longer the table, and the words after it
+            //* legally hold the pool's own state -- nothing to pin there.
+            if SPECHIT_LIVE_BASE.is_null()
             {
-                assert!(
-                    spechit_before[i].is_null() || spechit_before[i] == spechit[i],
-                    "in-bounds spechit slot {} unexpectedly rewritten",
-                    i
+                let sentinel_after: [c_int; 8] =
+                    core::array::from_fn(|i| after_end.add(20 + i).read());
+                assert_eq!(
+                    sentinel_after, sentinel_before,
+                    "spechit overflow wrote past the array (tmbbox/static neighbors clobbered)"
                 );
+                for i in 0..MAXSPECIALCROSS
+                {
+                    assert!(
+                        spechit_before[i].is_null() || spechit_before[i] == spechit[i],
+                        "in-bounds spechit slot {} unexpectedly rewritten",
+                        i
+                    );
+                }
             }
 
             // Restore.
@@ -234,6 +326,10 @@ mod tests
             lowfloor = lowfloor_b;
             myargc = myargc_b;
             myargv = myargv_b;
+            SPECHIT_HEAP = heap_b.0;
+            SPECHIT_HEAP_CAP = heap_b.1;
+            SPECHIT_LIVE_BASE = heap_b.2;
+            SPECHIT_LIVE_CAP = heap_b.3;
         }
     }
 
@@ -241,7 +337,7 @@ mod tests
     fn pit_check_line_push_stays_in_bounds_beyond_the_array()
     {
         let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        drive_pit_check_line_past_spechit_bound();
+        drive_pit_check_line_past_spechit_bound(&[20, 25], &|_| {});
     }
 
     #[test]
@@ -259,7 +355,7 @@ mod tests
         // existing bounds test does (shared fixture, no duplicated
         // construction); the emulation trigger inside spechit_overrun must
         // leave a census hit behind.
-        drive_pit_check_line_past_spechit_bound();
+        drive_pit_check_line_past_spechit_bound(&[20, 25], &|_| {});
         assert!(
             violations::hits(VanillaViolation::SpechitOverrun) > 0,
             "crossing the spechit emulation threshold must record a census hit"
@@ -392,5 +488,59 @@ mod tests
                 assert_eq!(nf, 0x6666_0000, "count {outside} leaves nofit");
             }
         }
+    }
+
+    //* Boom-tier overflow survival (F2-M3-T4): 60 consecutive crossings
+    //* blow far past both the vanilla original's 8 and the port's 20-slot
+    //* width; the table must double and hold every crossing, and the
+    //* overrun emulation must stay silent (Boom never trampled). Driven
+    //* through the shared PIT_CheckLine fixture under the engine lock.
+    #[test]
+    fn spechit_table_doubles_past_the_vanilla_width_at_boom()
+    {
+        let _census = violations::CENSUS_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        violations::reset_all();
+        set_live_complevel(Complevel::Boom);
+        let counts: Vec<c_int> = (0..60).collect();
+        drive_pit_check_line_past_spechit_bound(
+            &counts,
+            &|line|
+            {
+                unsafe
+                {
+                    let count = numspechit;
+                    assert_eq!(count, 60, "every crossing counted");
+                    assert!(
+                        spechit_pool_bound() >= 60,
+                        "the table must have doubled past the vanilla width"
+                    );
+                    assert!(
+                        !SPECHIT_LIVE_BASE.is_null(),
+                        "the live table must be the heap backing at Boom"
+                    );
+                    for i in 0..60usize
+                    {
+                        assert_eq!(
+                            spechit_pool_load(i), line,
+                            "crossing {i} must be readable back from the grown table"
+                        );
+                    }
+                    assert_eq!(
+                        violations::hits(VanillaViolation::SpechitOverrun),
+                        0,
+                        "the overrun emulation must be gated off at Boom"
+                    );
+                }
+            },
+        );
+        set_live_complevel(Complevel::Vanilla);
+        assert_eq!(
+            violations::hits(VanillaViolation::SpechitOverrun),
+            0,
+            "no emulation census left behind"
+        );
     }
 }

@@ -22,7 +22,7 @@ use crate::doom::info::{
 };
 use crate::doom::m_fixed::{fixed_t, FRACUNIT};
 use crate::doom::m_random::{P_Random_class, PrClass};
-use crate::doom::p_map::{floatok, numspechit, spechit, tmfloorz, P_TryMove};
+use crate::doom::p_map::{floatok, numspechit, tmfloorz, P_TryMove};
 use crate::doom::p_maputl::P_AproxDistance;
 use crate::doom::p_mobj::P_SetMobjState;
 use crate::doom::p_sight::P_CheckSight;
@@ -220,10 +220,16 @@ pub unsafe extern "C" fn move_step(actor: *mut mobj_t) -> Boolean
             let c2rust_fresh0 = numspechit;
             numspechit -= 1;
             if c2rust_fresh0 == 0 { break; }
-            //? Entries beyond the array were never stored (see the guarded
-            //? push in PIT_CheckLine); skip them instead of reading OOB.
-            if numspechit < 0 || numspechit as usize >= crate::doom::compat::limits::max_specialcross() { continue; }
-            ld = spechit[numspechit as usize];
+            //? Entries beyond the table bound were never stored (at
+            //? Vanilla see the guarded push in PIT_CheckLine; at Boom the
+            //? table doubles, so the bound follows the live capacity and
+            //? nothing is skipped).
+            if numspechit < 0
+                || numspechit as usize >= crate::doom::p_map::spechit::spechit_pool_bound()
+            {
+                continue;
+            }
+            ld = crate::doom::p_map::spechit::spechit_pool_load(numspechit as usize);
             if P_UseSpecialLine(
                 actor as *mut c_void,
                 ld as *mut crate::doom::p_lights::line_t,

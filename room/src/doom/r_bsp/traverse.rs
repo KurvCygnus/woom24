@@ -25,11 +25,27 @@ use super::types::{node_t, seg_t, subsector_t};
 /// discarding all draw-segs accumulated during the previous frame.
 /// Called once per frame by `R_RenderPlayerView` before BSP traversal begins.
 ///
+/// At the Boom tier the frame's pool is the heap backing
+/// (`Feature::LimitRemoval`, F2-M3-T4); it is allocated at the vanilla
+/// capacity on first use and persists across frames (the vanilla
+/// static array stays the Vanilla-tier pool, untouched).
+///
 /// # Safety
 /// Must be called from the render thread. Mutates the global [`ds_p`].
 #[doc(alias = "R_ClearDrawSegs")]
 #[export_name = "R_ClearDrawSegs"]
-pub unsafe extern "C" fn clear_draw_segs() { ds_p = std::ptr::addr_of_mut!(drawsegs[0]); }
+pub unsafe extern "C" fn clear_draw_segs()
+{
+    if crate::doom::compat::queries::enabled(crate::doom::compat::features::Feature::LimitRemoval)
+    {
+        super::state::drawsegs_pool_ensure();
+    }
+    else
+    {
+        super::state::reset_drawsegs_live();
+        ds_p = std::ptr::addr_of_mut!(drawsegs[0]);
+    }
+}
 
 /// Renders one BSP leaf subsector.
 ///

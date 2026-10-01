@@ -97,3 +97,25 @@ pub static mut spechit: [*mut line_t; MAXSPECIALCROSS] = [ptr::null_mut(); MAXSP
 /// Number of valid entries currently in `spechit`.
 #[no_mangle]
 pub static mut numspechit: c_int = 0;
+
+// ---------------------------------------------------------------------------
+// Boom-tier spechit pool (F2-M3-T4, `Feature::LimitRemoval`)
+// ---------------------------------------------------------------------------
+
+/// Heap backing of the spechit table at the Boom tier (doubling-grown
+/// from the vanilla width, `boom p_map.c:341-347` shape); null at
+/// Vanilla and until the first Boom-tier store. The per-tic counter
+/// [`numspechit`] resets every move attempt, but the backing persists
+/// so repeated growth is amortized across a Boom demo.
+pub(crate) static mut SPECHIT_HEAP: *mut *mut line_t = ptr::null_mut();
+
+/// Capacity of [`SPECHIT_HEAP`] in slots (0 while null).
+pub(crate) static mut SPECHIT_HEAP_CAP: usize = 0;
+
+/// The table the current tic reads and writes; null at Vanilla
+/// (accessors fall back to the static array, so the vanilla path reads
+/// exactly the pre-T4 values).
+pub(crate) static mut SPECHIT_LIVE_BASE: *mut *mut line_t = ptr::null_mut();
+
+/// Live capacity of the tic's table (0 = the vanilla fallback).
+pub(crate) static mut SPECHIT_LIVE_CAP: usize = 0;

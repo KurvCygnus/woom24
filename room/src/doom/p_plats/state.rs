@@ -131,6 +131,135 @@ mod layout_checks
 #[no_mangle]
 pub static mut activeplats: [*mut plat_t; MAXPLATS] = [std::ptr::null_mut(); MAXPLATS];
 
+// ---------------------------------------------------------------------------
+// Boom-tier active-plat table (F2-M3-T4, `Feature::LimitRemoval`)
+// ---------------------------------------------------------------------------
+
+/// Heap backing of the active-plat table at the Boom tier
+/// (doubling-grown from the vanilla width); null at Vanilla and until
+/// the first Boom-tier `P_AddActivePlat` overflow-append. Boom removes
+/// the plat limit by moving the table to a linked list
+/// (`boom p_plats.c:41, 393-399`); this port keeps the table shape and
+/// grows it instead -- `plat_t` is layout-pinned (72 bytes, savegame
+/// read field-wise), so Boom's `plat->list` backpointer cannot be added,
+/// and a growable table is behaviorally equivalent (unbounded plats,
+/// hole-reuse scan order preserved).
+pub(crate) static mut ACTIVEPLATS_HEAP: *mut *mut plat_t = std::ptr::null_mut();
+
+/// Capacity of [`ACTIVEPLATS_HEAP`] in slots (0 while null).
+pub(crate) static mut ACTIVEPLATS_HEAP_CAP: usize = 0;
+
+/// Live extent of the heap table (slots may be null holes); 0 while null.
+pub(crate) static mut ACTIVEPLATS_HEAP_LEN: usize = 0;
+
+/// The table the level currently reads and writes; null at Vanilla
+/// (accessors fall back to the static array, so the vanilla path reads
+/// exactly the pre-T4 values).
+pub(crate) static mut ACTIVEPLATS_LIVE_BASE: *mut *mut plat_t = std::ptr::null_mut();
+
+/// Live extent of the current table (0 = the vanilla fallback, whose
+/// extent is the M2 cap query).
+pub(crate) static mut ACTIVEPLATS_LIVE_LEN: usize = 0;
+
+/// Slot `i` of the live active-plat table.
+///
+/// # Safety
+///
+/// `i` must be below [`activeplats_extent`].
+pub(crate) unsafe fn activeplats_at(i: usize) -> *mut plat_t
+{
+    *activeplats_base().add(i)
+}
+
+/// Write `plat` into slot `i` of the live table (null clears the slot).
+///
+/// # Safety
+///
+/// `i` must be below [`activeplats_extent`].
+pub(crate) unsafe fn activeplats_set(i: usize, plat: *mut plat_t)
+{
+    *activeplats_base().add(i) = plat;
+}
+
+/// Base of the live active-plat table (heap backing at Boom, else the
+/// static array).
+#[inline]
+fn activeplats_base() -> *mut *mut plat_t
+{
+    let base = unsafe { ACTIVEPLATS_LIVE_BASE };
+    if base.is_null() { unsafe { std::ptr::addr_of_mut!(activeplats[0]) } } else { base }
+}
+
+/// Live extent of the active-plat table (the scan bound of all four
+/// table operations). At Vanilla this is the M2 query answered with
+/// today's 30 slots; at Boom it follows the grown heap table.
+#[inline]
+pub(crate) fn activeplats_extent() -> usize
+{
+    let len = unsafe { ACTIVEPLATS_LIVE_LEN };
+    if len == 0 { crate::doom::compat::limits::max_plats() } else { len }
+}
+
+/// Append `plat` past the live extent of the Boom heap table, growing
+/// it by doubling when full. Callers reach this only after the
+/// hole-scan found no free slot at the Boom tier; the vanilla width is
+/// carried over on the first append out of the static array (which is
+/// never freed), and a level reset rewinds the live extent to the
+/// persistent (empty) heap table.
+///
+/// # Safety
+///
+/// Boom-tier only (`Feature::LimitRemoval`): callers branch on the
+/// capability before reaching here.
+pub(crate) unsafe fn activeplats_pool_push(plat: *mut plat_t)
+{
+    if ACTIVEPLATS_HEAP.is_null()
+    {
+        // First ever append: carry the full static table over (the
+        // hole-scan just found it full) and grow past it.
+        let old_extent = crate::doom::compat::limits::max_plats();
+        let new_cap = old_extent * 2;
+        let fresh = crate::doom::compat::pool::alloc_zeroed_elems::<*mut plat_t>(new_cap);
+        std::ptr::copy_nonoverlapping(std::ptr::addr_of!(activeplats[0]), fresh, old_extent);
+        ACTIVEPLATS_HEAP = fresh;
+        ACTIVEPLATS_HEAP_CAP = new_cap;
+        ACTIVEPLATS_LIVE_BASE = fresh;
+        ACTIVEPLATS_HEAP_LEN = old_extent;
+        ACTIVEPLATS_LIVE_LEN = old_extent;
+    }
+    else if ACTIVEPLATS_LIVE_BASE.is_null()
+    {
+        // Reattach the persistent heap table after a level reset.
+        ACTIVEPLATS_LIVE_BASE = ACTIVEPLATS_HEAP;
+        ACTIVEPLATS_LIVE_LEN = ACTIVEPLATS_HEAP_LEN;
+    }
+    if ACTIVEPLATS_LIVE_LEN == ACTIVEPLATS_HEAP_CAP
+    {
+        let new_cap = ACTIVEPLATS_HEAP_CAP * 2;
+        let fresh = crate::doom::compat::pool::alloc_zeroed_elems::<*mut plat_t>(new_cap);
+        std::ptr::copy_nonoverlapping(ACTIVEPLATS_HEAP, fresh, ACTIVEPLATS_HEAP_CAP);
+        crate::doom::compat::pool::free_elems(ACTIVEPLATS_HEAP, ACTIVEPLATS_HEAP_CAP);
+        ACTIVEPLATS_HEAP = fresh;
+        ACTIVEPLATS_HEAP_CAP = new_cap;
+        ACTIVEPLATS_LIVE_BASE = fresh;
+    }
+    *ACTIVEPLATS_LIVE_BASE.add(ACTIVEPLATS_LIVE_LEN) = plat;
+    ACTIVEPLATS_HEAP_LEN = ACTIVEPLATS_LIVE_LEN + 1;
+    ACTIVEPLATS_LIVE_LEN += 1;
+}
+
+/// Rewind the Boom heap table for a fresh level (capacity persists);
+/// no-op at Vanilla. Called from `P_SpawnSpecials`'s table clear.
+pub(crate) fn activeplats_pool_reset()
+{
+    unsafe
+    {
+        ACTIVEPLATS_HEAP_LEN = 0;
+        ACTIVEPLATS_LIVE_LEN = 0;
+        ACTIVEPLATS_LIVE_BASE = std::ptr::null_mut();
+    }
+}
+
 #[cfg(test)]
 mod tests
 {

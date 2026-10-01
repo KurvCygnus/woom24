@@ -105,5 +105,8 @@ pub unsafe extern "C" fn spawn_specials()
 
     for i in 0..crate::doom::c_ffi::MAXCEILINGS as usize { activeceilings[i] = ptr::null_mut(); }
     for i in 0..crate::doom::c_ffi::MAXPLATS as usize { activeplats[i] = ptr::null_mut(); }
+    // The Boom-tier grown plat table rewinds with the level (capacity
+    // persists); no-op at Vanilla (F2-M3-T4).
+    crate::doom::p_plats::state::activeplats_pool_reset();
     for i in 0..MAXBUTTONS { buttonlist[i] = std::mem::zeroed(); }
 }

@@ -273,6 +273,46 @@ pub static mut openings: [c_short; MAXOPENINGS] = [0; MAXOPENINGS];
 #[no_mangle]
 pub static mut lastopening: *mut c_short = ptr::null_mut();
 
+// ---------------------------------------------------------------------------
+// Boom-tier visplane arena + openings buffer (F2-M3-T4, Feature::LimitRemoval)
+// ---------------------------------------------------------------------------
+
+/// Heap backing of the visplane pool at the Boom tier. Boom removes the
+/// visplane limit by heap-allocating each plane (`calloc`-shaped, never
+/// moving -- boom r_plane.c:30-64, 203-252); this port keeps the dense
+/// pool shape and instead doubles a zeroed heap arena from the vanilla
+/// capacity, rebasing the live plane pointers on growth (see
+/// `visplane::grow_visplanes`). Null at Vanilla and before the frame's
+/// `R_ClearPlanes` first ran at Boom.
+pub(crate) static mut VISPLANES_HEAP: *mut visplane_t = ptr::null_mut();
+
+/// Capacity of [`VISPLANES_HEAP`] in `visplane_t` elements (0 while null).
+pub(crate) static mut VISPLANES_HEAP_CAP: usize = 0;
+
+/// The arena the current frame writes; null at Vanilla (accessors fall
+/// back to the static array, so the vanilla path reads exactly the
+/// pre-T4 values).
+pub(crate) static mut VISPLANES_LIVE_BASE: *mut visplane_t = ptr::null_mut();
+
+/// Live capacity of the frame's visplane arena (0 = the vanilla fallback).
+pub(crate) static mut VISPLANES_LIVE_CAP: usize = 0;
+
+/// Heap backing of the openings scratch buffer at the Boom tier
+/// (doubling from the vanilla capacity, `boom r_segs.c:435-470` shape,
+/// including the drawsegs pointer fixup). Null at Vanilla and before
+/// the frame's `R_ClearPlanes` first ran at Boom.
+pub(crate) static mut OPENINGS_HEAP: *mut c_short = ptr::null_mut();
+
+/// Capacity of [`OPENINGS_HEAP`] in `c_short` elements (0 while null).
+pub(crate) static mut OPENINGS_HEAP_CAP: usize = 0;
+
+/// The buffer the current frame's `lastopening` walks; null at Vanilla
+/// (accessors fall back to the static array).
+pub(crate) static mut OPENINGS_LIVE_BASE: *mut c_short = ptr::null_mut();
+
+/// Live capacity of the frame's openings buffer (0 = the vanilla fallback).
+pub(crate) static mut OPENINGS_LIVE_CAP: usize = 0;
+
 /// Per-column floor clip (highest opaque pixel so far, inclusive).
 ///
 /// Exported as `#[no_mangle]` for C callers.  `floorclip[x]` is the

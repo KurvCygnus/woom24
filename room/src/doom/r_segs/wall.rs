@@ -10,7 +10,7 @@ use std::ptr;
 
 use crate::doom::c_ffi::LinedefFlag;
 use crate::doom::m_fixed::{fixed_t, FixedMul, FRACBITS};
-use crate::doom::r_bsp::{backsector, curline, drawsegs, ds_p, frontsector, linedef, sidedef};
+use crate::doom::r_bsp::{backsector, curline, ds_p, frontsector, linedef, sidedef};
 use crate::doom::r_data::{textureheight, texturetranslation, R_GetColumn};
 use crate::doom::r_draw::{
     dc_colormap, dc_iscale, dc_source, dc_texturemid, dc_x, dc_yh, dc_yl, viewheight,
@@ -170,8 +170,9 @@ unsafe fn render_seg_loop() {
 /// the `openings` scratch buffer and advances [`ds_p`] to the next free
 /// `drawseg_t` slot.
 ///
-/// A wall range is silently ignored if the `drawseg_t` pool
-/// (`drawsegs[MAXDRAWSEGS]`) is full; the C source does the same.
+/// A wall range is silently ignored if the drawseg pool is full at the
+/// Vanilla tier; the C source does the same. At the Boom tier the pool
+/// grows by doubling instead (see the cap branch below).
 ///
 /// Exported as `#[no_mangle]` for C callers.
 ///
@@ -193,14 +194,43 @@ unsafe fn render_seg_loop() {
 #[export_name = "R_StoreWallRange"]
 pub unsafe extern "C" fn store_wall_range(start: c_int, stop: c_int) {
     // The logical cap reads the compat::limits query (F2-M2); the pool
-    // array itself keeps r_bsp's `MAXDRAWSEGS` const for sizing.
-    if ds_p == std::ptr::addr_of_mut!(drawsegs[0]).add(crate::doom::compat::limits::max_drawsegs()) { return; }
+    // array itself keeps r_bsp's `MAXDRAWSEGS` const for sizing. At the
+    // Boom tier the pool is the heap backing and "full" grows by
+    // doubling instead of dropping the wall range (the 2s-line HOM fix,
+    // boom r_segs.c:410-417; the grow rebases ds_p from its saved
+    // offset).
+    if ds_p == crate::doom::r_bsp::state::drawsegs_pool_end()
+    {
+        if crate::doom::compat::queries::enabled(crate::doom::compat::features::Feature::LimitRemoval)
+        {
+            crate::doom::r_bsp::state::drawsegs_pool_grow();
+        }
+        else { return; }
+    }
 
     #[cfg(feature = "rangecheck")]
     {
         if start >= crate::doom::r_draw::viewwidth || start > stop {
             // Would call I_Error — skip in Rust for now
             return;
+        }
+    }
+
+    // killough 1/6/98, 2/1/98: remove the limit on openings (boom
+    // r_segs.c:435-470). The scratch buffer doubles on demand so the
+    // whole call's handouts fit, and the pointers already stored in
+    // committed drawsegs are shifted by the realloc delta (the
+    // jff 8/9/98 ZDoom borrow; see grow_openings). Vanilla has no check
+    // here at all -- the arm is Boom-only.
+    if crate::doom::compat::queries::enabled(crate::doom::compat::features::Feature::LimitRemoval)
+    {
+        let pos = lastopening
+            .offset_from(crate::doom::r_plane::visplane::openings_pool_base())
+            as usize;
+        let need = (rw_stopx - start) as usize * 4 + pos;
+        if need > crate::doom::r_plane::visplane::openings_pool_cap()
+        {
+            crate::doom::r_plane::visplane::grow_openings(need);
         }
     }
 

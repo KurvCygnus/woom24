@@ -121,7 +121,30 @@ pub static mut spritename: *mut c_char = ptr::null_mut();
 
 /// Fixed-size pool of projected sprite records for the current frame.
 /// Accessed sequentially via `vissprite_p`; up to `MAXVISSPRITES` entries.
+/// The Vanilla-tier pool; at Boom the frame writes the heap backing
+/// below (`Feature::LimitRemoval`, F2-M3-T4) and this array stays
+/// untouched.
 pub(super) static mut vissprites: [vissprite_t; MAXVISSPRITES] = unsafe { std::mem::zeroed() };
+
+// ---------------------------------------------------------------------------
+// Boom-tier vissprite pool (F2-M3-T4, `Feature::LimitRemoval`)
+// ---------------------------------------------------------------------------
+
+/// Heap backing of the vissprite pool at the Boom tier (doubling-grown
+/// from the vanilla capacity, `boom r_things.c:291-298` shape); null at
+/// Vanilla and before the frame's `R_ClearSprites` first ran at Boom.
+pub(crate) static mut VISSPRITES_HEAP: *mut vissprite_t = ptr::null_mut();
+
+/// Capacity of [`VISSPRITES_HEAP`] in `vissprite_t` elements (0 while null).
+pub(crate) static mut VISSPRITES_HEAP_CAP: usize = 0;
+
+/// The pool the current frame writes; null at Vanilla (accessors fall
+/// back to the static array, so the vanilla path reads exactly the
+/// pre-T4 values).
+pub(crate) static mut VISSPRITES_LIVE_BASE: *mut vissprite_t = ptr::null_mut();
+
+/// Live capacity of the frame's pool (0 = the vanilla fallback).
+pub(crate) static mut VISSPRITES_LIVE_CAP: usize = 0;
 
 // ---------------------------------------------------------------------------
 // Module-local state (also referenced by r_segs.rs via extern "C")

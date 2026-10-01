@@ -22,6 +22,7 @@ use crate::doom::tables::ANG45;
 use super::state::{
     FF_FRAMEMASK, FF_FULLBRIGHT, LIGHTLEVELS, LIGHTSCALESHIFT, LIGHTSEGSHIFT, MAXLIGHTSCALE,
     overflowsprite, spritedef_t, spritelights, sprites, vissprite_p, vissprites,
+    VISSPRITES_HEAP, VISSPRITES_HEAP_CAP, VISSPRITES_LIVE_BASE, VISSPRITES_LIVE_CAP,
 };
 
 #[cfg(feature = "rangecheck")]
@@ -33,6 +34,11 @@ use super::state::numsprites;
 /// the next frame can overwrite all previous entries.
 /// Exported as `#[no_mangle]` for C callers.
 ///
+/// At the Boom tier the frame's pool is the heap backing
+/// (`Feature::LimitRemoval`, F2-M3-T4), allocated at the vanilla
+/// capacity on first use and persisting across frames; the vanilla
+/// static array stays the Vanilla-tier pool, untouched.
+///
 /// # Safety
 /// Must be called once per frame before any call to `R_AddSprites` or
 /// `R_ProjectSprite`. No other thread may access `vissprites` concurrently.
@@ -41,13 +47,97 @@ use super::state::numsprites;
 /// `r_main` imports the upstream name through the root shim.
 #[doc(alias = "R_ClearSprites")]
 #[export_name = "R_ClearSprites"]
-pub unsafe extern "C" fn clear_sprites() { vissprite_p = std::ptr::addr_of_mut!(vissprites[0]); }
+pub unsafe extern "C" fn clear_sprites()
+{
+    if crate::doom::compat::queries::enabled(crate::doom::compat::features::Feature::LimitRemoval)
+    {
+        vissprites_pool_ensure();
+    }
+    else
+    {
+        VISSPRITES_LIVE_BASE = std::ptr::null_mut();
+        VISSPRITES_LIVE_CAP = 0;
+        vissprite_p = std::ptr::addr_of_mut!(vissprites[0]);
+    }
+}
+
+/// Base of the live vissprite pool (heap backing at Boom, else the
+/// static array). The pool scanner (`R_SortVisSprites`, `R_DrawMasked`)
+/// reads the pool through this.
+#[inline]
+pub(crate) fn vissprites_pool_base() -> *mut vissprite_t
+{
+    let base = unsafe { VISSPRITES_LIVE_BASE };
+    if base.is_null() { unsafe { std::ptr::addr_of_mut!(vissprites[0]) } } else { base }
+}
+
+/// One-past-the-end capacity pointer of the live vissprite pool. At
+/// Vanilla this is the M2 cap comparison reproduced
+/// (`addr_of!(vissprites[0]) + compat::limits::max_vissprites()`).
+#[inline]
+pub(crate) fn vissprites_pool_end() -> *mut vissprite_t
+{
+    let base = vissprites_pool_base();
+    let cap = unsafe { VISSPRITES_LIVE_CAP };
+    let cap = if cap == 0 { crate::doom::compat::limits::max_vissprites() } else { cap };
+    base.wrapping_add(cap)
+}
+
+/// Point the live pool at the Boom heap backing, allocating it at the
+/// vanilla capacity on first use; the frame then writes only the heap.
+pub(crate) fn vissprites_pool_ensure()
+{
+    unsafe
+    {
+        if VISSPRITES_HEAP.is_null()
+        {
+            let cap = crate::doom::compat::limits::max_vissprites();
+            VISSPRITES_HEAP = crate::doom::compat::pool::alloc_zeroed_elems::<vissprite_t>(cap);
+            VISSPRITES_HEAP_CAP = cap;
+        }
+        VISSPRITES_LIVE_BASE = VISSPRITES_HEAP;
+        VISSPRITES_LIVE_CAP = VISSPRITES_HEAP_CAP;
+        vissprite_p = VISSPRITES_HEAP;
+    }
+}
+
+/// Grow the live vissprite pool by doubling (`boom r_things.c:291-298`):
+/// the used prefix is copied into a fresh zeroed buffer and
+/// `vissprite_p` is rebased via its saved offset. Callers reach this
+/// only through the `R_NewVisSprite` full branch, which the Boom
+/// profile selects; the first call grows out of the static array
+/// (contents carried over, static array never freed).
+pub(crate) fn vissprites_pool_grow()
+{
+    unsafe
+    {
+        let old_base = vissprites_pool_base();
+        let old_cap = VISSPRITES_LIVE_CAP;
+        let old_cap = if old_cap == 0 { crate::doom::compat::limits::max_vissprites() } else { old_cap };
+        let used = vissprite_p.offset_from(old_base) as usize;
+        let new_cap = old_cap * 2;
+        let fresh = crate::doom::compat::pool::alloc_zeroed_elems::<vissprite_t>(new_cap);
+        std::ptr::copy_nonoverlapping(old_base, fresh, used);
+        if !VISSPRITES_HEAP.is_null()
+        {
+            crate::doom::compat::pool::free_elems(VISSPRITES_HEAP, VISSPRITES_HEAP_CAP);
+        }
+        VISSPRITES_HEAP = fresh;
+        VISSPRITES_HEAP_CAP = new_cap;
+        VISSPRITES_LIVE_BASE = fresh;
+        VISSPRITES_LIVE_CAP = new_cap;
+        vissprite_p = fresh.add(used);
+    }
+}
 
 /// Allocate the next vissprite slot from the pool and return a pointer to it.
 ///
-/// If the pool is full (`MAXVISSPRITES` entries already allocated this frame)
-/// returns a pointer to `overflowsprite` so the caller can write without
-/// crashing; the overflow record is silently discarded.
+/// If the pool is full (`MAXVISSPRITES` entries already allocated this
+/// frame) returns a pointer to `overflowsprite` so the caller can write
+/// without crashing; the overflow record is silently discarded. At the
+/// Boom tier the pool is the heap backing and "full" grows it by
+/// doubling instead (F2-M3-T4, `Feature::LimitRemoval`; boom
+/// `r_things.c:291-298`), so the sentinel is unreachable there.
 /// Exported as `#[no_mangle]` for C callers.
 ///
 /// # Safety
@@ -60,8 +150,18 @@ pub unsafe extern "C" fn clear_sprites() { vissprite_p = std::ptr::addr_of_mut!(
 #[export_name = "R_NewVisSprite"]
 pub unsafe extern "C" fn new_vis_sprite() -> *mut vissprite_t {
     // The logical cap reads the compat::limits query (F2-M2); the pool
-    // array keeps the `MAXVISSPRITES` const for sizing.
-    if vissprite_p == std::ptr::addr_of_mut!(vissprites[0]).add(crate::doom::compat::limits::max_vissprites()) { return &raw mut overflowsprite; }
+    // array keeps the `MAXVISSPRITES` const for sizing. At the Boom tier
+    // the pool is the heap backing and "full" grows by doubling instead
+    // of dropping the sprite into `overflowsprite`
+    // (boom r_things.c:291-298).
+    if vissprite_p == vissprites_pool_end()
+    {
+        if crate::doom::compat::queries::enabled(crate::doom::compat::features::Feature::LimitRemoval)
+        {
+            vissprites_pool_grow();
+        }
+        else { return &raw mut overflowsprite; }
+    }
     vissprite_p = vissprite_p.add(1);
     vissprite_p.sub(1)
 }
@@ -254,5 +354,101 @@ pub unsafe extern "C" fn add_sprites(sec: *mut sector_t) {
     while !thing.is_null() {
         project_sprite(thing as *mut c_void);
         thing = (*thing).snext as *mut crate::doom::c_ffi::mobj_t;
+    }
+}
+
+#[cfg(test)]
+mod tests
+{
+    use std::collections::HashSet;
+
+    use super::super::state::{overflowsprite, vissprite_p, vissprites};
+    use super::{clear_sprites, new_vis_sprite, vissprites_pool_base, vissprites_pool_end};
+    use crate::doom::compat::complevel::{live_complevel, set_live_complevel, Complevel};
+    use crate::doom::violations::ENGINE_STATICS_TEST_LOCK as LOCK;
+
+    //* Boom-tier overflow survival (F2-M3-T4): 300 pool claims blow past
+    //* the vanilla 128 cap; every claim must land in the grown heap pool,
+    //* none in the discard sentinel. Direct API drive under the engine
+    //* lock (the full R_ProjectSprite path needs a rendered map; the
+    //* allocator + grow are the limit-bearing surface under test).
+    #[test]
+    fn vissprite_pool_survives_past_the_vanilla_cap_at_boom()
+    {
+        let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        unsafe
+        {
+            let vissprite_p_b = vissprite_p;
+            let heap_b = (
+                super::super::state::VISSPRITES_HEAP,
+                super::super::state::VISSPRITES_HEAP_CAP,
+                super::super::state::VISSPRITES_LIVE_BASE,
+                super::super::state::VISSPRITES_LIVE_CAP,
+            );
+            let tier_b = live_complevel();
+
+            set_live_complevel(Complevel::Boom);
+            clear_sprites();
+            assert_ne!(
+                vissprites_pool_base(),
+                std::ptr::addr_of_mut!(vissprites[0]),
+                "the Boom frame must write the heap pool"
+            );
+            let overflow = std::ptr::addr_of_mut!(overflowsprite);
+            let mut seen: HashSet<usize> = HashSet::new();
+            for _ in 0..300
+            {
+                let vis = new_vis_sprite();
+                assert_ne!(vis, overflow, "no claim may fall into the discard sentinel");
+                assert!(seen.insert(vis as usize), "pool slots must be distinct");
+            }
+            // The base reads the LIVE backing: two growths (128 -> 256 ->
+            // 512) moved the pool mid-drive, and the watermark counts
+            // from the final base.
+            let base = vissprites_pool_base();
+            assert_eq!(vissprite_p.offset_from(base), 300);
+            assert!(vissprites_pool_end().offset_from(base) >= 300);
+
+            // Restore.
+            set_live_complevel(tier_b);
+            (
+                super::super::state::VISSPRITES_HEAP,
+                super::super::state::VISSPRITES_HEAP_CAP,
+                super::super::state::VISSPRITES_LIVE_BASE,
+                super::super::state::VISSPRITES_LIVE_CAP,
+            ) = heap_b;
+            vissprite_p = vissprite_p_b;
+        }
+    }
+
+    //* The Vanilla arm keeps the M2 shape verbatim: claim 129 reads the
+    //* discard sentinel, the static array stays the whole pool.
+    #[test]
+    fn vissprite_pool_still_overflows_at_the_vanilla_cap()
+    {
+        let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        unsafe
+        {
+            let vissprite_p_b = vissprite_p;
+            let tier_b = live_complevel();
+
+            set_live_complevel(Complevel::Vanilla);
+            clear_sprites();
+            assert_eq!(
+                vissprites_pool_base(),
+                std::ptr::addr_of_mut!(vissprites[0]),
+                "the Vanilla frame must write the static pool"
+            );
+            vissprite_p = std::ptr::addr_of_mut!(vissprites[0]).add(128);
+            let vis = new_vis_sprite();
+            assert_eq!(
+                vis,
+                std::ptr::addr_of_mut!(overflowsprite),
+                "the vanilla overflow must still redirect to the discard sentinel"
+            );
+
+            set_live_complevel(tier_b);
+            vissprite_p = vissprite_p_b;
+        }
     }
 }

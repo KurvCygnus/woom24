@@ -35,6 +35,7 @@ pub mod complevel;
 pub mod demo;
 pub mod features;
 pub mod limits;
+pub mod pool;
 pub mod profiles;
 pub mod queries;
 

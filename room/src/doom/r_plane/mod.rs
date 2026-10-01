@@ -39,12 +39,16 @@
 //!
 //! - `find_plane` returns **null** on visplane-pool exhaustion (128) where
 //!   the C `I_Error`s; callers deref unconditionally, so the failure mode
-//!   is a Rust panic, not silent corruption. NOT limit-removed -- a
-//!   vanilla-limit preservation with a different failure mode (FIXME
-//!   carried at the definition; limit-removal intake, do not change here).
+//!   is a Rust panic, not silent corruption. Vanilla-tier preservation
+//!   with a different failure mode (FIXME carried at the definition);
+//!   F2-M3-T4 made the Boom tier grow the pool instead
+//!   (`Feature::LimitRemoval`: the heap arena doubles, the in-flight
+//!   plane pointers rebase -- boom `r_plane.c:30-64, 203-252` heap-allocs
+//!   planes uncapped).
 //! - `check_plane` grows `lastvisplane` with no pool-limit check --
 //!   vanilla-faithful (C has no check there either); the classic
-//!   visplane-overflow trample risk. Same intake.
+//!   visplane-overflow risk. The Boom arm extends the arena before the
+//!   append (and rebases `pl`), so the risk stays Vanilla-only.
 //! - `clear_planes` resets only `cachedheight[0..200]` (hardcoded 200 vs
 //!   the `MAXH` array cap) -- carried verbatim from C. At view heights
 //!   above 200, rows 200 and up keep stale caches across a view-size
@@ -86,8 +90,8 @@
 //! |--------------|--------------|---------|-------|
 //! | `R_InitPlanes` | `visplane::init_planes` | glue | no-op ("Doh!", C :94-96); shim + pin |
 //! | `R_ClearPlanes` | `visplane::clear_planes` | glue | per-frame reset; carries the hardcoded 200-row `cachedheight` reset (see Rust-vs-C differences); shim + pin |
-//! | `R_FindPlane` | `visplane::find_plane` | glue | pool search/claim; null-on-exhaustion divergence carried (FIXME); shim + pin |
-//! | `R_CheckPlane` | `visplane::check_plane` | glue | split-or-extend decision; no pool-limit check -- vanilla-faithful; shim + pin |
+//! | `R_FindPlane` | `visplane::find_plane` | glue | pool search/claim; null-on-exhaustion divergence carried at Vanilla, the Boom arm grows the arena (F2-M3-T4); shim + pin |
+//! | `R_CheckPlane` | `visplane::check_plane` | glue | split-or-extend decision; no pool-limit check at Vanilla -- vanilla-faithful; the Boom arm grows the arena first; shim + pin |
 //! | `R_MapPlane` | `span::map_plane` | glue | span setup + per-row step cache ladder; shim + pin |
 //! | `R_MakeSpans` | `span::make_spans` | glue | span close/open ladder; shim + pin |
 //! | `R_DrawPlanes` | `span::draw_planes` | glue | sky special case (fullbright `colormaps[0]`, INVUL hack comment; `ANGLETOSKYSHIFT`) + pad-sentinel boundary handling; shim + pin |

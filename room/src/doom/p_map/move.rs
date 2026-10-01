@@ -229,12 +229,28 @@ pub unsafe extern "C" fn pit_check_line(ld: *mut line_t) -> c_uint
         //? demos is preserved by SpechitOverrun's emulated writes below.
         //? The store bound reads the compat::limits query (F2-M2); its
         //? Vanilla value is today's 20 slots, so the guard is unchanged.
-        if numspechit >= 0 && (numspechit as usize) < crate::doom::compat::limits::max_specialcross()
+        //? At the Boom tier the limit is removed by table doubling
+        //? (boom p_map.c:341-347) and the overrun emulation is gated off
+        //? with the same capability -- Boom never trampled.
+        if crate::doom::compat::queries::enabled(
+            crate::doom::compat::features::Feature::LimitRemoval,
+        )
+        {
+            super::spechit::spechit_pool_store(numspechit as usize, ld as *const _ as *mut _);
+        }
+        else if numspechit >= 0
+            && (numspechit as usize) < crate::doom::compat::limits::max_specialcross()
         {
             spechit[numspechit as usize] = ld as *const _ as *mut _;
         }
         numspechit += 1;
-        if numspechit > MAXSPECIALCROSS_ORIGINAL { spechit_overrun(ld as *const _ as *mut _); }
+        if numspechit > MAXSPECIALCROSS_ORIGINAL
+            && !crate::doom::compat::queries::enabled(
+                crate::doom::compat::features::Feature::LimitRemoval,
+            )
+        {
+            spechit_overrun(ld as *const _ as *mut _);
+        }
     }
     1
 }
@@ -476,10 +492,12 @@ pub unsafe extern "C" fn try_move(thing: *mut mobj_t, x: fixed_t, y: fixed_t) ->
         while numspechit > 0
         {
             numspechit -= 1;
-            //? Entries beyond the array were never stored (see the guarded
-            //? push in PIT_CheckLine); skip them instead of reading OOB.
-            if numspechit as usize >= crate::doom::compat::limits::max_specialcross() { continue; }
-            let ld = spechit[numspechit as usize];
+            //? Entries beyond the table bound were never stored (at
+            //? Vanilla see the guarded push in PIT_CheckLine; at Boom the
+            //? table doubles, so the bound follows the live capacity and
+            //? nothing is skipped).
+            if numspechit as usize >= super::spechit::spechit_pool_bound() { continue; }
+            let ld = super::spechit::spechit_pool_load(numspechit as usize);
             let side = P_PointOnLineSide((*thing).x, (*thing).y, ld);
             let oldside = P_PointOnLineSide(oldx, oldy, ld);
             if side != oldside && (*ld).special != 0

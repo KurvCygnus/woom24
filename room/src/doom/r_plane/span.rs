@@ -24,7 +24,7 @@ use crate::doom::z_zone::PU_STATIC;
 
 use super::state::{
     basexscale, baseyscale, cacheddistance, cachedheight, cachedxstep, cachedystep, distscale,
-    finecosine, lastvisplane, lighttable_t, planeheight, planezlight, spanstart, visplanes, yslope,
+    finecosine, lastvisplane, lighttable_t, planeheight, planezlight, spanstart, yslope,
     ANGLETOSKYSHIFT, LIGHTLEVELS, LIGHTSEGSHIFT, LIGHTZSHIFT, MAXLIGHTZ,
 };
 
@@ -169,7 +169,9 @@ pub extern "C" fn make_spans(x: c_int, t1: c_int, b1: c_int, t2: c_int, b2: c_in
 #[export_name = "R_DrawPlanes"]
 pub extern "C" fn draw_planes() {
     unsafe {
-        let mut pl = std::ptr::addr_of_mut!(visplanes[0]);
+        // The pool base reads the live backing (heap arena at Boom,
+        // F2-M3-T4); the vanilla path is &visplanes[0] exactly as before.
+        let mut pl = super::visplane::visplanes_pool_base();
         let end = lastvisplane;
 
         while pl < end {
