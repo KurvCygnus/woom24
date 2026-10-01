@@ -153,12 +153,12 @@ pub enum Feature
     /// acceleration (`wi_stuff.c:1697`) has no integration-map row and
     /// rides a later window.
     BoomFinale,
-    /// RESERVED, not enabled at any tier: generalized line specials
-    /// (Boom's `P_GenLine`/`genlin` family). The p_genlin port has not
-    /// landed, so Boom demos exercising generalized lines DESYNC -- the
-    /// documented window (compat/mod.rs, F2-M3-T5). The variant reserves
-    /// the vocabulary so the port lands as a profile enablement, not a
-    /// new capability kind.
+    /// [BoomEngine, DEFERRED] Generalized line specials (Boom's
+    /// `P_GenLine`/`genlin` family): ENABLED at the Boom profile (Boom
+    /// demos carry generalized lines) with the p_genlin port deferred
+    /// behind the documented desync window (compat/mod.rs, F2-M3-T5) --
+    /// the BoomSectorCheck/BoomSectorActive pattern. Boom demos on
+    /// generalized-line maps desync until the port lands (F3 planning).
     GeneralizedSpecials,
 }
 

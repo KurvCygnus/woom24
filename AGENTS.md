@@ -22,6 +22,8 @@ repository. When analyzing, reviewing, or generating code, strictly align with t
 
 ### Decision Log (agents must not silently decide PENDING rows)
 
+- Complevel tier scoping (2026-10-02, F2-M3): `Complevel::Boom` is **demo-load-scoped** like the `longtics` static -- latched at demo load from the demo header / `-complevel`, cleared at playback end; non-demo play stays `Vanilla`. Tier-gated behavior lives in `doom/compat/` (capability/profile architecture); ported modules branch only through `compat::queries`.
+
 | Decision | Status |
 |---|---|
 | Upstream strategy | **DECIDED (2026-09-17)** — fork `sunsided/room` as the implementation base; project inherits GPL-2.0. See "Fork Discipline" below. |

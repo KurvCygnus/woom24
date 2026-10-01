@@ -46,6 +46,7 @@
 //! * The ice bob sub-clamp (`boom p_user.c:97-104`: bob clamped at
 //!   `MAXBOB>>2` when `mo->friction > ORIG_FRICTION`) reads the same
 //!   missing `mobj_t.friction`; the `player_bobbing` option-byte arm
+//!   around it IS wired (`p_user/view.rs`).
 //!
 //! ## Generalized-specials deferment (F2-M3-T5)
 //!

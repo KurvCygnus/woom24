@@ -1,4 +1,8 @@
-//! The Boom 2.02 per-class random number generator (F2-M3-T2):
+//!
+//! Width note: the LCG state is `u32` -- dsda/prboom2 (the matured
+//! oracle) store `unsigned int seed[]`, so effective semantics are
+//! mod 2^32 on every target; the DOS original is honored, not the
+//! LP64-widened `long` reading. The Boom 2.02 per-class random number generator (F2-M3-T2):
 //! killough's seeded LCG set from `reference/boom/src/m_random.c:73-133`,
 //! byte-exact in `u32` arithmetic. ONE LCG per RNG class: each of the 49
 //! frozen classes (plus `pr_misc`, plus the `pr_all_in_one` collapse

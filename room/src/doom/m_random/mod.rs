@@ -18,9 +18,10 @@
 //!   (`P_Random_class`), plus their cursor/reset test module
 //! - `boom.rs` -- the Boom 2.02 per-class LCG set (F2-M3-T2): the
 //!   frozen `PrClass` order, the seed chain, the `demo_insurance`
-//!   collapse and the `(gametic - levelstarttic) * 7` shuffle;
-//!   reachable only while the live tier is Boom (the compat
-//!   `BoomRng` capability), never from the vanilla wrappers
+//!   collapse and the `(gametic - levelstarttic) * 7` shuffle. Its
+//!   draws are reachable only through the class dispatcher at the
+//!   Boom tier (the compat `BoomRng` capability); the reseed chain
+//!   also runs at `M_ClearRandom` (dead state at the vanilla tier)
 //!
 //! The module root is documentation + wiring only: the `mod`
 //! declarations and the re-exports below keep every existing
