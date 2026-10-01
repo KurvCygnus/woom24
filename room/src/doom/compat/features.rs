@@ -1,14 +1,20 @@
 //! The capability vocabulary: one variant per behavior difference between
-//! tiers. F2-M1 has zero capabilities (Vanilla is the only tier) -- the
-//! empty enum is the honest scaffold, and `profiles.rs` already answers it.
-//! F2-M2 (limit-removing) adds the first variants; the matrix test in
-//! `mod.rs` then pins every tier's decision.
+//! tiers. F2-M2 adds the first variant (limit removal); `profiles.rs`
+//! answers it per tier, and the matrix test in `mod.rs` pins every tier's
+//! decision. Vanilla's profile stays empty: the capability is defined but
+//! not enabled until F2-M3's Boom tier answers it.
 
 /// One behavior capability that tiers may disagree on.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Feature
 {
+    /// Logical engine limits read the `compat::limits` queries instead of
+    /// the hardcoded caps; Boom-tier profiles return the removed values --
+    /// lands F2-M3. Vanilla keeps every cap (visplane HOM, plats
+    /// `I_Error`, the spechit store bound + trample): vanilla demo
+    /// synchronization requires them.
+    LimitRemoval,
 }
 
-/// Every capability, in definition order (empty in F2-M1).
-pub const ALL: &[Feature] = &[];
+/// Every capability, in definition order.
+pub const ALL: &[Feature] = &[Feature::LimitRemoval];

@@ -26,14 +26,16 @@ pub use queries::enabled;
 mod tests
 {
     use super::complevel::Complevel;
-    use super::features::Feature;
+    use super::features::{Feature, ALL};
     use super::profiles::profile;
     use super::{live_complevel, set_live_complevel};
 
     /// The Feature x Complevel matrix is the compat layer's golden: `profile`
     /// is an exhaustive match (no wildcard), so M3/M4 tiers are compiler-forced
     /// to answer every capability, and this test pins the whole table per tier.
-    /// M1 has zero capabilities -- Vanilla's empty profile is the pinned row.
+    /// M2 adds `Feature::LimitRemoval`; Vanilla's profile stays empty (the
+    /// capability is defined but not enabled at this tier -- F2-M3's Boom row
+    /// flips it), so the vanilla caps remain the pinned rows of `limits`.
     #[test]
     fn capability_profile_matrix_is_complete()
     {
@@ -43,6 +45,10 @@ mod tests
         {
             let row = profile(tier);
             assert!(!seen.contains(&row), "two tiers must not share a profile row by reference");
+            for cap in row
+            {
+                assert!(ALL.contains(cap), "profile({:?}) enables {:?} which is absent from features::ALL", tier, cap);
+            }
             seen.push(row);
         }
         assert_eq!(profile(Complevel::Vanilla), &[] as &[Feature]);
