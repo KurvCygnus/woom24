@@ -6,7 +6,9 @@
 //! longtics) so demos remain bit-compatible with the original DOS engine;
 //! the Boom 2.02 layout (F2-M3-T6) is the 109-byte header + the same
 //! 4-byte tic stream with Boom's round-half-up turn-byte bias, armed by
-//! `-complevel boom -record`.
+//! `-complevel boom -record`. MBF 2.03 playback (F2-M4) parses Boom's
+//! 109-byte layout plus the v203 options extension through the compat
+//! codec; its writer is F2-M4-T6.
 //!
 //! All of it is demo-synchronization surface whole-body (F10 wave C3
 //! adjudication) -- this file IS the demo stream's reader and writer.
@@ -21,8 +23,9 @@ use std::ffi::{CStr, c_char, c_int, c_uint, c_void};
 
 use crate::doom::compat::demo::{
     boom_bug_compat, clear_boom_demo_state, detect_outcome, explicit_format, latch_boom_demo_state,
-    parse_boom_header, strict_demo, BoomOptions, DetectOutcome, DetectionPolicy, DemoFormat,
-    BOOM_GAME_OPTION_SIZE, BOOM_PLAYERS_TOTAL, BOOM_SIGNATURE, BOOM_VERSION,
+    latch_mbf_demo_state, parse_boom_header, parse_mbf_header, strict_demo, BoomOptions,
+    DetectOutcome, DetectionPolicy, DemoFormat, BOOM_GAME_OPTION_SIZE, BOOM_PLAYERS_TOTAL,
+    BOOM_SIGNATURE, BOOM_VERSION,
 };
 use crate::doom::compat::{live_complevel, set_live_complevel, Complevel};
 use crate::doom::crt::{c_printf3, c_snprintf1, c_snprintf2};
@@ -664,6 +667,65 @@ unsafe fn read_boom_header_fields(demo: &[u8]) -> (skill_t, c_int, c_int)
     (header.skill as skill_t, header.episode as c_int, header.map as c_int)
 }
 
+/// The MBF-format header decode (the `G_DoPlayDemo` new-versions branch
+/// at `demover >= 203`, `mbf g_game.c:1015-1034`): parse via
+/// `compat::demo::parse_mbf_header`, latch the demo-scoped MBF state
+/// (the v203 options extension: the 8 AI knobs + distfriend + comp[32])
+/// and the `Complevel::Mbf` tier, apply the gameplay fields the engine
+/// owns today, and advance `demo_p` onto the first tic (the tics
+/// themselves decode through the unchanged vanilla 4-byte read loop --
+/// MBF has no longtics anywhere; one continuous stream, no per-level
+/// blocks, report §1.4).
+///
+/// The header byte 7 compatibility flag is read-and-ignored (OBSOLETE at
+/// 203; dsda skips its value, `dsda g_game.c:3782`). The Boom-prefix
+/// options bytes apply exactly as at Boom (`respawnparm` / `fastparm` /
+/// `nomonsters` reload, `mbf g_game.c` `G_ReadOptions`); the extension
+/// bytes the engine does not consume yet stay in the latched
+/// `MbfDemoState` for the F2-M4-T3 gate-C queries. MBF's second
+/// `G_ReadOptions(option_p)` after `G_InitNew` (`mbf g_game.c:1063-1068`)
+/// exists for OPTIONS-lump support, which this port does not have --
+/// the re-read is a documented deferment (report R6).
+///
+/// A truncated header aborts through `I_Error` (corrupt demo, the same
+/// policy as the Boom codec's and the consoleplayer guard).
+///
+/// # Safety
+/// Reads and advances `demo_p` and mutates the demo-start globals;
+/// `demo` must alias the cached demo lump (guaranteed for the
+/// detection-routed 203-'M' case; the explicitly forced case is the
+/// user's command, and a too-short buffer aborts).
+unsafe fn read_mbf_header_fields(demo: &[u8]) -> (skill_t, c_int, c_int)
+{
+    let header = match parse_mbf_header(demo)
+    {
+        Some(h) => h,
+        None => I_Error(c"G_DoPlayDemo: MBF demo header truncated".as_ptr()),
+    };
+    latch_mbf_demo_state(header.extension);
+    set_live_complevel(Complevel::Mbf);
+    deathmatch = header.deathmatch as c_int;
+    respawnparm = header.options.respawnparm as c_int;
+    fastparm = header.options.fastparm as c_int;
+    nomonsters = header.options.nomonsters as c_int;
+    consoleplayer = header.consoleplayer as c_int;
+    if consoleplayer < 0 || consoleplayer >= MAXPLAYERS as c_int { I_Error(c"G_DoPlayDemo: consoleplayer %d out of range\n".as_ptr()); }
+
+    for i in 0..MAXPLAYERS
+    {
+        playeringame[i] = header.playeringame[i] as boolean;
+    }
+    // The version byte is already consumed; land on the first tic.
+    demo_p = demo_p.add(header.header_len - 1);
+
+    for i in 0..MAXPLAYERS
+    {
+        players[i].cheats = 0;
+    }
+
+    (header.skill as skill_t, header.episode as c_int, header.map as c_int)
+}
+
 /// Execute the deferred `ga_playdemo` action: cache the demo lump, parse
 /// its header, configure netgame / netdemo / game parameters, then call
 /// `G_InitNew` and flip `demoplayback = 1`.
@@ -677,6 +739,11 @@ unsafe fn read_boom_header_fields(demo: &[u8]) -> (skill_t, c_int, c_int)
 ///   header through `read_boom_header_fields` (which latches the
 ///   demo-scoped Boom state and writes the `Complevel::Boom` tier),
 ///   then feeds the SAME vanilla 4-byte tic loop.
+/// * MBF format (F2-M4): clears `longtics`, decodes Boom's 109-byte
+///   layout plus the v203 options extension through
+///   `read_mbf_header_fields` (which latches the demo-scoped MBF state
+///   and writes the `Complevel::Mbf` tier), then feeds the SAME vanilla
+///   4-byte tic loop.
 /// * Unrecognized header: with `-strict-demo` the same message the C
 ///   source printed is raised through `I_Error`; otherwise the message is
 ///   printed via `printf` (not `I_Error`) and playback continues as
@@ -715,7 +782,8 @@ pub unsafe extern "C" fn do_play_demo()
     //* header fields (the version byte is already consumed above) and
     //* yields the (skill, episode, map) start parameters the common tail
     //* below boots the game with. The Boom arm additionally latches the
-    //* demo-scoped Boom state and the `Complevel::Boom` tier.
+    //* demo-scoped Boom state and the `Complevel::Boom` tier; the MBF
+    //* arm the demo-scoped MBF extension and the `Complevel::Mbf` tier.
     let (skill, episode, map) = match outcome
     {
         DetectOutcome::Format(DemoFormat::Longtics) =>
@@ -732,6 +800,11 @@ pub unsafe extern "C" fn do_play_demo()
         {
             longtics = 0;
             read_boom_header_fields(demo)
+        }
+        DetectOutcome::Format(DemoFormat::Mbf) =>
+        {
+            longtics = 0;
+            read_mbf_header_fields(demo)
         }
         DetectOutcome::Unknown { demoversion } =>
         {
@@ -857,8 +930,8 @@ pub unsafe extern "C" fn check_demo_status() -> boolean
         nomonsters = 0;
         consoleplayer = 0;
 
-        // Demo-scoped Boom state + tier clear (F2-M3): playback end
-        // returns the session to Vanilla, the same lifecycle every
+        // Demo-scoped Boom/MBF state + tier clear (F2-M3/F2-M4): playback
+        // end returns the session to Vanilla, the same lifecycle every
         // demo-scoped flag in this branch already follows (report §7 R8).
         clear_boom_demo_state();
         set_live_complevel(Complevel::Vanilla);

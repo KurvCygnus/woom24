@@ -1,19 +1,21 @@
-//! The demo format layer (F2-M1 detection policy + F2-M3 Boom codec):
-//! the playback detection policy and the Boom 2.02 header codec.
+//! The demo format layer (F2-M1 detection policy + F2-M3 Boom codec +
+//! F2-M4 MBF codec): the playback detection policy and the Boom 2.02 /
+//! MBF 2.03 header codecs.
 //!
 //! [`detect_outcome`] decides how a demo buffer parses, in strict
 //! priority order: explicit selection (`-complevel`) >
-//! header version byte (109 vanilla, 111 longtics, 200-202 Boom) >
-//! block-structure heuristic probe. The module is pure data + pure
-//! decisions -- no engine simulation state, no WAD access, no message
-//! formatting: the caller (`g_game/demo.rs`) reproduces its own exact
-//! messages from the [`DetectOutcome`] payload. [`init_from_argv`]
-//! latches the policy from the process command line once at boot
-//! (`d_main`'s bind-variables-adjacent pass, strictly before any
-//! playback detection); until that pass runs, the accessors answer the
-//! inert defaults. The Boom-format state (bug-compat byte, options
-//! block) is demo-load-scoped like `longtics`: written at Boom demo
-//! load, cleared at playback end.
+//! header version byte (109 vanilla, 111 longtics, 200-202 Boom,
+//! 203+`M`-signature MBF) > block-structure heuristic probe. The module
+//! is pure data + pure decisions -- no engine simulation state, no WAD
+//! access, no message formatting: the caller (`g_game/demo.rs`)
+//! reproduces its own exact messages from the [`DetectOutcome`] payload.
+//! [`init_from_argv`] latches the policy from the process command line
+//! once at boot (`d_main`'s bind-variables-adjacent pass, strictly
+//! before any playback detection); until that pass runs, the accessors
+//! answer the inert defaults. The Boom-format state (bug-compat byte,
+//! options block) and the MBF-format state (v203 options extension) are
+//! demo-load-scoped like `longtics`: written at demo load, cleared at
+//! playback end.
 
 use std::ffi::{c_char, c_int, CStr};
 
@@ -31,6 +33,16 @@ pub enum DemoFormat
     /// 4-byte-per-tic stream, decode-identical to vanilla. Never runs
     /// longtics (`dsda g_game.c:3365`).
     Boom,
+    /// MBF 2.03-format: Boom's exact 109-byte header (version byte 203 +
+    /// the 6-byte MBF signature) with the v203 options-block extension
+    /// (the 8 AI knobs + distfriend + comp[32] at block offsets
+    /// [15..59]), then the SAME continuous 4-byte-per-tic stream as
+    /// Boom/vanilla. Never runs longtics -- no longtics exists anywhere
+    /// in `reference/mbf/src` (report §1.4). Detection routes here only
+    /// on the `M` signature byte (dsda g_game.c:3772-3785); the 203-`B`
+    /// (LxDoom) and other 203 buffers keep the pre-M4 Unknown-warn
+    /// continuation.
+    Mbf,
 }
 
 const DEMOMARKER: u8 = 0x80;
@@ -65,8 +77,9 @@ pub const BOOM_HEADER_LEN: usize = 109;
 pub const BOOM_V200_HEADER_LEN: usize = BOOM_HEADER_LEN + 64;
 
 /// The header version bytes that route to the Boom codec: 200 (Boom
-/// 2.00), 201 (2.01), 202 (2.02, this tier's exact shape). 203+ stays
-/// unknown until the F4 tiers land.
+/// 2.00), 201 (2.01), 202 (2.02, this tier's exact shape). 203 is
+/// MBF/LxDoom territory, decided by the signature byte-2 route below;
+/// 204+ stays unknown until the F4 tiers land.
 const BOOM_VERSION_RANGE: std::ops::RangeInclusive<c_int> = 200..=202;
 
 /// The playeringame block + zero pad the header always carries: 4 slots
@@ -233,14 +246,250 @@ pub(crate) fn latch_boom_demo_state(bug_compat: bool, options: BoomOptions)
     }
 }
 
-/// Clear the demo-load-scoped Boom state (playback end).
+/// Clear the demo-load-scoped Boom state (playback end). Also the shared
+/// playback-end extension point for the MBF latch (F2-M4): the caller
+/// (`g_game/demo.rs` `check_demo_status`) clears every demo-scoped
+/// format state here, so a Boom demo played after an MBF demo can never
+/// inherit MBF knobs (report R2).
 pub(crate) fn clear_boom_demo_state()
 {
     unsafe
     {
         BOOM_BUG_COMPAT = false;
         BOOM_OPTIONS = None;
+        MBF_DEMO_STATE = None;
     }
+}
+
+//* --- MBF 2.03 header codec (F2-M4) --------------------------------------
+//* Byte-exact layout per `G_DoPlayDemo` / `G_BeginRecording`
+//* (`reference/mbf/src/g_game.c:938-1079`, `:2249-2287`): Boom's exact
+//* 109-byte header -- 1 version byte (203) + the 6-byte MBF signature +
+//* 1 compatibility byte + 5 gameplay bytes + the 64-byte options block +
+//* 4 playeringame bytes + 28 pad -- then ONE continuous 4-byte tic
+//* stream ending in a single `0x80`. The v203 payload lives INSIDE the
+//* options block at offsets [15..59] (the extension); offsets [0..15]
+//* are byte-identical to Boom's. The compatibility byte (header byte 7)
+//* is read and IGNORED at 203 -- OBSOLETE once MBF's comp[] vector
+//* replaces it (`mbf g_game.c:1019`; dsda skips its value,
+//* `dsda g_game.c:3782`).
+
+/// The version byte an MBF 2.03 recording writes (`VERSION`,
+/// `reference/mbf/src/version.h:32`).
+pub const MBF_VERSION: u8 = 203;
+
+/// The signature byte detection dispatches on (buffer offset 2, dsda
+/// `*(header_p + 2)`, `dsda g_game.c:3775`). ONLY byte 2 is checked:
+/// MBF itself skips all 6 signature bytes unverified (`mbf
+/// g_game.c:1017`), and a full verify would be stricter than every
+/// reference (report §2).
+pub const MBF_SIGNATURE_BYTE: u8 = b'M';
+
+/// The signature bytes after the version byte (`G_BeginRecording`, mbf
+/// g_game.c:2256-2261). Skipped, never verified on read, but a recording
+/// writes the real bytes.
+pub const MBF_SIGNATURE: [u8; 6] = [0x1d, b'M', b'B', b'F', 0xe6, 0x00];
+
+/// The MBF-format header length: Boom's exact 109 bytes (report §1.2 --
+/// "nothing outside the options block" was added).
+pub const MBF_HEADER_LEN: usize = BOOM_HEADER_LEN;
+
+/// The eight MBF AI knobs + distfriend -- the v203 options-block bytes
+/// that configure MBF's monster AI (report §1.3: block offsets [15..27];
+/// `mbf g_game.c:2168-2212`). Carried as demo DATA, latched at demo
+/// load; the semantic gate-C queries are F2-M4-T3.
+///
+/// The neutral default (`Default`) is dsda's `!mbf_features` forcing --
+/// `monster_infighting = 1`, everything else 0 (`dsda g_game.c:2730-2741`),
+/// the same set MBF itself defaults for `< 203` demos (`mbf
+/// g_game.c:2218-2244`). `distfriend`'s recording-side config default
+/// (`128 << FRACBITS`) is the F2-M4-T6 writer's concern; the neutral
+/// latch value is 0.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct MbfKnobs
+{
+    /// Monsters may retarget each other (comp-independent at MBF).
+    pub monster_infighting: u8,
+    /// Helper dogs spawn at player starts 2..dogs+1.
+    pub dogs: u8,
+    /// The friend-keeping distance, 16-bit big-endian on the wire.
+    pub distfriend: u16,
+    /// Monsters back away from armed targets.
+    pub monster_backing: u8,
+    /// Chase directions avoid damaging floors/crushers.
+    pub monster_avoid_hazards: u8,
+    /// Monsters respect sector friction.
+    pub monster_friction: u8,
+    /// Friends call for help.
+    pub help_friends: u8,
+    /// Dogs jump down ledges onto targets.
+    pub dog_jumping: u8,
+    /// Dropoff symmetry uses the thing's own floorz/dropoffz.
+    pub monkeys: u8,
+}
+
+/// The MBF demo state latched at demo load (report §3.8): the 8 AI
+/// knobs plus distfriend and the comp[32] gate-C vector, all carried in
+/// the v203 options block. Demo-load-scoped exactly like
+/// `boom_bug_compat` -- written by [`latch_mbf_demo_state`], cleared by
+/// [`clear_boom_demo_state`] at playback end. Fresh-game/recording
+/// defaults are the all-zero comp row (MBF's own default, report §3.2).
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct MbfDemoState
+{
+    /// The AI knobs (block offsets [15..27]).
+    pub knobs: MbfKnobs,
+    /// The comp vector, one byte per flag (block offsets [27..59]); the
+    /// writer stores `comp[i] != 0` so on-the-wire bytes are 0/1 (`mbf
+    /// g_game.c:2110-2114`).
+    pub comp: [u8; 32],
+}
+
+/// The decoded MBF-format demo header: Boom's 109-byte layout (report
+/// §1.2) plus the latched v203 options extension. Field order is pinned
+/// by the writer (`G_BeginRecording`, mbf g_game.c:2249-2287);
+/// [`parse_mbf_header`] is the reader half.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct MbfHeader
+{
+    /// The version byte (203 for a detected MBF demo; a forced parse
+    /// reads the bytes it is given and MBF's own `< 203` extension
+    /// defaults apply -- see [`parse_mbf_extension`]).
+    pub version: u8,
+    /// The legacy compatibility byte (header byte 7): read and IGNORED
+    /// at 203 (OBSOLETE -- comp[] replaces it); MBF's `< 203` reader
+    /// path still seeds comp[i] from it.
+    pub compat_byte: u8,
+    /// Gameskill the demo starts on.
+    pub skill: u8,
+    /// Episode the demo starts on.
+    pub episode: u8,
+    /// Map the demo starts on.
+    pub map: u8,
+    /// Deathmatch latch carried in the demo.
+    pub deathmatch: u8,
+    /// Viewing player.
+    pub consoleplayer: u8,
+    /// The Boom-identical options prefix (block offsets [0..15]).
+    pub options: BoomOptions,
+    /// The v203 options extension (block offsets [15..59]).
+    pub extension: MbfDemoState,
+    /// The four playeringame slots (offsets `header_len - 32`..).
+    pub playeringame: [u8; 4],
+    /// Total bytes the header occupies (109): the caller advances its
+    /// cursor by this many bytes to reach the tic stream (the version
+    /// byte is already consumed there).
+    pub header_len: usize,
+}
+
+/// Parse the MBF-format demo header from the front of `demo` (the
+/// reader half of MBF's `G_DoPlayDemo` new-versions branch, mbf
+/// g_game.c:1015-1034, with `G_ReadOptions`'s v203 gate `:2168`). The
+/// 109-byte layout is Boom's; the version byte is read but not
+/// validated -- routing is detection's ([`detect_outcome`]) job, so an
+/// explicitly forced parse (`-complevel mbf` on a foreign buffer) reads
+/// the bytes it is given, and a version below 203 takes MBF's reference
+/// extension defaults (see [`parse_mbf_extension`]). The 6-byte
+/// signature is skipped, NOT verified (`mbf g_game.c:1017`). Returns
+/// `None` when `demo` is shorter than the header -- input-reachable
+/// code reports, never panics.
+pub fn parse_mbf_header(demo: &[u8]) -> Option<MbfHeader>
+{
+    if demo.len() < 13 { return None; }
+    let version = demo[0];
+    if demo.len() < MBF_HEADER_LEN { return None; }
+    let players_at = MBF_HEADER_LEN - BOOM_PLAYERS_TOTAL;
+    Some(MbfHeader
+    {
+        version,
+        compat_byte: demo[7],
+        skill: demo[8],
+        episode: demo[9],
+        map: demo[10],
+        deathmatch: demo[11],
+        consoleplayer: demo[12],
+        options: parse_boom_options(&demo[13..13 + BOOM_GAME_OPTION_SIZE]),
+        extension: parse_mbf_extension(version, demo[7], &demo[13..13 + BOOM_GAME_OPTION_SIZE]),
+        playeringame: [demo[players_at], demo[players_at + 1], demo[players_at + 2], demo[players_at + 3]],
+        header_len: MBF_HEADER_LEN,
+    })
+}
+
+/// Decode the v203 options-block extension (block offsets [15..59]):
+/// `G_ReadOptions`'s `demo_version >= 203` branch (`mbf
+/// g_game.c:2168-2212`). Block offsets [0..15] are Boom's
+/// ([`parse_boom_options`]); [59..64] are zero pad both sides skip.
+/// Block [17] (classic_bfg) and [18] (beta_emulation) are written 0 in
+/// release builds and skipped by the reader (`mbf g_game.c:2083-2089`;
+/// dsda g_game.c:3324). A version below 203 (reachable only through an
+/// explicitly forced parse) takes MBF's reference `< 203` defaults
+/// instead: comp[i] = the header's compatibility byte, knobs neutral
+/// (`mbf g_game.c:2218-2244`). `block` is exactly
+/// [`BOOM_GAME_OPTION_SIZE`] bytes (the caller slices it).
+fn parse_mbf_extension(version: u8, compat_byte: u8, block: &[u8]) -> MbfDemoState
+{
+    if version < MBF_VERSION
+    {
+        return MbfDemoState { knobs: MbfKnobs::default(), comp: [compat_byte; 32] };
+    }
+    let mut comp = [0u8; 32];
+    comp.copy_from_slice(&block[27..59]);
+    MbfDemoState
+    {
+        knobs: MbfKnobs
+        {
+            monster_infighting: block[15],
+            dogs: block[16],
+            distfriend: u16::from_be_bytes([block[19], block[20]]),
+            monster_backing: block[21],
+            monster_avoid_hazards: block[22],
+            monster_friction: block[23],
+            help_friends: block[24],
+            dog_jumping: block[25],
+            monkeys: block[26],
+        },
+        comp,
+    }
+}
+
+/// The v203 options extension of the MBF demo in play; `None` outside
+/// one. Same lifecycle as [`BOOM_BUG_COMPAT`] (demo-load-scoped,
+/// cleared at playback end).
+static mut MBF_DEMO_STATE: Option<MbfDemoState> = None;
+
+/// The MBF demo state latched at demo load (`None` outside one): the 8
+/// AI knobs + distfriend and the comp[32] vector the F2-M4-T3 gate-C
+/// queries read.
+pub fn mbf_demo_state() -> Option<MbfDemoState> { unsafe { MBF_DEMO_STATE } }
+
+/// The demo-carried comp flag `i` (options block offsets [27..59]):
+/// `true` when the MBF demo in play carries a nonzero byte (`mbf
+/// g_game.c:2208-2212`). `false` outside an MBF demo -- MBF's own
+/// default comp row is all zero (report §3.2), and out-of-range
+/// indexes answer `false` rather than panicking. The gate-C semantic
+/// queries are F2-M4-T3; this is the latched data they read.
+pub fn mbf_comp(i: usize) -> bool
+{
+    match unsafe { MBF_DEMO_STATE }
+    {
+        Some(s) => s.comp.get(i).copied().unwrap_or(0) != 0,
+        None => false,
+    }
+}
+
+/// The 8 AI knob bytes + distfriend of the MBF demo in play; the
+/// neutral default ([`MbfKnobs`] `Default`, dsda's `!mbf_features`
+/// forcing) outside one. The gate-C semantic queries are F2-M4-T3;
+/// this is the latched data they read.
+pub fn mbf_knobs() -> MbfKnobs { unsafe { MBF_DEMO_STATE }.map(|s| s.knobs).unwrap_or_default() }
+
+/// Latch the demo-load-scoped MBF state (demo-synchronization surface):
+/// written by the g_game caller exactly once per MBF demo load, cleared
+/// by [`clear_boom_demo_state`] when playback ends -- the `longtics`
+/// lifecycle (never a silent mid-session tier/state change).
+pub(crate) fn latch_mbf_demo_state(state: MbfDemoState)
+{
+    unsafe { MBF_DEMO_STATE = Some(state); }
 }
 
 /// The explicit demo-format selection latched from `-complevel` by
@@ -261,10 +510,10 @@ pub fn explicit_format() -> Option<DemoFormat> { unsafe { EXPLICIT } }
 pub fn strict_demo() -> bool { unsafe { STRICT } }
 
 /// Parse one `-complevel` value: case-insensitive `vanilla` / `longtics`
-/// / `boom` (the same `strcasecmp` contract the parm-name scan uses).
-/// `None` is an unrecognized value -- [`init_from_argv`] raises it as the
-/// `I_Error`; the parse stays a pure, testable decision because the
-/// abort itself exits the process.
+/// / `boom` / `mbf` (the same `strcasecmp` contract the parm-name scan
+/// uses). `None` is an unrecognized value -- [`init_from_argv`] raises
+/// it as the `I_Error`; the parse stays a pure, testable decision
+/// because the abort itself exits the process.
 fn parse_complevel_value(value: *const c_char) -> Option<DemoFormat>
 {
     if crate::doom::crt::strcasecmp(value, c"vanilla".as_ptr()) == 0
@@ -279,16 +528,21 @@ fn parse_complevel_value(value: *const c_char) -> Option<DemoFormat>
     {
         return Some(DemoFormat::Boom);
     }
+    if crate::doom::crt::strcasecmp(value, c"mbf".as_ptr()) == 0
+    {
+        return Some(DemoFormat::Mbf);
+    }
     None
 }
 
 /// Read the compat entry points from the process command line, once:
 ///
-/// * `-complevel vanilla|longtics|boom` (case-insensitive) latches the
-///   explicit demo-format override. The selection means BOTH the codec
-///   and the tier: `boom` forces the Boom codec + the `Complevel::Boom`
-///   tier at demo load (the g_game caller writes the tier), even on a
-///   foreign-header buffer (dsda's forced-level shape).
+/// * `-complevel vanilla|longtics|boom|mbf` (case-insensitive) latches
+///   the explicit demo-format override. The selection means BOTH the
+///   codec and the tier: `boom` forces the Boom codec + the
+///   `Complevel::Boom` tier at demo load, `mbf` the MBF codec + the
+///   `Complevel::Mbf` tier (the g_game caller writes the tier), even on
+///   a foreign-header buffer (dsda's forced-level shape).
 /// * `-strict-demo` latches the strict flag.
 ///
 /// An unrecognized `-complevel` value aborts through `I_Error`, listing
@@ -319,7 +573,7 @@ pub fn init_from_argv()
                 None =>
                 {
                     let shown = CStr::from_ptr(value).to_string_lossy();
-                    crate::i_error!("Unknown -complevel value \"{}\". Supported values: vanilla, longtics, boom.", shown);
+                    crate::i_error!("Unknown -complevel value \"{}\". Supported values: vanilla, longtics, boom, mbf.", shown);
                 }
             }
         }
@@ -413,10 +667,22 @@ pub fn detect_outcome(demo: &[u8], demoversion: c_int, policy: DetectionPolicy, 
     //* selects "Boom fixes" vs vanilla-bug mode and is carried as the
     //* `boom_bug_compat()` query value, not as a second variant. Boom
     //* never reaches the heuristic probe (the range mapping above is the
-    //* only header gate, like dsda's bound check); 203+ keeps the exact
-    //* pre-M3 continuation until the F4 tiers land. 109 routed to Vanilla
+    //* only header gate, like dsda's bound check). 109 routed to Vanilla
     //* above -- the golden suite is the proof that never moved.
     if BOOM_VERSION_RANGE.contains(&demoversion) { return DetectOutcome::Format(DemoFormat::Boom); }
+    //* MBF-format route (F2-M4; dsda g_game.c:3772-3785): demover 203 is
+    //* MBF or LxDoom, decided by signature byte 2 ALONE -- `M` routes to
+    //* the MBF codec, everything else (LxDoom `B`, garbage) keeps the
+    //* pre-M4 continuation (probe then Unknown-warn), exactly like
+    //* 204-214 today. The 111 -> Longtics mapping above is untouched:
+    //* no reference gives 111 any MBF meaning (report §1.1 -- the two
+    //* routes are disjoint by construction). Buffers shorter than 3
+    //* bytes cannot carry a signature and fall through; input-reachable
+    //* code never panics.
+    if demoversion == MBF_VERSION as c_int && demo.len() > 2 && demo[2] == MBF_SIGNATURE_BYTE
+    {
+        return DetectOutcome::Format(DemoFormat::Mbf);
+    }
     if policy.strict { return DetectOutcome::Unknown { demoversion }; }
     match probe_longtics(demo)
     {
@@ -434,9 +700,10 @@ mod tests
 
     use super::{
         boom_bug_compat, boom_options, clear_boom_demo_state, detect_outcome, explicit_format,
-        init_from_argv, latch_boom_demo_state, parse_boom_header, parse_complevel_value,
-        probe_longtics, strict_demo, BoomOptions, DetectOutcome, DetectionPolicy, DemoFormat,
-        EXPLICIT, STRICT,
+        init_from_argv, latch_boom_demo_state, latch_mbf_demo_state, mbf_comp, mbf_demo_state,
+        mbf_knobs, parse_boom_header, parse_complevel_value, parse_mbf_header, probe_longtics,
+        strict_demo, BoomOptions, DetectOutcome, DetectionPolicy, DemoFormat, MbfDemoState,
+        MbfKnobs, EXPLICIT, STRICT,
     };
 
     fn vanilla_header_demo() -> Vec<u8>
@@ -499,6 +766,52 @@ mod tests
 
     /// The default detection policy: no explicit selection, not strict.
     fn default_policy() -> DetectionPolicy { DetectionPolicy { explicit: None, strict: false } }
+
+    //* --- MBF-format fixtures (F2-M4-T1): construction follows the
+    //* G_BeginRecording writer layout (mbf g_game.c:2249-2287) so the
+    //* reader-under-test sees writer-shaped bytes.
+
+    /// Builds a synthetic MBF-format demo: `version` byte, the 6-byte
+    /// signature with `sig_byte2` at offset 2 (detection's dispatch
+    /// byte), `compat_byte`, fixed gameplay fields, a 64-byte options
+    /// block whose Boom prefix matches `boom_header_demo`'s values plus
+    /// the v203 extension with distinctive values (the report §1.3
+    /// offsets), the playeringame block + 28-byte pad, two neutral
+    /// 4-byte tics and the end marker.
+    fn mbf_header_demo(version: u8, sig_byte2: u8, compat_byte: u8) -> Vec<u8>
+    {
+        let mut v = vec![version];
+        v.extend([0x1d, sig_byte2, b'B', b'F', 0xe6, 0x00]);
+        v.push(compat_byte);
+        v.extend([3u8, 2, 7, 1, 2]); // skill, episode, map, deathmatch, consoleplayer
+        let mut options = [0u8; 64];
+        options[0] = 1; // monsters_remember
+        options[1] = 1; // variable_friction
+        options[2] = 0; // weapon_recoil
+        options[3] = 1; // allow_pushers
+        options[5] = 1; // player_bobbing
+        options[9] = 2; // demo_insurance
+        options[10..14].copy_from_slice(&0xDEAD_BEEFu32.to_be_bytes()); // rngseed, big-endian
+        //* v203 extension (block offsets [15..59], mbf g_game.c:2083-2114):
+        options[15] = 1; // monster_infighting
+        options[16] = 2; // dogs
+        options[17] = 0; // classic_bfg (release-built 0, reader skips)
+        options[18] = 0; // beta_emulation (release-built 0, reader skips)
+        options[19..21].copy_from_slice(&0x0080u16.to_be_bytes()); // distfriend, big-endian
+        options[21] = 1; // monster_backing
+        options[22] = 1; // monster_avoid_hazards
+        options[23] = 0; // monster_friction
+        options[24] = 1; // help_friends
+        options[25] = 1; // dog_jumping
+        options[26] = 1; // monkeys
+        for (i, b) in options[27..59].iter_mut().enumerate() { *b = (i % 2) as u8; } // comp[0..32]
+        v.extend(options);
+        v.extend([1u8, 0, 0, 0]); // playeringame
+        v.extend(std::iter::repeat_n(0u8, 28)); // MIN_MAXPLAYERS pad
+        v.extend(std::iter::repeat_n(1u8, 8)); // 2 neutral 4-byte tics
+        v.push(0x80); // DEMOMARKER
+        v
+    }
 
     /// A header byte matching the engine's vanilla version code detects
     /// Vanilla under the default (non-strict, no explicit selection) policy.
@@ -655,6 +968,161 @@ mod tests
         assert_eq!(boom_options(), None);
     }
 
+    //* --- MBF codec + detection (F2-M4-T1). The byte-exact format is
+    //* the M4 report §1; dsda's 203 signature dispatch
+    //* (g_game.c:3772-3785) is the detection reference. 109 / 111 /
+    //* 200-202 detection is pinned by the tests above plus the whole
+    //* golden suite -- those routes are evaluated BEFORE any 203 look
+    //* and must never move.
+
+    /// A 203 header with the `M` signature byte (buffer offset 2)
+    /// detects MBF under the default policy. Only byte 2 is checked
+    /// (dsda g_game.c:3775); the other signature bytes are skipped
+    /// unverified, exactly like Boom's.
+    #[test]
+    fn mbf_header_203_detects_mbf()
+    {
+        let demo = mbf_header_demo(203, b'M', 0);
+        let outcome = detect_outcome(&demo, 203, default_policy(), 109);
+        assert_eq!(outcome, DetectOutcome::Format(DemoFormat::Mbf));
+    }
+
+    /// A 203 header with the LxDoom `B` signature byte does NOT route
+    /// MBF (report R1): with a body the heuristic probe cannot resolve,
+    /// it keeps the pre-M4 continuation -- Unknown, the caller's
+    /// warn-and-continue-as-vanilla instruction. LxDoom compat-mode
+    /// support is dropped upstream (dsda g_game.c:3776-3778) and stays
+    /// out of M4.
+    #[test]
+    fn mbf_header_203_lxdoom_byte2_stays_unknown()
+    {
+        let mut demo = mbf_header_demo(203, b'B', 0);
+        demo.truncate(16); // 3 body bytes, no marker: neither tic width walks
+        let outcome = detect_outcome(&demo, 203, default_policy(), 109);
+        assert_eq!(outcome, DetectOutcome::Unknown { demoversion: 203 });
+    }
+
+    /// A 203 header with a garbage signature byte keeps the same
+    /// pre-M4 continuation -- the route is strictly narrower than what
+    /// MBF itself accepts (`demover >= 200`, mbf g_game.c:1015).
+    #[test]
+    fn mbf_header_203_garbage_byte2_stays_unknown()
+    {
+        let mut demo = mbf_header_demo(203, 0x00, 0);
+        demo.truncate(16);
+        let outcome = detect_outcome(&demo, 203, default_policy(), 109);
+        assert_eq!(outcome, DetectOutcome::Unknown { demoversion: 203 });
+    }
+
+    /// The signature byte-2 look fires only at demover 203: a 202
+    /// header whose byte 2 happens to be `M` (the signature is
+    /// unverified, so this is a legal-but-odd buffer) still routes Boom
+    /// -- the version byte gates first (report R1).
+    #[test]
+    fn boom_header_202_with_m_byte2_still_routes_boom()
+    {
+        let mut demo = boom_header_demo(202, 0);
+        demo[2] = b'M';
+        let outcome = detect_outcome(&demo, 202, default_policy(), 109);
+        assert_eq!(outcome, DetectOutcome::Format(DemoFormat::Boom));
+    }
+
+    /// The codec decodes every MBF header field: the Boom-identical
+    /// prefix (byte 7 compat byte, gameplay bytes, options [0..15] incl.
+    /// the big-endian rngseed) and the v203 extension at the report §1.3
+    /// offsets -- knobs at block [15..27] (with [17]/[18] skipped),
+    /// distfriend big-endian, comp[32] at block [27..59].
+    #[test]
+    fn parse_mbf_header_decodes_all_fields()
+    {
+        let demo = mbf_header_demo(203, b'M', 0);
+        let h = parse_mbf_header(&demo).expect("a full 203 demo parses");
+        assert_eq!(h.version, 203);
+        assert_eq!(h.compat_byte, 0);
+        assert_eq!(h.skill, 3);
+        assert_eq!(h.episode, 2);
+        assert_eq!(h.map, 7);
+        assert_eq!(h.deathmatch, 1);
+        assert_eq!(h.consoleplayer, 2);
+        assert_eq!(h.options.monsters_remember, 1);
+        assert_eq!(h.options.variable_friction, 1);
+        assert_eq!(h.options.allow_pushers, 1);
+        assert_eq!(h.options.player_bobbing, 1);
+        assert_eq!(h.options.demo_insurance, 2);
+        assert_eq!(h.options.rngseed, 0xDEAD_BEEF);
+        assert_eq!(h.extension.knobs.monster_infighting, 1);
+        assert_eq!(h.extension.knobs.dogs, 2);
+        assert_eq!(h.extension.knobs.distfriend, 0x0080);
+        assert_eq!(h.extension.knobs.monster_backing, 1);
+        assert_eq!(h.extension.knobs.monster_avoid_hazards, 1);
+        assert_eq!(h.extension.knobs.monster_friction, 0);
+        assert_eq!(h.extension.knobs.help_friends, 1);
+        assert_eq!(h.extension.knobs.dog_jumping, 1);
+        assert_eq!(h.extension.knobs.monkeys, 1);
+        for (i, b) in h.extension.comp.iter().enumerate()
+        {
+            assert_eq!(*b, (i % 2) as u8, "comp[{i}] at its reported offset");
+        }
+        assert_eq!(h.playeringame, [1, 0, 0, 0]);
+        assert_eq!(h.header_len, 109);
+    }
+
+    /// A buffer shorter than the 109-byte header -- or empty -- parses
+    /// to `None`: input-reachable code reports, never panics. The
+    /// `None` is what the g_game caller raises as its truncated-header
+    /// `I_Error`.
+    #[test]
+    fn parse_mbf_header_rejects_truncated_buffers()
+    {
+        let full = mbf_header_demo(203, b'M', 0);
+        assert_eq!(parse_mbf_header(&full[..108]), None);
+        assert_eq!(parse_mbf_header(&full[..13]), None);
+        assert_eq!(parse_mbf_header(&full[..2]), None);
+        assert_eq!(parse_mbf_header(&[]), None);
+    }
+
+    /// `mbf` parses as the explicit MBF selection (case-insensitive,
+    /// the same `strcasecmp` contract as the other values).
+    #[test]
+    fn complevel_value_parse_accepts_mbf()
+    {
+        let value = CString::new("MbF").unwrap();
+        assert_eq!(parse_complevel_value(value.as_ptr()), Some(DemoFormat::Mbf));
+    }
+
+    /// The demo-load-scoped MBF state: `latch_mbf_demo_state` writes
+    /// the options extension, the accessor stubs answer it
+    /// (`mbf_comp` / `mbf_knobs`), and `clear_boom_demo_state` -- the
+    /// shared playback-end extension point -- restores the inert
+    /// defaults. Outside an MBF demo the comp vector answers false
+    /// (MBF's own all-zero default row) and the knobs answer dsda's
+    /// `!mbf_features` forcing (infighting 1, rest 0).
+    #[test]
+    fn mbf_demo_state_latches_and_clears()
+    {
+        let _g = crate::doom::violations::ENGINE_STATICS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        assert_eq!(mbf_demo_state(), None);
+        assert!(!mbf_comp(0));
+        assert_eq!(mbf_knobs(), MbfKnobs::default());
+        let mut comp = [0u8; 32];
+        comp[5] = 1;
+        comp[31] = 1;
+        latch_mbf_demo_state(MbfDemoState
+        {
+            knobs: MbfKnobs { dogs: 3, ..Default::default() },
+            comp,
+        });
+        assert_eq!(mbf_demo_state().map(|s| s.knobs.dogs), Some(3));
+        assert!(mbf_comp(5));
+        assert!(mbf_comp(31));
+        assert!(!mbf_comp(4));
+        assert_eq!(mbf_knobs().dogs, 3);
+        clear_boom_demo_state();
+        assert_eq!(mbf_demo_state(), None);
+        assert!(!mbf_comp(5));
+        assert_eq!(mbf_knobs().dogs, 0);
+    }
+
 
     /// An unrecognized header byte (outside the mapped ranges; 213 is
     /// prboom-era, unmapped until F4) falls through to the heuristic: a
@@ -671,8 +1139,9 @@ mod tests
     /// When neither tic width walks the buffer, the outcome is Unknown --
     /// the caller's instruction to reproduce today's exact version warning
     /// and continue playback as vanilla (longtics = 0). The 203 header
-    /// (LxDoom/MBF territory, F4) is outside M3's Boom mapping and keeps
-    /// this exact continuation.
+    /// with a non-`M` signature byte (LxDoom/garbage -- this fixture's
+    /// byte 2 is 0) stays outside the F2-M4 MBF route and keeps this
+    /// exact continuation.
     #[test]
     fn unknown_header_heuristic_failure_continues_vanilla()
     {
@@ -944,7 +1413,7 @@ mod tests
         let stderr = String::from_utf8_lossy(&out.stderr);
         assert!(stderr.contains("Unknown -complevel value"), "the abort names the bad value: {stderr}");
         assert!(
-            stderr.contains("vanilla") && stderr.contains("longtics"),
+            stderr.contains("vanilla") && stderr.contains("longtics") && stderr.contains("mbf"),
             "the abort lists the supported set: {stderr}"
         );
     }
@@ -1027,6 +1496,46 @@ mod tests
                     let policy = DetectionPolicy { explicit: explicit_format(), strict: strict_demo() };
                     let outcome = detect_outcome(&vanilla_header_demo(), 109, policy, 109);
                     assert_eq!(outcome, DetectOutcome::Format(DemoFormat::Boom));
+                }
+            );
+        }
+    }
+
+    /// `-complevel mbf` latches the explicit MBF override.
+    #[test]
+    fn init_from_argv_latches_complevel_mbf()
+    {
+        let _g = crate::doom::violations::ENGINE_STATICS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        unsafe
+        {
+            with_argv(
+                &["woom", "-COMPLEVEL", "MBF"],
+                | |
+                {
+                    init_from_argv();
+                    assert_eq!(explicit_format(), Some(DemoFormat::Mbf));
+                }
+            );
+        }
+    }
+
+    /// `-complevel mbf` forces the MBF codec even on a vanilla 109-header
+    /// buffer (dsda's forced-level shape): the explicit selection wins
+    /// over the header byte and over strict mode.
+    #[test]
+    fn argv_complevel_mbf_forces_mbf_on_vanilla_header()
+    {
+        let _g = crate::doom::violations::ENGINE_STATICS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        unsafe
+        {
+            with_argv(
+                &["woom", "-complevel", "mbf"],
+                | |
+                {
+                    init_from_argv();
+                    let policy = DetectionPolicy { explicit: explicit_format(), strict: strict_demo() };
+                    let outcome = detect_outcome(&vanilla_header_demo(), 109, policy, 109);
+                    assert_eq!(outcome, DetectOutcome::Format(DemoFormat::Mbf));
                 }
             );
         }

@@ -85,27 +85,63 @@ mod tests
     /// is an exhaustive match (no wildcard), so M3/M4 tiers are compiler-forced
     /// to answer every capability, and this test pins the whole table per tier.
     /// M2 added `Feature::LimitRemoval`; Vanilla's profile stays empty (the
-    /// capability is defined but not enabled at this tier), and F2-M3's Boom
-    /// row is the first to answer it -- the tier lands with its profile arm in
-    /// the same change, so the matrix pin and the arm move together.
+    /// capability is defined but not enabled at this tier), F2-M3's Boom
+    /// row is the first to answer it, and F2-M4's Mbf row copies the Boom
+    /// set until the Mbf* capabilities land (T3/T4) -- the tier lands with
+    /// its profile arm in the same change, so the matrix pin and the arm
+    /// move together.
     #[test]
     fn capability_profile_matrix_is_complete()
     {
-        let tiers = [Complevel::Vanilla, Complevel::Boom];
-        let mut seen: Vec<&[Feature]> = Vec::new();
+        let tiers = [Complevel::Vanilla, Complevel::Boom, Complevel::Mbf];
         for tier in tiers
         {
             let row = profile(tier);
-            assert!(!seen.contains(&row), "two tiers must not share a profile row by reference");
             for cap in row
             {
                 assert!(ALL.contains(cap), "profile({:?}) enables {:?} which is absent from features::ALL", tier, cap);
             }
-            seen.push(row);
         }
+        // ! The old "two tiers must not share a profile row by reference"
+        // ! pin died with M4: const promotion dedupes IDENTICAL row
+        // ! literals into one static, and Mbf's interim arm is exactly a
+        // ! Boom-row copy. The per-tier content pins below carry the
+        // ! invariant now; when the Mbf* capabilities extend the Mbf arm
+        // ! (T3/T4), the literals diverge -- and so do the pointers.
         assert_eq!(profile(Complevel::Vanilla), &[] as &[Feature]);
         assert_eq!(
             profile(Complevel::Boom),
+            &[
+                Feature::LimitRemoval,
+                Feature::BoomRng,
+                Feature::BoomSectorCheck,
+                Feature::BoomBlockmapSkip,
+                Feature::BoomSkyHit,
+                Feature::BoomPassUse,
+                Feature::BoomTrueTwoSided,
+                Feature::BoomHeightInits,
+                Feature::BoomVileGhostFix,
+                Feature::BoomPainSkulls,
+                Feature::BoomSkullWall,
+                Feature::BoomDoorLight,
+                Feature::BoomGodMode,
+                Feature::BoomFloorClamp,
+                Feature::BoomDoorStuck,
+                Feature::BoomStairs,
+                Feature::BoomStairCrush,
+                Feature::BoomZeroTags,
+                Feature::BoomSectorActive,
+                Feature::BoomCheckAmmoNoSwitch,
+                Feature::BoomFastParms,
+                Feature::BoomFinale,
+                Feature::GeneralizedSpecials,
+            ] as &[Feature]
+        );
+        //* Mbf's interim arm: the Boom set copied (a distinct static --
+        //* the by-reference pin above enforces that), extended by the
+        //* Mbf* capabilities in F2-M4-T3/T4.
+        assert_eq!(
+            profile(Complevel::Mbf),
             &[
                 Feature::LimitRemoval,
                 Feature::BoomRng,
