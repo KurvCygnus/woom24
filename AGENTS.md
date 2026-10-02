@@ -23,6 +23,7 @@ repository. When analyzing, reviewing, or generating code, strictly align with t
 ### Decision Log (agents must not silently decide PENDING rows)
 
 - Complevel tier scoping (2026-10-02, F2-M3): `Complevel::Boom` is **demo-load-scoped** like the `longtics` static -- latched at demo load from the demo header / `-complevel`, cleared at playback end; non-demo play stays `Vanilla`. Tier-gated behavior lives in `doom/compat/` (capability/profile architecture); ported modules branch only through `compat::queries`.
+- Complevel tier scoping extended (2026-10-02, F2-M4): `Complevel::Mbf` joins the demo-load-scoped set (203 + `1d 'M' 'B' 'F' e6 00` header / `-complevel mbf`); MBF's comp[32] + AI knobs are demo-carried DATA latched compat-side (gate-C queries), never tier variants.
 
 | Decision | Status |
 |---|---|

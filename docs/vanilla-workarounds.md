@@ -548,6 +548,7 @@ Archvile attack's observable behavior) differs from the "obviously intended"
 
 `room/src/doom/p_enemy/vile_fire.rs:112-117` in `action_vile_target`
 (`A_VileTarget`):
+(MBF tier note: the F2-M4 vile fog y-coordinate fix — `mbf p_enemy.c:1713-1716` — arms at `Complevel::Mbf` in the same file; vanilla/Boom keep the bug.)
 
 ```rust
 let fog: *mut mobj_t = P_SpawnMobj(
