@@ -49,9 +49,9 @@ use super::consts::{
     BT_SPECIAL, BT_SPECIALMASK, GS_DEMOSCREEN, GS_FINALE, GS_INTERMISSION, GS_LEVEL, PST_REBORN,
 };
 use super::state::{
-    consoleplayer, consistancy, demoplayback, demorecording, gameaction, gamestate, netdemo,
-    netgame, oldgamestate, paused, playeringame, players, turbodetected, SAVEDESCRIPTION,
-    SAVEGAMESLOT,
+    consoleplayer, consistancy, demoplayback, demorecording, gameaction, gamestate,
+    mbf_pause_basetic_increment, netdemo, netgame, oldgamestate, paused, playeringame, players,
+    turbodetected, SAVEDESCRIPTION, SAVEGAMESLOT,
 };
 
 // ---------------------------------------------------------------------------
@@ -120,6 +120,15 @@ pub unsafe extern "C" fn ticker()
             _ => {}
         }
     }
+
+    //* MBF pause compensation (`mbf g_game.c:1464-1472`): while the demo
+    //* stream or the sim is held (playback-pause bit 2, or the menu over
+    //* an interactive non-net game) `gametic` still advances; `basetic++`
+    //* keeps the insured shuffle's `(gametic - basetic)` anchor
+    //* timeline-constant across the hold. Reference-shaped no-op below
+    //* the Mbf tier; see the writer's doc in `state` for the sub-arms
+    //* this port cannot reach yet.
+    mbf_pause_basetic_increment();
 
     // Get commands, check consistency, build new consistency check
     let buf = ((gametic / ticdup) as usize) % BACKUPTICS;

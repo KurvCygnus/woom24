@@ -2,7 +2,8 @@
 //! engine-visible globals (game-flow slots, per-player tables, demo I/O
 //! state, benchmark flags, movement tables, deferred new-game params, par
 //! tables, the body queue; 57 upstream-doomgeneric + MBF's `basetic`,
-//! F2-M4-T2) plus the two cross-file private save latches.
+//! F2-M4-T2) plus the two cross-file private save latches and the three
+//! MBF `basetic` lifecycle writers (F2-M4 wave review M1).
 //!
 //! One auditable home for the extern-by-symbol surface: every legacy
 //! `extern "C"` declarer block in the tree links these BY SYMBOL --
@@ -25,7 +26,9 @@
 use std::ffi::{c_char, c_int};
 use std::ptr;
 
+use crate::doom::d_loop::gametic;
 use crate::doom::d_player::{PlayerT, MAXPLAYERS};
+use crate::doom::m_menu::menuactive;
 use crate::doom::p_telept::mobj_t;
 use crate::doom::wi_stuff::{wbplayerstruct_t, wbstartstruct_t};
 
@@ -164,12 +167,75 @@ pub static mut levelstarttic: c_int = 0;
 /// tier (MBF's `G_DoLoadLevel` re-bases it only below 203, `:551-552`),
 /// and is incremented while demo playback is paused (`:1464-1472`). The
 /// Mbf tier's insured RNG shuffle anchors on it (`mbf m_random.c:112-115`)
-/// instead of Boom's `levelstarttic`. Writers land with the MBF playback
-/// integration (F2-M4-T4/T6); until then only the RNG tests drive it.
+/// instead of Boom's `levelstarttic`. The writers are the MBF-gated
+/// lifecycle helpers directly below (F2-M4 wave review M1).
 /// Exported as `#[no_mangle]` for C callers (no legacy declarer links it
 /// yet -- the MBF counterpart of `levelstarttic`).
 #[no_mangle]
 pub static mut basetic: c_int = 0;
+
+// ---------------------------------------------------------------------------
+// `basetic` lifecycle writers (F2-M4 wave review M1)
+// ---------------------------------------------------------------------------
+
+//* The three MBF writers live beside the static they drive so the call
+//* sites in `demo` / `actions` / `ticker` stay one-call thin and the
+//* gating + semantics are unit-tested in one place. Each asks the compat
+//* query, never the tier (the T2 gating shape): the writers are live
+//* exactly when the insured anchor is read.
+
+/// MBF's demo-load anchor (`mbf g_game.c:947`): `basetic = gametic` when
+/// a playback session starts, so the insured shuffle's
+/// `(gametic - basetic)` timeline begins at the load event and playback
+/// reproduces a recording's offsets 1:1.
+///
+/// The reference guards the write with `gameaction != ga_loadgame`
+/// (killough 12/98: savegame-during-playback support; the paired
+/// `basetic = gametic - *save_p++` read at `:1363`). The guard is
+/// vacuous in this port: our `G_Ticker` drain only reaches `do_play_demo`
+/// via `ga_playdemo`, and the savegame basetic byte is not wired.
+///
+/// MBF-gated on the `MbfRngClasses` capability -- the same query the T2
+/// insurance switch reads, so the anchor's writers are live exactly when
+/// the anchor is read.
+#[doc(alias = "G_DoPlayDemo")]
+pub(super) unsafe fn mbf_demo_load_basetic()
+{
+    if crate::doom::compat::queries::mbf_rng_classes() { basetic = gametic; }
+}
+
+/// MBF's new-game anchor (`mbf g_game.c:1909`): `basetic = gametic` in
+/// `G_DoNewGame`, after the net/demo clears and before `G_InitNew`
+/// restarts the session. Same gate and rationale as
+/// [`mbf_demo_load_basetic`].
+#[doc(alias = "G_DoNewGame")]
+pub(super) unsafe fn mbf_new_game_basetic()
+{
+    if crate::doom::compat::queries::mbf_rng_classes() { basetic = gametic; }
+}
+
+/// MBF's pause compensation (`mbf g_game.c:1464-1472`): while playback is
+/// paused (`paused & 2` -- killough's watch-a-demo pause key) or the menu
+/// holds an interactive non-net game, `G_Ticker` skips the command phase
+/// while `gametic` keeps advancing; `basetic++` keeps the insured
+/// shuffle's `(gametic - basetic)` anchor constant across the hold.
+///
+/// MBF-gated like the other writers. The `paused & 2` arm cannot fire in
+/// this port yet (nothing sets bit 2 -- demo-playback pause is not
+/// ported), and our vanilla-exact `ticker` does not skip the command
+/// phase behind the menu; the increment still tracks the reference
+/// predicate, and it cannot fire during playback (the `!demoplayback`
+/// guard), so MBF-demo playback -- the sync surface the goldens pin --
+/// never sees it.
+#[doc(alias = "G_Ticker")]
+pub(super) unsafe fn mbf_pause_basetic_increment()
+{
+    if crate::doom::compat::queries::mbf_rng_classes()
+        && (paused & 2 != 0 || (demoplayback == 0 && menuactive != 0 && netgame == 0))
+    {
+        basetic += 1;
+    }
+}
 
 /// Sum of monster kills across all players for the current level.
 /// Exported as `#[no_mangle]` for C callers.
@@ -417,5 +483,193 @@ mod tests
             assert_eq!(angleturn[1], 1280);
             assert_eq!(angleturn[2], 320);
         }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// `basetic` lifecycle writers (F2-M4 wave review M1) -- the unit tests
+// ---------------------------------------------------------------------------
+
+#[cfg(test)]
+mod basetic_writer_tests
+{
+    use super::{
+        basetic, demoplayback, mbf_demo_load_basetic, mbf_new_game_basetic,
+        mbf_pause_basetic_increment, netgame, paused,
+    };
+    use crate::doom::compat::complevel::{set_live_complevel, Complevel};
+    use crate::doom::compat::demo::{clear_boom_demo_state, latch_boom_demo_state, BoomOptions};
+    use crate::doom::d_loop::gametic;
+    use crate::doom::m_menu::menuactive;
+    use crate::doom::m_random::boom::{draw, reseed, PrClass};
+    use crate::doom::violations::ENGINE_STATICS_TEST_LOCK;
+
+    /// Latches demo options with the given seed / insurance byte, the
+    /// same MBF session shape the T2 RNG tests use (`m_random/boom.rs`).
+    fn latch_options(rngseed: u32, demo_insurance: u8)
+    {
+        latch_boom_demo_state(false, BoomOptions { rngseed, demo_insurance, ..Default::default() });
+    }
+
+    /// Restores every session static the writer tests touch: the Boom
+    /// demo latch, the live tier (back to Vanilla -- the F2-M3 non-demo
+    /// default) and the tic/anchor/pause latches. Drop also covers the
+    /// panic path, so a failing test cannot leak state into the other
+    /// suites (the T2 tier-leak lesson, `m_random/boom.rs`).
+    struct WriterStateGuard;
+    impl Drop for WriterStateGuard
+    {
+        fn drop(&mut self)
+        {
+            clear_boom_demo_state();
+            set_live_complevel(Complevel::Vanilla);
+            unsafe
+            {
+                gametic = 0;
+                basetic = 0;
+                paused = 0;
+                menuactive = 0;
+                demoplayback = 0;
+                netgame = 0;
+            }
+        }
+    }
+
+    /// Both session-start writers pin `basetic` to the live `gametic` at
+    /// their event (`mbf g_game.c:947` demo load, `:1909` new game), so a
+    /// fresh session's insured-shuffle offset `(gametic - basetic)`
+    /// starts at zero no matter how long the engine has been up.
+    #[test]
+    fn session_start_writers_track_gametic_at_mbf()
+    {
+        let _g = ENGINE_STATICS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _cleanup = WriterStateGuard;
+        latch_options(1993, 2);
+        set_live_complevel(Complevel::Mbf);
+        unsafe
+        {
+            gametic = 4242;
+            basetic = 7;
+            mbf_demo_load_basetic();
+            assert_eq!(
+                std::ptr::addr_of!(basetic).read(),
+                4242,
+                "demo load: basetic = gametic (mbf g_game.c:947)"
+            );
+            basetic = 7;
+            mbf_new_game_basetic();
+            assert_eq!(
+                std::ptr::addr_of!(basetic).read(),
+                4242,
+                "new game: basetic = gametic (mbf g_game.c:1909)"
+            );
+        }
+    }
+
+    /// Below the Mbf tier the writers are gated off: the insured anchor
+    /// there is `levelstarttic` (the T2 switch), so `basetic` must
+    /// PERSIST through both session-start events and through a menu
+    /// hold -- Vanilla and Boom both probed.
+    #[test]
+    fn writers_persist_basetic_below_mbf()
+    {
+        let _g = ENGINE_STATICS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _cleanup = WriterStateGuard;
+        latch_options(1993, 2);
+        for (tier, label) in [(Complevel::Vanilla, "vanilla"), (Complevel::Boom, "boom")]
+        {
+            set_live_complevel(tier);
+            unsafe
+            {
+                gametic = 4242;
+                basetic = 7;
+                menuactive = 1;
+                mbf_demo_load_basetic();
+                mbf_new_game_basetic();
+                mbf_pause_basetic_increment();
+                assert_eq!(
+                    std::ptr::addr_of!(basetic).read(),
+                    7,
+                    "{label}: the writers are gated off; basetic persists"
+                );
+            }
+        }
+    }
+
+    /// The pause-compensation writer fires on MBF's `G_Ticker` predicate
+    /// (`mbf g_game.c:1464-1472`): the playback-pause bit (`paused & 2`)
+    /// or the menu over an interactive non-net game. NOT the in-stream
+    /// pause key (`paused & 1` rides the demo stream, uncompensated), NOT
+    /// a menu over playback (the `!demoplayback` guard), NOT netgames,
+    /// NOT an idle tic.
+    #[test]
+    fn pause_increment_follows_the_reference_predicate()
+    {
+        let _g = ENGINE_STATICS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _cleanup = WriterStateGuard;
+        latch_options(1993, 2);
+        set_live_complevel(Complevel::Mbf);
+        let probe = |paused_v: i32, menu_v: i32, playback_v: i32, net_v: i32|
+        {
+            unsafe
+            {
+                paused = paused_v;
+                menuactive = menu_v;
+                demoplayback = playback_v;
+                netgame = net_v;
+                basetic = 100;
+                mbf_pause_basetic_increment();
+                basetic - 100
+            }
+        };
+        assert_eq!(probe(0, 1, 0, 0), 1, "menu over an interactive non-net game");
+        assert_eq!(probe(2, 0, 1, 0), 1, "the playback-pause bit (paused & 2)");
+        assert_eq!(probe(1, 0, 0, 0), 0, "the in-stream pause key is NOT compensated (& 2, not & 3)");
+        assert_eq!(probe(0, 1, 1, 0), 0, "a menu during playback does not compensate");
+        assert_eq!(probe(0, 1, 0, 1), 0, "netgame: menus never hold the stream");
+        assert_eq!(probe(0, 0, 0, 0), 0, "nothing held: no compensation");
+    }
+
+    /// The insurance chain end-to-end at the unit level: the demo-load
+    /// writer produces the anchor the T2 insured shuffle consumes. With
+    /// the writer run at the load tic and the clock advanced by N, the
+    /// insured draw must shift by exactly `(N * 7) & 255` over the
+    /// offset-zero baseline (an anchor written at the DRAW tic instead
+    /// would leave the baseline unshifted), and the writer-produced
+    /// anchor must be bit-identical to a hand-set
+    /// `basetic = load_gametic`.
+    #[test]
+    fn insured_draw_path_consumes_the_writer_anchor()
+    {
+        let _g = ENGINE_STATICS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _cleanup = WriterStateGuard;
+        let probe = |advanced: i32, hand_set: Option<i32>|
+        {
+            latch_options(1993, 2);
+            set_live_complevel(Complevel::Mbf);
+            reseed();
+            unsafe
+            {
+                gametic = 100;
+                match hand_set
+                {
+                    Some(anchor) => { basetic = anchor; }
+                    None => { mbf_demo_load_basetic(); }
+                }
+                gametic = 100 + advanced;
+                draw(PrClass::Misc)
+            }
+        };
+        let offset_zero = probe(0, None);
+        assert_eq!(
+            probe(37, None),
+            (offset_zero + 37 * 7) & 255,
+            "the anchor is the LOAD tic, not the draw tic"
+        );
+        assert_eq!(
+            probe(37, Some(100)),
+            probe(37, None),
+            "the writer's anchor equals a hand-set `basetic = load_gametic`"
+        );
     }
 }

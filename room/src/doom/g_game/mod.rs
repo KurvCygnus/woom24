@@ -101,6 +101,7 @@
 //! | `G_InitNew` | `actions::init_new` | dtmc (whole-body) | `M_ClearRandom` position relative to the `do_load_level` tail is hash-load-bearing (`save_load_roundtrip`, `shells/web/src/harness.rs:56`); shim + pin |
 //! | `G_SetFastMonsters` | `actions::set_fast_monsters` | dtmc (whole-body) | patches the `states`/`mobjinfo` tables globally; shim + pin |
 //! | `-- (private wrapper)` | `actions::set_fast_monsters_bool` | glue | bool-to-`c_int` marshalling for the two `init_new` call sites; alias `set_fast_monsters` |
+//! | `-- (new MBF writers; F2-M4 wave review M1)` | `state::mbf_demo_load_basetic` / `state::mbf_new_game_basetic` / `state::mbf_pause_basetic_increment` | glue (MBF-gated) | `basetic = gametic` at demo load (`mbf g_game.c:947`) / new game (`:1909`); `basetic++` on the `G_Ticker` pause predicate (`:1464-1472`); the level-load rebase (`:551-552`) is below-203-only and deliberately unwired -- `basetic` persists across loads at Mbf |
 //! | `G_DoCompleted` | `actions::do_completed` | dtmc (whole-body; pure cores extracted) | seeds the hashed intermission fields; the ep-4 `cpars[gamemap]` overrun arm (#7) stays at the call site reading the live `pars`/`cpars` statics; the double `gamemap == 8/9` checks after the Chex arm are replicated verbatim, not deduped; shim + pin |
 //! | `G_WorldDone` | `actions::world_done` | dtmc (whole-body) | finale kick-off per cluster map; shim + pin |
 //! | `G_DoWorldDone` | `actions::do_world_done` | dtmc (whole-body) | `gamemap = wminfo.next + 1` then `do_load_level`; shim + pin |

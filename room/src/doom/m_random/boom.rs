@@ -391,9 +391,10 @@ pub fn draw(class: PrClass) -> c_int
             //* vs `boom m_random.c:109-114`). Feature-gated -- the switch
             //* is inert at every tier below Mbf, so all Boom-tier
             //* insured sequences are unchanged (the prefix pin proves
-            //* it). `basetic` is written by the MBF playback lifecycle
-            //* (F2-M4-T4/T6); until that lands the tests drive it
-            //* directly.
+            //* it). `basetic` is written by the MBF-gated lifecycle
+            //* writers in `g_game::state` (demo load `mbf g_game.c:947`,
+            //* new game `:1909`, pause compensation `:1464-1472`; F2-M4
+            //* wave review M1); the RNG tests drive it directly.
             let base = if crate::doom::compat::queries::mbf_rng_classes()
             {
                 basetic

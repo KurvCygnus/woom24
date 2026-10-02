@@ -46,9 +46,9 @@ use super::actions::init_new as G_InitNew;
 use super::consts::{boolean, byte, ga_nothing, ga_playdemo, skill_t, DEMOMARKER};
 use super::state::{
     consoleplayer, deathmatch, defdemoname, demobuffer, demoname, demoend, demo_p, demoplayback,
-    demorecording, gameaction, gameepisode, gamemap, gameskill, longtics, lowres_turn, netdemo,
-    netgame, nodrawers, playeringame, players, precache, singledemo, starttime, timingdemo,
-    usergame, vanilla_demo_limit,
+    demorecording, gameaction, gameepisode, gamemap, gameskill, longtics, lowres_turn,
+    mbf_demo_load_basetic, netdemo, netgame, nodrawers, playeringame, players, precache,
+    singledemo, starttime, timingdemo, usergame, vanilla_demo_limit,
 };
 
 use self::{
@@ -995,7 +995,18 @@ pub unsafe extern "C" fn do_play_demo()
         DetectOutcome::Format(DemoFormat::Mbf) =>
         {
             longtics = 0;
-            read_mbf_header_fields(demo)
+            let fields = read_mbf_header_fields(demo);
+            //* MBF (`mbf g_game.c:947`) writes the demo-load anchor at
+            //* `G_DoPlayDemo` entry; here it runs after the header decode
+            //* because the `MbfRngClasses` gate only turns live inside the
+            //* latch above. Within one `G_Ticker` drain `gametic` is
+            //* constant, so the value equals the entry-time write. The
+            //* reference's `gameaction != ga_loadgame` guard (killough
+            //* 12/98, the savegame-during-playback byte at `:1363`) is
+            //* vacuous in this drain: only `ga_playdemo` reaches
+            //* `do_play_demo`.
+            mbf_demo_load_basetic();
+            fields
         }
         DetectOutcome::Unknown { demoversion } =>
         {

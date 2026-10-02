@@ -46,9 +46,10 @@ use super::responder::deh_string;
 use super::spawn::player_finish_level as G_PlayerFinishLevel;
 use super::state::{
     consoleplayer, cpars, d_episode, d_map, d_skill, deathmatch, demoplayback, displayplayer,
-    gameaction, gameepisode, gamemap, gameskill, gamestate, levelstarttic, netdemo, netgame, pars,
-    paused, playeringame, players, respawnmonsters, secretexit, sendpause, sendsave, testcontrols,
-    totalkills, totalitems, totalsecret, turbodetected, usergame, viewactive, wminfo,
+    gameaction, gameepisode, gamemap, gameskill, gamestate, levelstarttic, mbf_new_game_basetic,
+    netdemo, netgame, pars, paused, playeringame, players, respawnmonsters, secretexit, sendpause,
+    sendsave, testcontrols, totalkills, totalitems, totalsecret, turbodetected, usergame,
+    viewactive, wminfo,
 };
 use super::ticcmd::{
     GAMEKEYDOWN, JOYARRAY, JOYXMOVE, JOYSTRAFEMOVE, JOYYMOVE, MOUSEARRAY, MOUSEX, MOUSEY,
@@ -97,6 +98,16 @@ pub unsafe extern "C" fn do_load_level()
     }
 
     levelstarttic = gametic;
+
+    //* MBF persistence guard (`mbf g_game.c:551-552`): MBF re-bases
+    //* `basetic` to `gametic` here ONLY below demo_version 203
+    //* (`!demo_compatibility && demo_version < 203`), so at the Mbf tier
+    //* `basetic` PERSISTS across level loads -- it anchors the whole
+    //* session's insured-shuffle timeline, not one level's. Below the Mbf
+    //* tier the insured shuffle reads `levelstarttic` (the T2 anchor
+    //* switch) and `basetic` is unread, so the reference's sub-203 rebase
+    //* is behaviorally dead in this tier architecture: deliberately not
+    //* wired. Nothing in this function touches `basetic` at any tier.
 
     if wipegamestate == GS_LEVEL { wipegamestate = -1; /* force a wipe */ }
 
@@ -433,6 +444,10 @@ pub unsafe extern "C" fn do_new_game()
     fastparm = 0;
     nomonsters = 0;
     consoleplayer = 0;
+    //* MBF (`mbf g_game.c:1909`): the new-game anchor -- `basetic =
+    //* gametic` after the net/demo clears, exactly where the reference
+    //* orders it, before `G_InitNew` restarts the session clock.
+    mbf_new_game_basetic();
     G_InitNew(d_skill, d_episode, d_map);
     gameaction = ga_nothing;
 }
