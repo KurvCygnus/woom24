@@ -730,6 +730,13 @@ mod tests
 {
     use std::ffi::{c_char, c_int, CString};
 
+    use crate::doom::compat::complevel::{set_live_complevel, Complevel};
+    use crate::doom::compat::queries::{
+        avoid_hazards, controlled_dropoffs, dog_jumping, dogs_allowed, friend_distance,
+        help_friends, infighting_style, monster_pursuit, monkeys, monsters_back_out,
+        monsters_obey_friction, monsters_stay_on_lifts, telefrag_bosses, things_fall_off_ledges,
+        InfightStyle,
+    };
     use crate::doom::m_argv::{myargc, myargv};
 
     use super::{
@@ -1165,6 +1172,50 @@ mod tests
         assert_eq!(mbf_demo_state(), None);
         assert!(!mbf_comp(5));
         assert_eq!(mbf_knobs().dogs, 0);
+    }
+
+    /// The full options-block -> latch -> gate-C query roundtrip
+    /// (F2-M4-T3): the fixture demo's v203 extension parses into the
+    /// latch, the tier goes Mbf, and every knob/comp query answers from
+    /// the block bytes (`dogs` = 2 on, `monster_friction` = 0 off,
+    /// infighting knob 1 = the vanilla style, distfriend = 0x0080) and
+    /// the alternating comp bytes split the comp-bit queries exactly
+    /// (comp[0]/[12]/[14] even = 0 -> the MBF arms, comp[1]/[9] odd = 1
+    /// -> the vanilla arms). The playback-end clear restores the inert
+    /// defaults, leaving no trace for a following demo.
+    #[test]
+    fn mbf_options_block_drives_gate_c_queries()
+    {
+        let demo = mbf_header_demo(203, b'M', 0);
+        let h = parse_mbf_header(&demo).expect("a full 203 demo parses");
+        let _g = crate::doom::violations::ENGINE_STATICS_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        set_live_complevel(Complevel::Mbf);
+        latch_mbf_demo_state(h.extension);
+
+        assert_eq!(infighting_style(), InfightStyle::Vanilla, "block[14] = 1");
+        assert!(dogs_allowed(), "block[15] = 2");
+        assert!(dog_jumping(), "block[24] = 1");
+        assert!(monsters_back_out(), "block[20] = 1");
+        assert!(avoid_hazards(), "block[21] = 1");
+        assert!(!monsters_obey_friction(), "block[22] = 0");
+        assert!(help_friends(), "block[23] = 1");
+        assert!(monkeys(), "block[25] = 1");
+        assert_eq!(friend_distance(), 0x0080, "block[18..20] big-endian");
+        assert!(telefrag_bosses(), "comp[0] = 0 is the MBF arm");
+        assert!(!controlled_dropoffs(), "comp[1] = 1 restores the vanilla arm");
+        assert!(!things_fall_off_ledges(), "comp[9] = 1 restores the vanilla arm");
+        assert!(monster_pursuit(), "comp[12] = 0 is the MBF arm");
+        assert!(monsters_stay_on_lifts(), "comp[14] = 0 is the MBF arm");
+
+        clear_boom_demo_state();
+        set_live_complevel(Complevel::Vanilla);
+        assert_eq!(mbf_demo_state(), None);
+        assert_eq!(infighting_style(), InfightStyle::Vanilla);
+        assert!(!dogs_allowed());
+        assert_eq!(friend_distance(), 0);
+        assert!(!telefrag_bosses());
     }
 
 

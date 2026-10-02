@@ -88,7 +88,9 @@ mod tests
     /// capability is defined but not enabled at this tier), F2-M3's Boom
     /// row is the first to answer it, and F2-M4's Mbf row copied the Boom
     /// set at T1 and gains the `Mbf*` capabilities as they land (T2:
-    /// `MbfRngClasses`; T3/T4: the rest) -- the tier lands with
+    /// `MbfRngClasses`; T3: `MbfCompVector` + the knob capabilities
+    /// `MbfDogs`/`MbfDogJump`/`MbfAiOptions`; T4/T5: the rest) -- the
+    /// tier lands with
     /// its profile arm in the same change, so the matrix pin and the arm
     /// move together.
     #[test]
@@ -169,6 +171,10 @@ mod tests
                 Feature::BoomFinale,
                 Feature::GeneralizedSpecials,
                 Feature::MbfRngClasses,
+                Feature::MbfCompVector,
+                Feature::MbfDogs,
+                Feature::MbfDogJump,
+                Feature::MbfAiOptions,
             ] as &[Feature]
         );
         // Every capability is answered by exactly one tier: a capability

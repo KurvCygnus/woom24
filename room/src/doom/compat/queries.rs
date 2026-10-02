@@ -2,7 +2,7 @@
 //! `Complevel` -- they ask whether a [`Feature`] is enabled and the
 //! profile table answers.
 //!
-//! ## Query families (F2-M3-T3)
+//! ## Query families (F2-M3-T3, extended F2-M4-T3)
 //!
 //! * Plain queries ask `enabled(Feature::X)`: the Boom-engine set whose
 //!   upstream gate is Boom's `demo_compatibility` flag (always false at
@@ -12,6 +12,21 @@
 //!   header's byte 7 -- byte 1 (Boom's vanilla-bug mode) restores the
 //!   vanilla arm (annex §4.3; dsda folds the same bit into its
 //!   complevel-7-vs-9 split, we keep it as data).
+//! * Gate-C queries (F2-M4-T3) key the MBF comp[32] vector and the AI
+//!   knob bytes latched at MBF demo load. The Boom-two-boolean layering
+//!   verdict, verified against the references (report §3.1): Boom's
+//!   `demo_compatibility` is 1:1 -- MBF macro-izes it to
+//!   `demo_version < 200` (`mbf doomstat.h:75`), false for every MBF
+//!   demo, which the Mbf profile row carries by construction (the plain
+//!   queries need no MBF data). Boom's `compatibility` byte is NOT 1:1:
+//!   MBF reads the byte and ignores it (`mbf g_game.c:1019`), replacing
+//!   its role with one comp flag per site -- the single byte 1 restored
+//!   ALL vanilla arms at once, while an MBF demo flips each site
+//!   independently through its own comp[i]. Gate-B therefore stays
+//!   keyed to the Boom byte at the Boom tier (unchanged below), gate-C
+//!   keys comp[32] / the knobs at the Mbf tier, and the MBF all-zero
+//!   default comp row reproduces exactly the Boom byte-0 arms (report
+//!   §3.2).
 //!
 //! ```ignore
 //! /// Whether zero-health monsters still take hit detection.
@@ -22,9 +37,34 @@
 //! }
 //! ```
 
-use super::demo::boom_bug_compat;
+use super::demo::{boom_bug_compat, mbf_comp, mbf_knobs};
 use super::features::Feature;
 use super::profiles::profile;
+
+//* The Boom gate-B set's comp-bit mapping at MBF -- the T4/T5 rewiring
+//* handoff table, every gate verified in `reference/mbf/src`. The
+//* gate-B queries above stay byte-keyed until their consumer sites gain
+//* the MBF arm; the MBF-side value each site must additionally read is:
+//*
+//*   true_two_sided -> comp_model     (7)  mbf p_spec.c:223, 246
+//*   height_inits   -> comp_model     (7)  mbf p_spec.c:293, 442, 474, 504, 540;
+//*                                          p_floor.c:559, 580, 858
+//*   vile_ghost_fix -> comp_vile      (2)  mbf p_enemy.c:1543, 1617
+//*   pain_skulls    -> comp_pain      (3)  mbf p_enemy.c:1901
+//*   skull_wall     -> comp_skull     (4)  mbf p_enemy.c:1925
+//*   door_light     -> comp_blazing   (5)  mbf p_doors.c:139
+//*                 + comp_doorlight   (6)  mbf p_doors.c:510
+//*   god_mode       -> comp_god       (8)  mbf p_inter.c:803, p_spec.c:2106
+//*   floor_clamp    -> comp_floors   (10)  mbf p_floor.c:109, 132, 152, 851;
+//*                                          p_plats.c:138, p_map.c:1792
+//*   door_stuck     -> comp_doorstuck(13)  mbf p_enemy.c:416
+//*   stairs         -> comp_stairs   (16)  mbf p_floor.c:810
+//*   zero_tags      -> comp_zerotags (18)  mbf p_spec.c:863
+//*
+//* comp_zombie (15) has no query here -- no M3 site exists (zero-health
+//* players activating specials, mbf p_spec.c:1274, p_switch.c:397);
+//* comp_skymap (11) is render-only non-sync (skipped, report §3.2) and
+//* comp_infcheat (17) is cheat-only (deferred, report §3.2).
 
 /// Whether capability `f` is enabled at the live tier.
 pub fn enabled(f: Feature) -> bool { profile(crate::doom::compat::complevel::live_complevel()).contains(&f) }
@@ -166,13 +206,145 @@ pub fn fast_parms() -> bool { enabled(Feature::BoomFastParms) }
 /// 50-tic button skip. Boom: `boom f_finale.c:229-234, 245-287`.
 pub fn finale() -> bool { enabled(Feature::BoomFinale) }
 
+//* --- Gate-C: the MBF comp[32] + AI knob queries (F2-M4-T3) --------------
+//* The comp vector is DATA latched at demo load (`compat::demo::mbf_comp`,
+//* `mbf_demo_state`), never 32 Complevel variants (report §3.8): these
+//* queries read it bit-by-bit through [`gate_c`]. Outside an MBF demo
+//* `mbf_comp` answers false and `mbf_knobs` answers dsda's
+//* `!mbf_features` forcing (`dsda g_game.c:2730-2741` -- infighting 1,
+//* everything else 0), so every query here answers the neutral arm
+//* unless an MBF demo is in play.
+
+/// The comp[32] indexes the gate-C queries read (`mbf doomstat.h:92-113`
+/// enum order; the full 19-name mapping to the Boom gate-B set is in the
+/// module-level handoff table above).
+const COMP_TELEFRAG: usize = 0;
+const COMP_DROPOFF: usize = 1;
+const COMP_FALLOFF: usize = 9;
+const COMP_PURSUIT: usize = 12;
+const COMP_STAYLIFT: usize = 14;
+
+/// Gate-C arm: the capability is enabled at the tier AND the MBF demo's
+/// comp flag `bit` is zero -- comp=1 restores the vanilla arm of the
+/// gated site (the reference shape `comp[comp_telefrag] || demo_version
+/// < 203 ? gamemap==30 : boss`, `mbf p_map.c:214`). False outside an
+/// MBF demo.
+fn gate_c(f: Feature, bit: usize) -> bool { enabled(f) && !mbf_comp(bit) }
+
+/// The monster-infighting policy the live tier's AI follows: which arm
+/// the retarget sites take (`mbf p_enemy.c:187` -- the friend defect
+/// roll `pr_defect > 128`; `:1150-1153` -- the A_Chase target-switch
+/// gate). Vanilla/Boom have no knob -- dsda forces `monster_infighting`
+/// to 1 for every `!mbf_features` tier (`dsda g_game.c:2730-2741`), so
+/// those tiers always answer [`InfightStyle::Vanilla`].
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum InfightStyle
+{
+    /// The `monster_infighting = 0` arm: monsters do not freely retarget
+    /// other monsters (`mbf p_enemy.c:1152` -- a plain monster fails the
+    /// target-switch gate; `:187` -- a friend rolls `pr_defect`).
+    Suppressed,
+    /// Vanilla-style infighting: monsters may switch to their attacker
+    /// (`monster_infighting` nonzero -- also every pre-MBF tier, where
+    /// the knob does not exist).
+    Vanilla,
+}
+
+/// The live infighting policy -- see [`InfightStyle`] for the two arms.
+pub fn infighting_style() -> InfightStyle
+{
+    if enabled(Feature::MbfAiOptions) && mbf_knobs().monster_infighting == 0 { InfightStyle::Suppressed } else { InfightStyle::Vanilla }
+}
+
+/// Whether helper dogs spawn at player starts 2..dogs+1 (`mbf
+/// p_mobj.c:982-989`, `players[].secretcount` as the one-per-player
+/// marker; `G_GetHelpers` `mbf g_game.c:1817-1826`). The knob byte is
+/// the demo's `dogs` options value; netgame forces it 0 at record time
+/// (`mbf g_game.c:1847`), so the byte alone decides. The spawn site is
+/// F2-M4-T4.
+pub fn dogs_allowed() -> bool { enabled(Feature::MbfDogs) && mbf_knobs().dogs != 0 }
+
+/// Whether dogs jump down ledges onto a close target: `dropoff = 2`
+/// within 144 units on `pr_dropoff < 235` (`mbf p_enemy.c:447-457`).
+/// The chase site is F2-M4-T4.
+pub fn dog_jumping() -> bool { enabled(Feature::MbfDogJump) && mbf_knobs().dog_jumping != 0 }
+
+/// Whether monsters back away from armed targets (`strafecount =
+/// P_Random(pr_enemystrafe) & 15`, `mbf p_enemy.c:676-686`). The chase
+/// site is F2-M4-T4.
+pub fn monsters_back_out() -> bool { enabled(Feature::MbfAiOptions) && mbf_knobs().monster_backing != 0 }
+
+/// Whether chase directions avoid damaging floors and crushing ceilings
+/// (`under_damage = monster_avoid_hazards && P_IsUnderDamage`, the
+/// `pr_avoidcrush < 200` escape draw, `mbf p_enemy.c:445, 465-472`).
+/// The chase site is F2-M4-T4.
+pub fn avoid_hazards() -> bool { enabled(Feature::MbfAiOptions) && mbf_knobs().monster_avoid_hazards != 0 }
+
+/// Whether monsters respect sector friction (`mbf p_enemy.c:330`).
+/// Distinct from Boom's `variable_friction` option byte (player-side);
+/// this is the monster-movement knob. The site is F2-M4-T4.
+pub fn monsters_obey_friction() -> bool { enabled(Feature::MbfAiOptions) && mbf_knobs().monster_friction != 0 }
+
+/// Whether friends call `P_HelpFriend` on a hurt owner (`pr_helpfriend
+/// < 180`, `mbf p_enemy.c:966, 1138`). The chase site is F2-M4-T4.
+pub fn help_friends() -> bool { enabled(Feature::MbfAiOptions) && mbf_knobs().help_friends != 0 }
+
+/// Whether the dropoff symmetry uses the thing's own
+/// `floorz`/`dropoffz` (killough's climb symmetry, `mbf p_map.c:745-750`).
+/// The P_Move dropoff site is F2-M4-T4.
+pub fn monkeys() -> bool { enabled(Feature::MbfAiOptions) && mbf_knobs().monkeys != 0 }
+
+/// The friend keep-distance as MBF's reader reconstructs it (`mbf
+/// g_game.c:2189-2190`) -- the low 16 bits of the writer's fixed_t
+/// (`:2091-2092`), consumed shifted per the T4 friend sites
+/// (`p_enemy.c:672`). 0 outside an MBF demo; MBF's recording-side
+/// config default (128 << FRACBITS) truncates to 0 on the wire, so a
+/// 0 byte pair is a legal demo value, not "unset" -- the T4 consumer
+/// reads it only behind [`Feature::MbfAiOptions`].
+pub fn friend_distance() -> u16
+{
+    if enabled(Feature::MbfAiOptions) { mbf_knobs().distfriend } else { 0 }
+}
+
+/// Whether monsters telefrag whatever blocks a teleport destination
+/// when the mover carries the boss flag, instead of vanilla's
+/// MAP30-only telefrag (`mbf p_map.c:207-218`: comp_telefrag, whose 0
+/// unlocks the `boss` arm at demo_version 203). The P_TeleportMove site
+/// is F2-M4-T5.
+pub fn telefrag_bosses() -> bool { gate_c(Feature::MbfCompVector, COMP_TELEFRAG) }
+
+/// Whether monsters take controlled dropoffs: `P_AvoidDropoff` steers
+/// them away from ledges (`mbf p_enemy.c:654`) and the fall symmetry is
+/// clipped (`mbf p_map.c:735-757`) instead of vanilla's unconditional
+/// ledge walk. The P_Move/p_map sites are F2-M4-T4.
+pub fn controlled_dropoffs() -> bool { gate_c(Feature::MbfCompVector, COMP_DROPOFF) }
+
+/// Whether gravity-affected things walk off ledges in `P_ZMovement`
+/// (`mbf p_mobj.c:626-640`: `!comp[comp_falloff] && demo_version >=
+/// 203`). The site is F2-M4-T4/T5.
+pub fn things_fall_off_ledges() -> bool { gate_c(Feature::MbfCompVector, COMP_FALLOFF) }
+
+/// Whether monsters gain the 60-tick pursuit threshold toward players
+/// (`mbf p_enemy.c:838-841` -- `threshold = 60` when the flag is clear;
+/// `:1150` -- the A_Chase target-switch gate). The chase sites are
+/// F2-M4-T4/T5.
+pub fn monster_pursuit() -> bool { gate_c(Feature::MbfCompVector, COMP_PURSUIT) }
+
+/// Whether monsters try to stay on lifts when their target is on one
+/// (`on_lift = !comp[comp_staylift] && ...`, the `pr_stayonlift < 230`
+/// hold draw, `mbf p_enemy.c:441, 465-466`). The chase site is
+/// F2-M4-T4.
+pub fn monsters_stay_on_lifts() -> bool { gate_c(Feature::MbfCompVector, COMP_STAYLIFT) }
+
 #[cfg(test)]
 mod tests
 {
     use super::*;
     use super::super::complevel::{live_complevel, set_live_complevel, Complevel};
     use super::super::features::{Feature, ALL};
-    use super::super::demo::{clear_boom_demo_state, latch_boom_demo_state};
+    use super::super::demo::{
+        clear_boom_demo_state, latch_boom_demo_state, latch_mbf_demo_state, MbfDemoState, MbfKnobs,
+    };
     use crate::doom::violations::ENGINE_STATICS_TEST_LOCK;
 
     /// The T3 branch arm-selection matrix: every semantic query under
@@ -223,6 +395,25 @@ mod tests
                 ("stairs", stairs),
                 ("zero_tags", zero_tags),
             ];
+        // The gate-C queries (F2-M4-T3): keyed to the Mbf tier AND the
+        // demo-latched knobs / comp bits. Never live at Vanilla/Boom,
+        // whatever the Boom byte says -- the layering split keeps the
+        // Boom byte and the MBF state mutually unreachable.
+        let gate_c: &[(&str, QueryFn)] =
+            &[
+                ("dogs_allowed", dogs_allowed),
+                ("dog_jumping", dog_jumping),
+                ("monsters_back_out", monsters_back_out),
+                ("avoid_hazards", avoid_hazards),
+                ("monsters_obey_friction", monsters_obey_friction),
+                ("help_friends", help_friends),
+                ("monkeys", monkeys),
+                ("telefrag_bosses", telefrag_bosses),
+                ("controlled_dropoffs", controlled_dropoffs),
+                ("things_fall_off_ledges", things_fall_off_ledges),
+                ("monster_pursuit", monster_pursuit),
+                ("monsters_stay_on_lifts", monsters_stay_on_lifts),
+            ];
 
         // Vanilla: every query answers false.
         set_live_complevel(Complevel::Vanilla);
@@ -231,6 +422,12 @@ mod tests
         {
             assert!(!q(), "{name} must be false at Vanilla");
         }
+        for (name, q) in gate_c.iter()
+        {
+            assert!(!q(), "{name} must be false at Vanilla");
+        }
+        assert_eq!(friend_distance(), 0, "friend_distance at Vanilla");
+        assert_eq!(infighting_style(), InfightStyle::Vanilla, "no knob below MBF");
 
         // Boom, byte 0 (the default Boom-fixes demo flavor): everything
         // answers true.
@@ -252,6 +449,16 @@ mod tests
         {
             assert!(!q(), "{name} must be false at Boom/byte-1");
         }
+
+        // Gate-C at Boom (either byte): the MBF capabilities are not in
+        // the Boom profile, so every knob/comp query stays false and the
+        // infighting policy stays the knob-less vanilla arm.
+        for (name, q) in gate_c.iter()
+        {
+            assert!(!q(), "{name} must be false at Boom");
+        }
+        assert_eq!(friend_distance(), 0, "friend_distance at Boom");
+        assert_eq!(infighting_style(), InfightStyle::Vanilla, "no knob below MBF");
 
         // Every T3 capability is represented by exactly one query above.
         assert_eq!(plain.len() + gate_b.len(), 21);
@@ -291,10 +498,117 @@ mod tests
                         // m_random prefix/switch pins rather than this
                         // Vanilla/Boom matrix.
                         | Feature::MbfRngClasses
+                        // The F2-M4-T3 set: the gate-C families above key
+                        // on these four; their Mbf-column behavior is
+                        // pinned by `mbf_gate_c_queries_follow_the_latch`
+                        // below (this matrix's phases are Vanilla/Boom).
+                        | Feature::MbfCompVector
+                        | Feature::MbfDogs
+                        | Feature::MbfDogJump
+                        | Feature::MbfAiOptions
                 ),
                 "unhandled capability {cap:?}"
             );
         }
+
+        // Restore the session defaults.
+        set_live_complevel(Complevel::Vanilla);
+        clear_boom_demo_state();
+        assert!(matches!(live_complevel(), Complevel::Vanilla));
+    }
+
+    /// The gate-C latch roundtrip at the Mbf tier (F2-M4-T3): the
+    /// demo-load latch drives every query -- assert-AFTER-set, the
+    /// campaign's parallel-order-robust shape -- the comp bits flip
+    /// their per-bit queries in the reference direction (comp=1
+    /// restores the vanilla arm), and the shared playback-end clear
+    /// leaves no trace: a following Boom demo (byte 0) gets every
+    /// gate-B query live and every gate-C query dead.
+    #[test]
+    fn mbf_gate_c_queries_follow_the_latch()
+    {
+        let _g = ENGINE_STATICS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+
+        //* MBF demo load: knobs exercised both directions (infighting
+        //* 0 = the suppressed arm, friction 1 = live), comp bits split
+        //* between flipped (telefrag/dropoff/falloff) and MBF-default
+        //* (pursuit/staylift zero = the new arms).
+        set_live_complevel(Complevel::Mbf);
+        let mut comp = [0u8; 32];
+        comp[COMP_TELEFRAG] = 1;
+        comp[COMP_DROPOFF] = 1;
+        comp[COMP_FALLOFF] = 1;
+        latch_mbf_demo_state(MbfDemoState
+        {
+            knobs: MbfKnobs
+            {
+                monster_infighting: 0,
+                dogs: 2,
+                distfriend: 0x1234,
+                monster_backing: 1,
+                monster_avoid_hazards: 1,
+                monster_friction: 1,
+                help_friends: 1,
+                dog_jumping: 1,
+                monkeys: 1,
+            },
+            comp,
+        });
+
+        assert_eq!(infighting_style(), InfightStyle::Suppressed, "knob 0 at Mbf");
+        assert!(dogs_allowed());
+        assert!(dog_jumping());
+        assert!(monsters_back_out());
+        assert!(avoid_hazards());
+        assert!(monsters_obey_friction());
+        assert!(help_friends());
+        assert!(monkeys());
+        assert_eq!(friend_distance(), 0x1234);
+        assert!(!telefrag_bosses(), "comp_telefrag = 1 restores the vanilla arm");
+        assert!(!controlled_dropoffs(), "comp_dropoff = 1 restores the vanilla arm");
+        assert!(!things_fall_off_ledges(), "comp_falloff = 1 restores the vanilla arm");
+        assert!(monster_pursuit(), "comp_pursuit = 0 is the MBF arm");
+        assert!(monsters_stay_on_lifts(), "comp_staylift = 0 is the MBF arm");
+
+        //* Playback end (the shared clear point) + a following Boom
+        //* demo, byte 0: the Boom byte reaches only the gate-B queries;
+        //* no MBF knob or comp bit survives the clear (report R2).
+        clear_boom_demo_state();
+        set_live_complevel(Complevel::Boom);
+        latch_boom_demo_state(false, Default::default());
+        assert_eq!(infighting_style(), InfightStyle::Vanilla, "no knob at Boom");
+        for (name, q) in [
+            ("dogs_allowed", dogs_allowed as fn() -> bool),
+            ("dog_jumping", dog_jumping),
+            ("monsters_back_out", monsters_back_out),
+            ("avoid_hazards", avoid_hazards),
+            ("monsters_obey_friction", monsters_obey_friction),
+            ("help_friends", help_friends),
+            ("monkeys", monkeys),
+            ("telefrag_bosses", telefrag_bosses),
+            ("controlled_dropoffs", controlled_dropoffs),
+            ("things_fall_off_ledges", things_fall_off_ledges),
+            ("monster_pursuit", monster_pursuit),
+            ("monsters_stay_on_lifts", monsters_stay_on_lifts),
+        ]
+        {
+            assert!(!q(), "{name} must be dead at Boom after an MBF demo");
+        }
+        assert_eq!(friend_distance(), 0);
+
+        //* Mbf tier with the latch cleared (the recording-side shape,
+        //* T6's default row): the neutral knobs answer dsda's
+        //* `!mbf_features` forcing and the all-zero comp row answers
+        //* every MBF-default arm (report §3.2 -- all comp = 0).
+        set_live_complevel(Complevel::Mbf);
+        clear_boom_demo_state();
+        assert_eq!(infighting_style(), InfightStyle::Vanilla, "neutral forcing = infighting 1");
+        assert_eq!(friend_distance(), 0);
+        assert!(telefrag_bosses());
+        assert!(controlled_dropoffs());
+        assert!(things_fall_off_ledges());
+        assert!(monster_pursuit());
+        assert!(monsters_stay_on_lifts());
 
         // Restore the session defaults.
         set_live_complevel(Complevel::Vanilla);

@@ -12,7 +12,7 @@ use super::features::Feature;
 /// compatibility-byte set (`Feature::GeneralizedSpecials` stays
 /// reserved -- F2-M3-T5 carries the deferment). Mbf copies the Boom row
 /// and gains the `Mbf*` capabilities as they land (T2: `MbfRngClasses`;
-/// the rest in F2-M4-T3/T4).
+/// T3: `MbfCompVector` + the knob capabilities; the rest in F2-M4-T4/T5).
 pub fn profile(c: Complevel) -> &'static [Feature]
 {
     match c
@@ -88,6 +88,14 @@ pub fn profile(c: Complevel) -> &'static [Feature]
                 //* #51-#62 plus the `basetic` insurance-shuffle anchor
                 //* (`mbf m_random.h:110-121`, `mbf m_random.c:112-115`).
                 Feature::MbfRngClasses,
+                //* F2-M4-T3: the comp[32] demo vector plus the AI knob
+                //* capabilities -- the gate-C queries read the demo-load
+                //* latch (`compat::demo::mbf_comp` / `mbf_knobs`); the
+                //* simulation consumers land in M4-T4/T5.
+                Feature::MbfCompVector,
+                Feature::MbfDogs,
+                Feature::MbfDogJump,
+                Feature::MbfAiOptions,
             ],
     }
 }

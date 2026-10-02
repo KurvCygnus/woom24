@@ -13,6 +13,15 @@
 //! query additionally reads `boom_bug_compat()`). Vanilla's arm of every
 //! query is the current code; the Boom arm cites its reference line in
 //! the query doc.
+//!
+//! ## The F2-M4-T3 MBF branches
+//!
+//! The `Mbf*` variants gate MBF-tier behavior. `MbfCompVector` plus the
+//! knob capabilities (`MbfDogs`, `MbfDogJump`, `MbfAiOptions`) key the
+//! gate-C queries, which read the demo-latched comp[32] vector and AI
+//! knob bytes (`queries.rs` carries the Boom-two-boolean layering
+//! verdict). The remaining `Mbf*` variants (friends, engine fixes,
+//! door-stuck) land with their F2-M4-T4/T5 consumer sites.
 
 /// One behavior capability that tiers may disagree on.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -172,6 +181,37 @@ pub enum Feature
     /// `m_random/boom.rs` is the proof. The class consumers (the
     /// friend/enemy AI draws) land F2-M4-T4.
     MbfRngClasses,
+    /// MBF's demo-carried comp[32] vector (F2-M4-T3): the 19 named flags
+    /// (`mbf doomstat.h:92-113`) plus 13 reserved slots, latched from the
+    /// v203 options block (block offsets [26..58], `mbf g_game.c:2208-2212`)
+    /// and read ONLY through the per-bit gate-C queries -- the vector is
+    /// demo DATA (`compat::demo::mbf_comp`), never 32 Complevel variants
+    /// (report §3.8). MBF's default row is all zero, reproducing exactly
+    /// the Boom byte-0 arms the M3 branch sites already ship; an MBF demo
+    /// may flip any flag per demo.
+    MbfCompVector,
+    /// MBF's helper-dog spawn knob (F2-M4-T3): the `dogs` options byte
+    /// (`mbf g_game.c:2173`) -- dogs spawn at player starts 2..dogs+1
+    /// with `players[].secretcount` as the one-per-player marker (`mbf
+    /// p_mobj.c:982-989`, a dtmc-pinned surface). The spawn site is
+    /// F2-M4-T4; the `dogs_allowed()` query reads the knob byte.
+    MbfDogs,
+    /// MBF's dog ledge-jump knob (F2-M4-T3): the `dog_jumping` options
+    /// byte (`mbf g_game.c:2201`) -- dogs jump down ledges onto a close
+    /// target, `dropoff = 2` within 144 units on `pr_dropoff < 235`
+    /// (`mbf p_enemy.c:447-457`). The chase site is F2-M4-T4; the
+    /// `dog_jumping()` query reads the knob byte.
+    MbfDogJump,
+    /// MBF's AI option knobs (F2-M4-T3): monster backing, hazard
+    /// avoidance, sector friction, friend help, dropoff climb symmetry
+    /// (`monkeys`), infighting and the distfriend keep-distance -- the
+    /// knob bytes of the v203 options block (report §3.3). Each knob's
+    /// branch consumes a distinct RNG class (report §3.5); the p_enemy
+    /// sites land F2-M4-T4 behind this capability, keyed by the
+    /// `monsters_back_out()` / `avoid_hazards()` / `monsters_obey_friction()`
+    /// / `help_friends()` / `monkeys()` / `infighting_style()` /
+    /// `friend_distance()` gate-C queries.
+    MbfAiOptions,
 }
 
 /// Every capability, in definition order.
@@ -201,4 +241,8 @@ pub const ALL: &[Feature] =
         Feature::BoomFinale,
         Feature::GeneralizedSpecials,
         Feature::MbfRngClasses,
+        Feature::MbfCompVector,
+        Feature::MbfDogs,
+        Feature::MbfDogJump,
+        Feature::MbfAiOptions,
     ];
