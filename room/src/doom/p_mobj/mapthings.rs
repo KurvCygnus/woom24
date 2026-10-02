@@ -199,6 +199,27 @@ pub unsafe extern "C" fn spawn_map_thing(mthing: *mut mapthing_t)
 
     if mthing.r#type as c_int <= 4
     {
+        // killough 7/19/98 (mbf p_mobj.c:980-991): Marine's best friend
+        // :) -- player starts 2..dogs+1 spawn helper dogs, one per
+        // player per level (`players[].secretcount` as the marker; the
+        // counter resets in P_SetupLevel, mbf p_setup.c:928). The
+        // forced MTF_FRIEND option bit rides the common spawn tail's
+        // friendliness transfer. The `goto spawnit` skips the
+        // player-start bookkeeping AND the skill/multiplayer/nomonsters
+        // filters -- a dog spawns regardless of them.
+        if crate::doom::compat::queries::dogs_allowed()
+            && netgame == 0
+            && mthing.r#type as c_int > 1
+            && mthing.r#type as c_int
+                <= crate::doom::compat::demo::mbf_knobs().dogs as c_int + 1
+            && players[(mthing.r#type - 1) as usize].secretcount == 0
+        {
+            players[(mthing.r#type - 1) as usize].secretcount = 1;
+            mthing.options |= MTF_FRIEND as i16;
+            spawn_mapthing_tail(mthing, MT_DOGS as usize);
+            return;
+        }
+
         let ps = std::ptr::addr_of_mut!(playerstarts[0]) as *mut mapthing_t;
         *ps.add((mthing.r#type - 1) as usize) = *mthing;
         if deathmatch == 0 { spawn_player(mthing as *mut mapthing_t); }
@@ -231,6 +252,26 @@ pub unsafe extern "C" fn spawn_map_thing(mthing: *mut mapthing_t)
     if deathmatch != 0 && info::mobjinfo[i].flags & MF_NOTDMATCH != 0 { return; }
 
     if nomonsters != 0 && (i == MT_SKULL as usize || info::mobjinfo[i].flags & MF_COUNTKILL != 0) { return; }
+
+    spawn_mapthing_tail(mthing, i);
+}
+
+/// The common spawn tail of `P_SpawnMapThing` -- MBF's `spawnit` label
+/// (`mbf p_mobj.c:1050-1083`): position compute, the spawn, the
+/// spawnpoint copy, the tic jitter draw, the `MTF_FRIEND` transfer with
+/// its re-thread, the friend-excluding kill census, the item census,
+/// and the quantized facing + ambush flag. Reached by the doomednum
+/// walk (normal things) and directly by the dog insert (whose
+/// `goto spawnit` skips the filters).
+///
+/// # Safety
+///
+/// `mthing` must point at a host-order mapthing that survived the
+/// caller's filters (or be the dog insert); `i` must be a valid
+/// `mobjinfo` index. Level-load context.
+unsafe fn spawn_mapthing_tail(mthing: *mut mapthing_t, i: usize)
+{
+    let mthing = &mut *mthing;
 
     let x = (mthing.x as c_int) << FRACBITS;
     let y = (mthing.y as c_int) << FRACBITS;

@@ -12,8 +12,8 @@ use std::os::raw::c_uint;
 
 use crate::doom::c_ffi::line_t;
 use crate::doom::compat::queries::{
-    avoid_hazards, controlled_dropoffs, friend_distance, help_friends, infighting_style,
-    mbf_friends, monster_pursuit, monsters_back_out, monsters_obey_friction,
+    avoid_hazards, controlled_dropoffs, dog_jumping, friend_distance, help_friends,
+    infighting_style, mbf_friends, monster_pursuit, monsters_back_out, monsters_obey_friction,
     monsters_stay_on_lifts, monsters_remember, InfightStyle,
 };
 use crate::doom::d_main::fastparm;
@@ -22,7 +22,7 @@ use crate::doom::g_game::playeringame;
 use crate::doom::g_game::{gameskill, netgame};
 use crate::doom::info::{
     MF_AMBUSH, MF_DROPOFF, MF_FLOAT, MF_FRIEND, MF_INFLOAT, MF_JUSTATTACKED, MF_JUSTHIT,
-    MF_SHOOTABLE, MobjInfo, MT_CYBORG, MT_SKULL, MT_SPIDER, MT_UNDEAD, MT_VILE,
+    MF_SHOOTABLE, MobjInfo, MT_CYBORG, MT_DOGS, MT_SKULL, MT_SPIDER, MT_UNDEAD, MT_VILE,
 };
 use crate::doom::m_fixed::{fixed_t, FRACBITS, FRACUNIT};
 use crate::doom::m_random::{P_Random_class, PrClass};
@@ -453,9 +453,22 @@ unsafe fn smart_move(actor: *mut mobj_t) -> Boolean
     // killough 10/98 (mbf p_enemy.c:447-458): allow dogs to drop off of
     // taller ledges sometimes -- dropoff 2 means only up to 128 high,
     // and only if the target is immediately on the other side. The
-    // F2-M4-T4c dog arm adds the `MT_DOGS` branch here.
+    // `pr_dropoff` draw fires only after every preceding arm passes
+    // (reference short-circuit order); the `dog_jumping()` gate is the
+    // knob byte behind the `MbfDogJump` capability.
+    let mut dropoff: c_int = 0;
+    if (*actor).mobjtype == MT_DOGS
+        && !target.is_null()
+        && dog_jumping()
+        && ((*target).flags ^ (*actor).flags) & MF_FRIEND as c_int == 0
+        && P_AproxDistance((*actor).x - (*target).x, (*actor).y - (*target).y)
+            < FRACUNIT * 144
+        && P_Random_class(PrClass::Dropoff) < 235 as c_int
+    {
+        dropoff = 2;
+    }
 
-    if move_step_dropoff(actor, 0).is_false() { return Boolean::FALSE; }
+    if move_step_dropoff(actor, dropoff).is_false() { return Boolean::FALSE; }
 
     // killough 9/9/98 (mbf p_enemy.c:463-472): avoid crushing ceilings
     // or other damaging areas.

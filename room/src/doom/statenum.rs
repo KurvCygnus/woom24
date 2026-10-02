@@ -1950,3 +1950,63 @@ pub const S_TECH2LAMP2: c_int = 964;
 pub const S_TECH2LAMP3: c_int = 965;
 /// `S_TECH2LAMP4` thinker state (index 966).
 pub const S_TECH2LAMP4: c_int = 966;
+
+//* --- MBF's helper-dog states (F2-M4-T4c) --------------------------------
+//* Appended past the vanilla 967-state prefix (mbf info.c:1190-1213):
+//* state indices are engine-internal, so every vanilla index below is
+//* stable. Transcribed in MBF order.
+/// `S_DOGS_STND` thinker state (index 967).
+pub const S_DOGS_STND: c_int = 967;
+/// `S_DOGS_STND2` thinker state (index 968).
+pub const S_DOGS_STND2: c_int = 968;
+/// `S_DOGS_RUN1` thinker state (index 969).
+pub const S_DOGS_RUN1: c_int = 969;
+/// `S_DOGS_RUN2` thinker state (index 970).
+pub const S_DOGS_RUN2: c_int = 970;
+/// `S_DOGS_RUN3` thinker state (index 971).
+pub const S_DOGS_RUN3: c_int = 971;
+/// `S_DOGS_RUN4` thinker state (index 972).
+pub const S_DOGS_RUN4: c_int = 972;
+/// `S_DOGS_RUN5` thinker state (index 973).
+pub const S_DOGS_RUN5: c_int = 973;
+/// `S_DOGS_RUN6` thinker state (index 974).
+pub const S_DOGS_RUN6: c_int = 974;
+/// `S_DOGS_RUN7` thinker state (index 975).
+pub const S_DOGS_RUN7: c_int = 975;
+/// `S_DOGS_RUN8` thinker state (index 976).
+pub const S_DOGS_RUN8: c_int = 976;
+/// `S_DOGS_ATK1` thinker state (index 977).
+pub const S_DOGS_ATK1: c_int = 977;
+/// `S_DOGS_ATK2` thinker state (index 978).
+pub const S_DOGS_ATK2: c_int = 978;
+/// `S_DOGS_ATK3` thinker state (index 979).
+pub const S_DOGS_ATK3: c_int = 979;
+/// `S_DOGS_PAIN` thinker state (index 980).
+pub const S_DOGS_PAIN: c_int = 980;
+/// `S_DOGS_PAIN2` thinker state (index 981).
+pub const S_DOGS_PAIN2: c_int = 981;
+/// `S_DOGS_DIE1` thinker state (index 982).
+pub const S_DOGS_DIE1: c_int = 982;
+/// `S_DOGS_DIE2` thinker state (index 983).
+pub const S_DOGS_DIE2: c_int = 983;
+/// `S_DOGS_DIE3` thinker state (index 984).
+pub const S_DOGS_DIE3: c_int = 984;
+/// `S_DOGS_DIE4` thinker state (index 985).
+pub const S_DOGS_DIE4: c_int = 985;
+/// `S_DOGS_DIE5` thinker state (index 986).
+pub const S_DOGS_DIE5: c_int = 986;
+/// `S_DOGS_DIE6` thinker state (index 987).
+pub const S_DOGS_DIE6: c_int = 987;
+/// `S_DOGS_RAISE1` thinker state (index 988).
+pub const S_DOGS_RAISE1: c_int = 988;
+/// `S_DOGS_RAISE2` thinker state (index 989).
+pub const S_DOGS_RAISE2: c_int = 989;
+/// `S_DOGS_RAISE3` thinker state (index 990).
+pub const S_DOGS_RAISE3: c_int = 990;
+/// `S_DOGS_RAISE4` thinker state (index 991).
+pub const S_DOGS_RAISE4: c_int = 991;
+/// `S_DOGS_RAISE5` thinker state (index 992).
+pub const S_DOGS_RAISE5: c_int = 992;
+/// `S_DOGS_RAISE6` thinker state (index 993).
+pub const S_DOGS_RAISE6: c_int = 993;
+

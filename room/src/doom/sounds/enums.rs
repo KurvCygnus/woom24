@@ -5,7 +5,7 @@
 
 /// Number of `Sfx` ids, matching `NUMSFX` (109) in `sounds.h`.
 // sfxenum_t in sounds.h ends with NUMSFX = 109
-pub const NUMSFX: usize = Sfx::Radio as usize + 1;
+pub const NUMSFX: usize = Sfx::Dgpain as usize + 1;
 /// Number of `Mus` ids, matching `NUMMUSIC` (68) in `sounds.h`.
 // musicenum_t in sounds.h ends with NUMMUSIC = 68
 pub const NUMMUSIC: usize = Mus::Dm2int as usize + 1;
@@ -352,6 +352,24 @@ pub enum Sfx {
     /// Sound effect `sfx_radio`.
     #[doc(alias = "sfx_radio")]
     Radio = 108,
+    //* MBF's five dog sounds (`mbf sounds.c:234-238`), appended at the
+    //* enum tail -- sound ordinals are engine-internal (never on the
+    //* demo wire), so the append keeps every existing id stable.
+    /// Sound effect `sfx_dgsit` (the dog's sighting cry, priority 98).
+    #[doc(alias = "sfx_dgsit")]
+    Dgsit = 109,
+    /// Sound effect `sfx_dgatk` (the dog's attack bite, priority 70).
+    #[doc(alias = "sfx_dgatk")]
+    Dgatk = 110,
+    /// Sound effect `sfx_dgact` (the dog's active sound, priority 120).
+    #[doc(alias = "sfx_dgact")]
+    Dgact = 111,
+    /// Sound effect `sfx_dgdth` (the dog's death cry, priority 70).
+    #[doc(alias = "sfx_dgdth")]
+    Dgdth = 112,
+    /// Sound effect `sfx_dgpain` (the dog's pain sound, priority 96).
+    #[doc(alias = "sfx_dgpain")]
+    Dgpain = 113,
 }
 
 /// Music track IDs, matching the `musicenum_t` C enum in `sounds.h`.
@@ -569,10 +587,13 @@ pub enum Mus {
 mod tests {
     use crate::doom::sounds::{NUMMUSIC, NUMSFX};
 
-    /// `NUMSFX` must stay at 109, matching the C `sfxenum_t`.
+    /// `NUMSFX` is the C `sfxenum_t`'s 109 ids plus MBF's five dog
+    /// sounds (`mbf sounds.c:234-238`, F2-M4-T4c; sound ordinals are
+    /// engine-internal, so the append moves nothing). A drift of any
+    /// other size is still a failure.
     #[test]
     fn numsfx_matches_c_source() {
-        assert_eq!(NUMSFX, 109);
+        assert_eq!(NUMSFX, 114);
     }
 
     /// `NUMMUSIC` must stay at 68, matching the C `musicenum_t`.

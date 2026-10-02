@@ -112,13 +112,16 @@ use std::ffi::{c_char, c_int};
 /// Must equal the value of `NUMSTATES` (the trailing sentinel of
 /// `statenum_t` in `vendor/doomgeneric/info.h`). A mismatch silently
 /// truncates or extends every animation graph.
-pub const NUMSTATES: usize = 967;
+pub const NUMSTATES: usize = 994;
 
 /// Number of entries in [`mobjinfo`] and in the `mobjtype_t` enum.
 ///
-/// Must equal `NUMMOBJTYPES` from `vendor/doomgeneric/info.h`. The test
-/// `mt_enum_matches_c_header` enforces this against the C source.
-pub const NUMMOBJTYPES: usize = 137;
+/// `vendor/doomgeneric/info.h`'s 137 types plus MBF's appended
+/// `MT_DOGS` (killough 7/19/98, `mbf info.c:4941-4966`; mobjtype
+/// ordinals are engine-internal, so the append keeps every vanilla
+/// index stable). The named-constant half of
+/// `mt_enum_matches_c_header` still pins the C-prefix positions.
+pub const NUMMOBJTYPES: usize = 138;
 
 use crate::doom::m_fixed::FRACUNIT;
 
@@ -405,6 +408,11 @@ pub const SPR_BRS1: c_int = 135;
 pub const SPR_TLMP: c_int = 136;
 /// Sprite tag `TLP2` (short techno-lamp).
 pub const SPR_TLP2: c_int = 137;
+/// `SPR_DOGS`: MBF's helper-dog sprite root (`mbf info.h:183`,
+/// sprnames "DOGS", `mbf info.c:79`). Rendered only when the host WAD
+/// carries the `DOGS*` lumps (dsda ships them in its MBF resource
+/// set); the simulation only ever reads the index.
+pub const SPR_DOGS: c_int = 138;
 
 // Pull in the `Sfx` enum so the per-mobj `seesound`, `attacksound`,
 // `painsound`, `deathsound`, and `activesound` fields can name sound
@@ -795,6 +803,10 @@ pub const MT_MISC84: c_int = 134;
 pub const MT_MISC85: c_int = 135;
 /// `MT_MISC86` (decoration / pickup; see C `info.c` for exact mapping).
 pub const MT_MISC86: c_int = 136;
+/// `MT_DOGS` (killough 7/19/98, `mbf info.h:1417`): MBF's helper dog,
+/// appended past the C enum prefix (index 137; ordinals are
+/// engine-internal).
+pub const MT_DOGS: c_int = 137;
 
 /// One animation frame in a thing's state graph: Rust mirror of the C
 /// `state_t` from `info.h`.
@@ -1123,8 +1135,9 @@ extern "C" {
 /// `frame` letter (`'A'`, `'B'`, ...) reconstructs the lump name
 /// `XXXXa0`, `XXXXb0`, ... that the renderer ultimately blits.
 ///
-/// The 138 entries + `NULL` exactly mirror the C declaration in
-/// `vendor/doomgeneric/info.c`.
+/// The 138 C entries plus MBF's appended "DOGS" (`mbf info.c:79`),
+/// then the `NULL` terminator -- every index below the append matches
+/// the C declaration in `vendor/doomgeneric/info.c`.
 ///
 /// # FFI
 ///
@@ -1135,7 +1148,7 @@ extern "C" {
 /// which casts `'static` byte literals to `*mut c_char` - this is
 /// sound because nothing ever writes through them.
 #[no_mangle]
-pub static mut sprnames: [*mut c_char; 139] = [
+pub static mut sprnames: [*mut c_char; 140] = [
     cstr(b"TROO\0"),
     cstr(b"SHTG\0"),
     cstr(b"PUNG\0"),
@@ -1274,6 +1287,9 @@ pub static mut sprnames: [*mut c_char; 139] = [
     cstr(b"BRS1\0"),
     cstr(b"TLMP\0"),
     cstr(b"TLP2\0"),
+    //* F2-M4-T4c: MBF's helper-dog sprite root (mbf info.c:79) --
+    //* appended past the C prefix.
+    cstr(b"DOGS "),
     std::ptr::null_mut(),
 ];
 
@@ -10039,6 +10055,251 @@ pub static mut states: [State; NUMSTATES] = [
         misc1: 0,
         misc2: 0,
     }, // S_TECH2LAMP4
+    //* --- MBF's helper-dog states (F2-M4-T4c; mbf info.c:1190-1213),
+    //* appended past the vanilla prefix, transcribed in MBF order. ----
+    State {
+        sprite: SPR_DOGS,
+        frame: 0,
+        tics: 10,
+        action: Some(A_Look),
+        nextstate: S_DOGS_STND2,
+        misc1: 0,
+        misc2: 0,
+    }, // S_DOGS_STND
+    State {
+        sprite: SPR_DOGS,
+        frame: 1,
+        tics: 10,
+        action: Some(A_Look),
+        nextstate: S_DOGS_STND,
+        misc1: 0,
+        misc2: 0,
+    }, // S_DOGS_STND2
+    State {
+        sprite: SPR_DOGS,
+        frame: 0,
+        tics: 2,
+        action: Some(A_Chase),
+        nextstate: S_DOGS_RUN2,
+        misc1: 0,
+        misc2: 0,
+    }, // S_DOGS_RUN1
+    State {
+        sprite: SPR_DOGS,
+        frame: 0,
+        tics: 2,
+        action: Some(A_Chase),
+        nextstate: S_DOGS_RUN3,
+        misc1: 0,
+        misc2: 0,
+    }, // S_DOGS_RUN2
+    State {
+        sprite: SPR_DOGS,
+        frame: 1,
+        tics: 2,
+        action: Some(A_Chase),
+        nextstate: S_DOGS_RUN4,
+        misc1: 0,
+        misc2: 0,
+    }, // S_DOGS_RUN3
+    State {
+        sprite: SPR_DOGS,
+        frame: 1,
+        tics: 2,
+        action: Some(A_Chase),
+        nextstate: S_DOGS_RUN5,
+        misc1: 0,
+        misc2: 0,
+    }, // S_DOGS_RUN4
+    State {
+        sprite: SPR_DOGS,
+        frame: 2,
+        tics: 2,
+        action: Some(A_Chase),
+        nextstate: S_DOGS_RUN6,
+        misc1: 0,
+        misc2: 0,
+    }, // S_DOGS_RUN5
+    State {
+        sprite: SPR_DOGS,
+        frame: 2,
+        tics: 2,
+        action: Some(A_Chase),
+        nextstate: S_DOGS_RUN7,
+        misc1: 0,
+        misc2: 0,
+    }, // S_DOGS_RUN6
+    State {
+        sprite: SPR_DOGS,
+        frame: 3,
+        tics: 2,
+        action: Some(A_Chase),
+        nextstate: S_DOGS_RUN8,
+        misc1: 0,
+        misc2: 0,
+    }, // S_DOGS_RUN7
+    State {
+        sprite: SPR_DOGS,
+        frame: 3,
+        tics: 2,
+        action: Some(A_Chase),
+        nextstate: S_DOGS_RUN1,
+        misc1: 0,
+        misc2: 0,
+    }, // S_DOGS_RUN8
+    State {
+        sprite: SPR_DOGS,
+        frame: 4,
+        tics: 8,
+        action: Some(A_FaceTarget),
+        nextstate: S_DOGS_ATK2,
+        misc1: 0,
+        misc2: 0,
+    }, // S_DOGS_ATK1
+    State {
+        sprite: SPR_DOGS,
+        frame: 5,
+        tics: 8,
+        action: Some(A_FaceTarget),
+        nextstate: S_DOGS_ATK3,
+        misc1: 0,
+        misc2: 0,
+    }, // S_DOGS_ATK2
+    State {
+        sprite: SPR_DOGS,
+        frame: 6,
+        tics: 8,
+        action: Some(A_SargAttack),
+        nextstate: S_DOGS_RUN1,
+        misc1: 0,
+        misc2: 0,
+    }, // S_DOGS_ATK3
+    State {
+        sprite: SPR_DOGS,
+        frame: 7,
+        tics: 2,
+        action: None,
+        nextstate: S_DOGS_PAIN2,
+        misc1: 0,
+        misc2: 0,
+    }, // S_DOGS_PAIN
+    State {
+        sprite: SPR_DOGS,
+        frame: 7,
+        tics: 2,
+        action: Some(A_Pain),
+        nextstate: S_DOGS_RUN1,
+        misc1: 0,
+        misc2: 0,
+    }, // S_DOGS_PAIN2
+    State {
+        sprite: SPR_DOGS,
+        frame: 8,
+        tics: 8,
+        action: None,
+        nextstate: S_DOGS_DIE2,
+        misc1: 0,
+        misc2: 0,
+    }, // S_DOGS_DIE1
+    State {
+        sprite: SPR_DOGS,
+        frame: 9,
+        tics: 8,
+        action: Some(A_Scream),
+        nextstate: S_DOGS_DIE3,
+        misc1: 0,
+        misc2: 0,
+    }, // S_DOGS_DIE2
+    State {
+        sprite: SPR_DOGS,
+        frame: 10,
+        tics: 4,
+        action: None,
+        nextstate: S_DOGS_DIE4,
+        misc1: 0,
+        misc2: 0,
+    }, // S_DOGS_DIE3
+    State {
+        sprite: SPR_DOGS,
+        frame: 11,
+        tics: 4,
+        action: Some(A_Fall),
+        nextstate: S_DOGS_DIE5,
+        misc1: 0,
+        misc2: 0,
+    }, // S_DOGS_DIE4
+    State {
+        sprite: SPR_DOGS,
+        frame: 12,
+        tics: 4,
+        action: None,
+        nextstate: S_DOGS_DIE6,
+        misc1: 0,
+        misc2: 0,
+    }, // S_DOGS_DIE5
+    State {
+        sprite: SPR_DOGS,
+        frame: 13,
+        tics: -1,
+        action: None,
+        nextstate: S_NULL,
+        misc1: 0,
+        misc2: 0,
+    }, // S_DOGS_DIE6
+    State {
+        sprite: SPR_DOGS,
+        frame: 13,
+        tics: 5,
+        action: None,
+        nextstate: S_DOGS_RAISE2,
+        misc1: 0,
+        misc2: 0,
+    }, // S_DOGS_RAISE1
+    State {
+        sprite: SPR_DOGS,
+        frame: 12,
+        tics: 5,
+        action: None,
+        nextstate: S_DOGS_RAISE3,
+        misc1: 0,
+        misc2: 0,
+    }, // S_DOGS_RAISE2
+    State {
+        sprite: SPR_DOGS,
+        frame: 11,
+        tics: 5,
+        action: None,
+        nextstate: S_DOGS_RAISE4,
+        misc1: 0,
+        misc2: 0,
+    }, // S_DOGS_RAISE3
+    State {
+        sprite: SPR_DOGS,
+        frame: 10,
+        tics: 5,
+        action: None,
+        nextstate: S_DOGS_RAISE5,
+        misc1: 0,
+        misc2: 0,
+    }, // S_DOGS_RAISE4
+    State {
+        sprite: SPR_DOGS,
+        frame: 9,
+        tics: 5,
+        action: None,
+        nextstate: S_DOGS_RAISE6,
+        misc1: 0,
+        misc2: 0,
+    }, // S_DOGS_RAISE5
+    State {
+        sprite: SPR_DOGS,
+        frame: 8,
+        tics: 5,
+        action: None,
+        nextstate: S_DOGS_RUN1,
+        misc1: 0,
+        misc2: 0,
+    }, // S_DOGS_RAISE6
 ];
 
 /// The full per-thing prototype table: one [`MobjInfo`] per `MT_*`
@@ -13506,6 +13767,35 @@ pub static mut mobjinfo: [MobjInfo; NUMMOBJTYPES] = [
         flags: MF_NOBLOCKMAP,
         raisestate: S_NULL,
     },
+    //* F2-M4-T4c: MBF's helper dog (killough 7/19/98, mbf
+    //* info.c:4941-4966) -- doomednum 888, SARG-fanged melee monster
+    //* whose attack action is `A_SargAttack`; spawned only at the MBF
+    //* tier by the P_SpawnMapThing dog insert.
+    MobjInfo {
+        doomednum: 888,
+        spawnstate: S_DOGS_STND,
+        spawnhealth: 500,
+        seestate: S_DOGS_RUN1,
+        seesound: Sfx::Dgsit,
+        reactiontime: 8,
+        attacksound: Sfx::Dgatk,
+        painstate: S_DOGS_PAIN,
+        painchance: 180,
+        painsound: Sfx::Dgpain,
+        meleestate: S_DOGS_ATK1,
+        missilestate: S_NULL,
+        deathstate: S_DOGS_DIE1,
+        xdeathstate: S_NULL,
+        deathsound: Sfx::Dgdth,
+        speed: 10,
+        radius: 12 * FRACUNIT,
+        height: 28 * FRACUNIT,
+        mass: 100,
+        damage: 0,
+        activesound: Sfx::Dgact,
+        flags: MF_SOLID | MF_SHOOTABLE | MF_COUNTKILL,
+        raisestate: S_DOGS_RAISE1,
+    }, // MT_DOGS
 ];
 
 /// Unit tests that lock this module's tables to the original C
@@ -13695,11 +13985,70 @@ mod tests {
                 name, expected
             );
         }
+        // F2-M4-T4c: NUMMOBJTYPES is the C enum's 137 entries plus MBF's
+        // single appended MT_DOGS (`mbf info.c:4941-4966`; mobjtype
+        // ordinals are engine-internal, so the append moves nothing).
+        // A drift of ANY other size is still a failure.
         assert_eq!(
-            found.len() as c_int,
+            found.len() as c_int + 1,
             NUMMOBJTYPES as c_int,
-            "mobjtype_t enum size mismatch"
+            "mobjtype_t enum size mismatch (C prefix + the MBF MT_DOGS append)"
         );
+    }
+
+    /// The MBF helper-dog tables (F2-M4-T4c) transcribed against `mbf
+    /// info.c:4941-4966` and `mbf info.c:1190-1213`: the `MT_DOGS`
+    /// prototype fields, the state-graph linkage (including the
+    /// `A_SargAttack` melee arm), and the raise ladder's reversed
+    /// frame walk. The sprite root is "DOGS" at [`SPR_DOGS`].
+    #[test]
+    fn mbf_dog_tables_match_reference() {
+        unsafe {
+            let d = &mobjinfo[MT_DOGS as usize];
+            assert_eq!(d.doomednum, 888);
+            assert_eq!(d.spawnstate, S_DOGS_STND);
+            assert_eq!(d.spawnhealth, 500);
+            assert_eq!(d.seestate, S_DOGS_RUN1);
+            assert!(d.seesound == Sfx::Dgsit);
+            assert_eq!(d.reactiontime, 8);
+            assert!(d.attacksound == Sfx::Dgatk);
+            assert_eq!(d.painstate, S_DOGS_PAIN);
+            assert_eq!(d.painchance, 180);
+            assert!(d.painsound == Sfx::Dgpain);
+            assert_eq!(d.meleestate, S_DOGS_ATK1);
+            assert_eq!(d.missilestate, S_NULL);
+            assert_eq!(d.deathstate, S_DOGS_DIE1);
+            assert_eq!(d.xdeathstate, S_NULL);
+            assert!(d.deathsound == Sfx::Dgdth);
+            assert_eq!(d.speed, 10);
+            assert_eq!(d.radius, 12 * FRACUNIT);
+            assert_eq!(d.height, 28 * FRACUNIT);
+            assert_eq!(d.mass, 100);
+            assert_eq!(d.damage, 0);
+            assert!(d.activesound == Sfx::Dgact);
+            assert_eq!(d.flags, MF_SOLID | MF_SHOOTABLE | MF_COUNTKILL);
+            assert_eq!(d.raisestate, S_DOGS_RAISE1);
+
+            // The state graph: look <-> stand, the eight-frame run loop,
+            // the three-tic bite ending in `A_SargAttack` back to RUN1,
+            // the pain pair, the six-tic death, and the raise ladder's
+            // frame walk back to RUN1.
+            assert!(
+                states[S_DOGS_ATK3 as usize].action == Some(A_SargAttack),
+                "the dog's third bite frame must carry A_SargAttack"
+            );
+            assert_eq!(states[S_DOGS_ATK3 as usize].nextstate, S_DOGS_RUN1);
+            assert_eq!(states[S_DOGS_DIE6 as usize].tics, -1);
+            assert_eq!(states[S_DOGS_DIE6 as usize].nextstate, S_NULL);
+            let mut st = S_DOGS_RAISE1;
+            let expect_frames = [13, 12, 11, 10, 9, 8];
+            for f in expect_frames {
+                assert_eq!(states[st as usize].frame, f);
+                assert_eq!(states[st as usize].tics, 5);
+                st = states[st as usize].nextstate;
+            }
+            assert_eq!(st, S_DOGS_RUN1);
+        }
     }
 
     /// Parse `vendor/doomgeneric/p_mobj.h` and extract the `mobjflag_t` enum

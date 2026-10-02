@@ -311,6 +311,16 @@ const N_skesit: [c_char; 9] = name("skesit");
 const N_skeatk: [c_char; 9] = name("skeatk");
 /// Short lump-name buffer for SFX `DSRADIO` (`sfx_radio`).
 const N_radio: [c_char; 9] = name("radio");
+/// Short lump-name buffer for SFX `DS DGSIT` (`sfx_dgsit`, mbf sounds.c:234).
+const N_dgsit: [c_char; 9] = name("dgsit");
+/// Short lump-name buffer for SFX `DSDGATK` (`sfx_dgatk`, mbf sounds.c:235).
+const N_dgatk: [c_char; 9] = name("dgatk");
+/// Short lump-name buffer for SFX `DSDGACT` (`sfx_dgact`, mbf sounds.c:236).
+const N_dgact: [c_char; 9] = name("dgact");
+/// Short lump-name buffer for SFX `DSDGDTH` (`sfx_dgdth`, mbf sounds.c:237).
+const N_dgdth: [c_char; 9] = name("dgdth");
+/// Short lump-name buffer for SFX `DSDGPAIN` (`sfx_dgpain`, mbf sounds.c:238).
+const N_dgpain: [c_char; 9] = name("dgpain");
 
 /// Master SFX table indexed by `Sfx` ids. Mirrors `S_sfx[]` in `sounds.c`.
 ///
@@ -541,6 +551,19 @@ pub static mut S_sfx: [SfxInfo; NUMSFX] = [
     SfxInfo::new(N_skeatk, 70),
     // [108] sfx_radio
     SfxInfo::new(N_radio, 60),
+    // [109] sfx_dgsit -- MBF dog sounds (mbf sounds.c:234-238): the
+    // lump names come from a host WAD (dsda ships them in its MBF
+    // resource set); a WAD without them resolves through the same
+    // absent-lump path as any other missing sound.
+    SfxInfo::new(N_dgsit, 98),
+    // [110] sfx_dgatk
+    SfxInfo::new(N_dgatk, 70),
+    // [111] sfx_dgact
+    SfxInfo::new(N_dgact, 120),
+    // [112] sfx_dgdth
+    SfxInfo::new(N_dgdth, 70),
+    // [113] sfx_dgpain
+    SfxInfo::new(N_dgpain, 96),
 ];
 
 #[cfg(test)]
