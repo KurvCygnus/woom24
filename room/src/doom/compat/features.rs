@@ -212,6 +212,19 @@ pub enum Feature
     /// / `help_friends()` / `monkeys()` / `infighting_style()` /
     /// `friend_distance()` gate-C queries.
     MbfAiOptions,
+    /// MBF's friend/enemy infrastructure (F2-M4-T4): the `MF_FRIEND`
+    /// mobj flag (`mbf p_mobj.h:203`) with its lifecycle (players always
+    /// friends at 203, old-demo clears, `MTF_FRIEND` mapthing transfer
+    /// `mbf p_mobj.c:1066-1075`, resurrection/spawn inheritance), the
+    /// friend/enemy class threads of the thinker traversal (`mbf
+    /// p_tick.h:48-53` `th_friends`/`th_enemies`, `mbf p_tick.c:77-98`
+    /// `P_UpdateThinker`), and the MBF target search that walks them
+    /// (`PIT_FindTarget` / `P_LookForMonsters` / `P_LookForTargets` /
+    /// `P_HelpFriend`, mbf p_enemy.c:729-981). The chase-side consumers
+    /// (the restructured `A_Look`/`A_Chase`/`P_NewChaseDir` and the AI
+    /// knob draws) land in the same task behind this capability and
+    /// [`Feature::MbfAiOptions`].
+    MbfFriends,
 }
 
 /// Every capability, in definition order.
@@ -245,4 +258,5 @@ pub const ALL: &[Feature] =
         Feature::MbfDogs,
         Feature::MbfDogJump,
         Feature::MbfAiOptions,
+        Feature::MbfFriends,
     ];

@@ -65,9 +65,47 @@ use super::profiles::profile;
 //* players activating specials, mbf p_spec.c:1274, p_switch.c:397);
 //* comp_skymap (11) is render-only non-sync (skipped, report §3.2) and
 //* comp_infcheat (17) is cheat-only (deferred, report §3.2).
+//*
+//* T4 rewired the three rows whose consumer sites the friend/enemy
+//* work touches: `vile_ghost_fix` -> comp_vile, `pain_skulls` ->
+//* comp_pain, `skull_wall` -> comp_skull (each query now ORs the
+//* gate-C arm above). The remaining eight rows stay byte-keyed until
+//* their consumer sites gain the MBF arm (the p_spec/p_floor/p_doors
+//* set rides T5/later; `door_stuck`'s MBF arm is T5's `pr_opendoor`
+//* rewrite).
 
 /// Whether capability `f` is enabled at the live tier.
 pub fn enabled(f: Feature) -> bool { profile(crate::doom::compat::complevel::live_complevel()).contains(&f) }
+
+/// Whether the MBF friend/enemy infrastructure is live (F2-M4-T4): the
+/// `MF_FRIEND` mobj flag lifecycle (`mbf p_mobj.h:203`, `mbf p_mobj.c:676-680`),
+/// the `MTF_FRIEND` mapthing option (`mbf doomdef.h:143`) and the
+/// friend/enemy class threads of the thinker traversal (`mbf p_tick.h:48-53`,
+/// `mbf p_tick.c:77-98`), plus the MBF target search that walks them
+/// (`P_LookForMonsters` / `P_LookForTargets` / `P_HelpFriend`, mbf
+/// p_enemy.c:855-981). The layout note: Boom/MBF thread the class lists
+/// through `thinker_t` extension fields (`cnext`/`cprev`/`references`);
+/// this tree's `thinker_t` is the LP64-pinned 24-byte vanilla layout
+/// (`p_tick/thinkers.rs` struct guard), so the threads and the MBF per-mobj
+/// state (`dropoffz`/`strafecount`/`pursuecount`/`lastenemy`) live in a
+/// pointer-keyed side-car maintained at the spawn/removal/reclassification
+/// hooks (`p_enemy/friends.rs`) -- membership order and re-threading match
+/// the reference exactly.
+pub fn mbf_friends() -> bool { enabled(Feature::MbfFriends) }
+
+/// Whether monsters wander after losing sight of a target (the Boom
+/// options block's `monsters_remember` byte, block offset 0, `boom
+/// g_game.c:1871`; MBF demos carry the same byte in the same position
+/// and MBF's own config default is 0, `mbf m_misc.c` defaults table).
+/// The consumer is MBF's monster-vs-monster target memory
+/// (`P_LookForMonsters`' `lastenemy` fast path, mbf p_enemy.c:862) and
+/// the `< 203` stop-chase shape (`mbf p_enemy.c:816` -- dead at every
+/// tier this port ships). Outside a Boom/MBF demo the byte defaults to
+/// 0 (`false`).
+pub fn monsters_remember() -> bool
+{
+    super::demo::boom_options().map(|o| o.monsters_remember != 0).unwrap_or(false)
+}
 
 /// Whether simulation random draws come from the killough per-class LCG.
 /// Vanilla: the rndtable walk (`m_random`'s `P_Random`, the dtmc-pinned
@@ -125,18 +163,35 @@ pub fn height_inits() -> bool { gate_b(Feature::BoomHeightInits) }
 /// Whether archvile resurrections restore `info` height/radius (the
 /// Ghost-monster fix). Vanilla: the `height <<= 2` probe
 /// (`boom p_enemy.c:980-992`) and leave-behind (`:1054-1062`).
-/// Boom, compat=0: the restored info dimensions.
-pub fn vile_ghost_fix() -> bool { gate_b(Feature::BoomVileGhostFix) }
+/// Boom, compat=0: the restored info dimensions. MBF: the same
+/// selection by comp flag -- `comp[comp_vile]` picks the vanilla probe
+/// (`mbf p_enemy.c:1617`; handoff row `vile_ghost_fix -> comp_vile (2)`),
+/// so comp=0 keeps the restore.
+pub fn vile_ghost_fix() -> bool
+{
+    gate_b(Feature::BoomVileGhostFix) || (enabled(Feature::MbfCompVector) && !mbf_comp(COMP_VILE))
+}
 
 /// Whether the Pain Elemental's 20-skull census applies. Vanilla: count
 /// and refuse past 20 (`boom p_enemy.c:1290-1308`). Boom, compat=0: no
-/// census, spawn unconditionally.
-pub fn pain_skulls() -> bool { gate_b(Feature::BoomPainSkulls) }
+/// census, spawn unconditionally. MBF: the census runs when
+/// `comp[comp_pain]` is set (`mbf p_enemy.c:1901`; handoff row
+/// `pain_skulls -> comp_pain (3)`), so comp=0 skips it.
+pub fn pain_skulls() -> bool
+{
+    gate_b(Feature::BoomPainSkulls) || (enabled(Feature::MbfCompVector) && !mbf_comp(COMP_PAIN))
+}
 
 /// Whether Lost Soul spawns check the shooter->spawn line and sector
 /// bounds. Vanilla: spawn then `P_TryMove` fallback. Boom, compat=0:
-/// `Check_Sides` + the z-bounds kill (`boom p_enemy.c:1323-1345`).
-pub fn skull_wall() -> bool { gate_b(Feature::BoomSkullWall) }
+/// `Check_Sides` + the z-bounds kill (`boom p_enemy.c:1323-1345`). MBF:
+/// the same selection by `comp[comp_skull]` (`mbf p_enemy.c:1925`;
+/// handoff row `skull_wall -> comp_skull (4)`), so comp=0 keeps the
+/// checks.
+pub fn skull_wall() -> bool
+{
+    gate_b(Feature::BoomSkullWall) || (enabled(Feature::MbfCompVector) && !mbf_comp(COMP_SKULL))
+}
 
 /// Whether doors drop the second closing sound and drive tagged-sector
 /// lighting. Vanilla: the double `sfx_bdcls`, no light changes. Boom,
@@ -220,6 +275,9 @@ pub fn finale() -> bool { enabled(Feature::BoomFinale) }
 /// module-level handoff table above).
 const COMP_TELEFRAG: usize = 0;
 const COMP_DROPOFF: usize = 1;
+const COMP_VILE: usize = 2;
+const COMP_PAIN: usize = 3;
+const COMP_SKULL: usize = 4;
 const COMP_FALLOFF: usize = 9;
 const COMP_PURSUIT: usize = 12;
 const COMP_STAYLIFT: usize = 14;
@@ -506,6 +564,13 @@ mod tests
                         | Feature::MbfDogs
                         | Feature::MbfDogJump
                         | Feature::MbfAiOptions
+                        // F2-M4-T4: the friend/enemy infrastructure. Its
+                        // query `mbf_friends` is live only in the Mbf
+                        // column (the capability is in the Mbf profile
+                        // row), exercised by the module's own tests plus
+                        // the goldens (the friend lifecycle must be a
+                        // no-op at Vanilla/Boom).
+                        | Feature::MbfFriends
                 ),
                 "unhandled capability {cap:?}"
             );

@@ -10,7 +10,7 @@ use std::os::raw::c_uint;
 
 use crate::doom::c_ffi::MAPBLOCKSHIFT;
 use crate::doom::compat::queries::vile_ghost_fix;
-use crate::doom::info::{mobjinfo, MF_CORPSE, MF_SOLID, MobjInfo, MT_VILE, S_NULL, S_VILE_HEAL1};
+use crate::doom::info::{mobjinfo, MF_CORPSE, MF_FRIEND, MF_JUSTHIT, MF_SOLID, MobjInfo, MT_VILE, S_NULL, S_VILE_HEAL1};
 use crate::doom::m_fixed::{fixed_t, FRACUNIT};
 use crate::doom::p_map::P_CheckPosition;
 use crate::doom::p_maputl::P_BlockThingsIterator;
@@ -191,9 +191,29 @@ pub unsafe extern "C" fn action_vile_chase(actor: *mut mobj_t)
                     {
                         (*corpsehit).height <<= 2 as c_int;
                     }
-                    (*corpsehit).flags = (*info).flags;
+                    // killough 7/18/98 (mbf p_enemy.c:1627-1628): the
+                    // raised corpse's flags come from its info, with the
+                    // friendliness transferred from the Archvile. The
+                    // expression reduces to `info->flags` below the MBF
+                    // tier (MF_FRIEND is never set there) -- exactly the
+                    // vanilla write this site carried before F2-M4-T4.
+                    (*corpsehit).flags = ((*info).flags & !MF_FRIEND) | ((*actor).flags & MF_FRIEND);
                     (*corpsehit).health = (*info).spawnhealth;
                     (*corpsehit).target = core::ptr::null_mut::<mobj_t>();
+                    // killough 9/9/98 - 8/29/98 (mbf p_enemy.c:1633-1640):
+                    // at demo version 203+ clear the lastenemy slot and
+                    // MF_JUSTHIT, then re-thread the corpse by its new
+                    // classification (`P_UpdateThinker`). MBF-gated; old
+                    // demos leave the fields alone.
+                    if crate::doom::compat::queries::mbf_friends()
+                    {
+                        crate::doom::p_enemy::friends::mbf_set_lastenemy(
+                            corpsehit,
+                            core::ptr::null_mut(),
+                        );
+                        (*corpsehit).flags &= !MF_JUSTHIT;
+                        crate::doom::p_enemy::friends::mbf_rethread(corpsehit);
+                    }
                     return;
                 }
                 by += 1;

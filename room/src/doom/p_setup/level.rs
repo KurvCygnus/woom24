@@ -93,6 +93,13 @@ pub extern "C" fn setup_level(episode: c_int, map: c_int, _playermask: c_int, _s
 
         P_InitThinkers();
 
+        // F2-M4-T4: wipe the MBF friend/enemy side state (the class
+        // threads + the per-mobj side-car) at the same point the
+        // reference re-initializes its thinker caps (`mbf p_tick.c:60-68`)
+        // -- unconditional, so no record or remembered pointer survives
+        // a level or tier change (report R2).
+        crate::doom::p_enemy::friends::mbf_init_thinkers();
+
         // Find map name.
         let mut lumpname = [0i8; 9];
         if gamemode == d_mode::commercial

@@ -503,6 +503,22 @@ pub const MF_NOTDMATCH: c_int = 0x02000000;
 pub const MF_TRANSLATION: c_int = 0x0c000000;
 /// Bit position of the [`MF_TRANSLATION`] field within `flags`.
 pub const MF_TRANSSHIFT: c_int = 26;
+/// `MF_TOUCHY`: dies when solids touch it (killough 11/98, `mbf
+/// p_mobj.h:201`). MBF-tier flag; no source sets it in this tree (the
+/// DEH thing-flag window) -- held so the spawn-time old-demo clear
+/// (`mbf p_mobj.c:676-677`) can name all three bits.
+pub const MF_TOUCHY: c_int = 0x10000000;
+/// `MF_BOUNCES`: beta BFG fireballs bounce (killough 7/11/98, `mbf
+/// p_mobj.h:202`). MBF-tier flag; same DEH-window status as
+/// [`MF_TOUCHY`].
+pub const MF_BOUNCES: c_int = 0x20000000;
+/// `MF_FRIEND`: friendly monster (killough 7/18/98, `mbf p_mobj.h:203`).
+/// Never present in the `mobjinfo` tables (vanilla tier is flag-clean by
+/// construction); set only at the MBF tier -- players at spawn (`mbf
+/// p_mobj.c:679-680`), `MTF_FRIEND` mapthings (`mbf p_mobj.c:1066-1072`),
+/// and the MBF inheritance sites (`mbf p_enemy.c:1627-1628`,
+/// `p_mobj.c:589`, `p_enemy.c:1954`, `p_enemy.c:2376`).
+pub const MF_FRIEND: c_int = 0x40000000;
 
 // Mobj type indices (from info.h mobjtype_t enum).
 /// `MT_PLAYER` (the player actor).

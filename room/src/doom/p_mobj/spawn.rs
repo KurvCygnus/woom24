@@ -14,6 +14,7 @@ use crate::doom::g_game::gameskill;
 use crate::doom::info::{self, *};
 use crate::doom::m_fixed::{FixedMul, FRACUNIT};
 use crate::doom::m_random::{P_Random_class, PrClass};
+use crate::doom::p_enemy::friends;
 use crate::doom::p_map::{attackrange, linetarget, P_AimLineAttack, P_TryMove};
 use crate::doom::p_maputl::{P_AproxDistance, P_SetThingPosition};
 use crate::doom::p_tick::{thinker_t, P_AddThinker};
@@ -86,6 +87,18 @@ pub unsafe extern "C" fn spawn_mobj(x: c_int, y: c_int, z: c_int, type_: c_int) 
     mobj_ref.radius = (*info).radius;
     mobj_ref.height = (*info).height;
     mobj_ref.flags = (*info).flags;
+
+    // killough 8/23/98 (mbf p_mobj.c:675-680): no friends (or bouncers /
+    // touchy things -- the DEH-window flags) in old demos; except that,
+    // from demo version 203 on, players are always friends. Below the
+    // MBF tier the clear is a no-op (no info table carries the bits) and
+    // the player arm is dead.
+    if crate::doom::compat::queries::mbf_friends()
+    {
+        mobj_ref.flags &= !(MF_BOUNCES | MF_FRIEND | MF_TOUCHY);
+        if type_ == MT_PLAYER { mobj_ref.flags |= MF_FRIEND; }
+    }
+
     mobj_ref.health = (*info).spawnhealth;
 
     if gameskill != 4
@@ -117,6 +130,14 @@ pub unsafe extern "C" fn spawn_mobj(x: c_int, y: c_int, z: c_int, type_: c_int) 
     >(mobj_thinker));
 
     P_AddThinker(&mut mobj_ref.thinker as *mut thinker_t);
+
+    // F2-M4-T4: the MBF friend/enemy side-car attach (the `P_AddThinker`
+    // -> `P_UpdateThinker` classification half, `mbf p_tick.c:105-117`) --
+    // record creation + class-thread membership; a no-op below the MBF
+    // tier. Runs after the flags/player arm above so the classification
+    // sees the final spawn-time friendliness (`mbf p_mobj.c:679-680`
+    // precedes `P_AddThinker` there too).
+    friends::mbf_attach_mobj(mobj);
 
     mobj
 }

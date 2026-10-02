@@ -230,6 +230,7 @@ pub mod chase;
 pub mod consts;
 pub mod death;
 pub mod dtmc;
+pub mod friends;
 pub mod mancubus;
 pub mod map_events;
 pub mod noise;
@@ -313,3 +314,11 @@ pub use chase::{diags, opposite, xspeed, yspeed};
 pub use noise::soundtarget;
 pub use revenant::TRACEANGLE;
 pub use vile::{corpsehit, vileobj, viletryx, viletryy};
+
+//* F2-M4-T4: the MBF friend/enemy infrastructure keeps its caller-facing
+//* names at this root (new-terrain module -- no freeze-zone shims; the
+//* names mirror the reference identifiers for the audit trail).
+pub use friends::{
+    help_friend as P_HelpFriend, look_for_monsters as P_LookForMonsters,
+    mbf_attach_mobj, mbf_detach_mobj, mbf_init_thinkers, mbf_rethread,
+};

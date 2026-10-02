@@ -11,13 +11,14 @@
 use std::os::raw::c_int;
 
 use crate::doom::am_map::{automapactive, AM_Stop};
+use crate::doom::compat::queries::{infighting_style, mbf_friends, InfightStyle};
 use crate::doom::d_player::{consoleplayer, players, PlayerT, CF_GODMODE};
 use crate::doom::doomstat::gameversion;
 use crate::doom::g_game::{gameskill, netgame};
 use crate::doom::i_system::I_Tactile;
 use crate::doom::info;
 use crate::doom::info::{
-    MF_CORPSE, MF_COUNTKILL, MF_DROPPED, MF_DROPOFF, MF_FLOAT, MF_JUSTHIT, MF_NOCLIP,
+    MF_CORPSE, MF_COUNTKILL, MF_DROPPED, MF_DROPOFF, MF_FLOAT, MF_FRIEND, MF_JUSTHIT, MF_NOCLIP,
     MF_NOGRAVITY, MF_SHOOTABLE, MF_SKULLFLY, MF_SOLID, MT_CHAINGUN, MT_CHAINGUY, MT_CLIP,
     MT_SHOTGUN, MT_SHOTGUY, MT_SKULL, MT_POSSESSED, MT_VILE, MT_WOLFSS, S_NULL, State, MobjInfo,
 };
@@ -68,10 +69,25 @@ pub unsafe extern "C" fn P_KillMobj(source: *mut mobj_t, target: *mut mobj_t)
     (*target).flags |= MF_CORPSE | MF_DROPOFF;
     (*target).height >>= 2;
 
+    // killough 8/29/98 (mbf p_inter.c:657-658): remove the corpse from
+    // its friend/enemy class thread -- health is now <= 0, so the
+    // `P_UpdateThinker` classification drops it to th_misc. MBF-tier
+    // only; a no-op for untracked mobjs.
+    if crate::doom::compat::queries::mbf_friends()
+    {
+        crate::doom::p_enemy::friends::mbf_rethread(target);
+    }
+
     if !source.is_null() && !(*source).player.is_null()
     {
         let source_player = (*source).player as *mut PlayerT;
-        if(*target).flags & MF_COUNTKILL != 0 { (*source_player).killcount += 1; }
+        // killough 7/20/98 (mbf p_inter.c:662-664): don't count friends
+        // -- count only count-kill AND not-friend. MF_FRIEND is never
+        // set below the MBF tier, so this is the vanilla check there.
+        if (*target).flags & MF_COUNTKILL != 0 && (*target).flags & MF_FRIEND == 0
+        {
+            (*source_player).killcount += 1;
+        }
         if !(*target).player.is_null()
         {
             let target_player = (*target).player as *mut PlayerT;
@@ -79,7 +95,12 @@ pub unsafe extern "C" fn P_KillMobj(source: *mut mobj_t, target: *mut mobj_t)
             (*source_player).frags[idx] += 1;
         }
     }
-    else if netgame == 0 && (*target).flags & MF_COUNTKILL != 0 { players[0].killcount += 1; }
+    else if netgame == 0
+        && (*target).flags & MF_COUNTKILL != 0
+        && (*target).flags & MF_FRIEND == 0
+    {
+        players[0].killcount += 1;
+    }
 
     if !(*target).player.is_null()
     {
@@ -253,9 +274,31 @@ pub unsafe extern "C" fn P_DamageMobj(
     }
 
     let info = (*target).info as *mut MobjInfo;
-    if P_Random_class(PrClass::PainChance) < (*info).painchance && ((*target).flags & MF_SKULLFLY) == 0
+
+    // killough 9/7/98 (mbf p_inter.c:853-874): keep track of targets so
+    // that friends can help friends -- MBF-tier only, draw-free. If the
+    // target is a player, point its mobj target at the source (so a
+    // friend can tell who is hurting the player); if its health fell
+    // under 50%, move it to the front of its class thread (alert
+    // friends of danger).
+    if mbf_friends()
     {
-        (*target).flags |= MF_JUSTHIT;
+        if !player.is_null() { (*target).target = source; }
+        if (*target).health * 2 < (*info).spawnhealth
+        {
+            crate::doom::p_enemy::friends::mbf_thread_move_to_front(target);
+        }
+    }
+
+    let justhit = P_Random_class(PrClass::PainChance) < (*info).painchance
+        && ((*target).flags & MF_SKULLFLY) == 0;
+    if justhit
+    {
+        // Vanilla sets MF_JUSTHIT together with the pain state; MBF
+        // defers the flag write to the tail guard (`mbf p_inter.c:876-878,
+        // 908-911`). Both shapes land: the vanilla write runs below the
+        // MBF tier, the guard at the tail runs at it.
+        if !mbf_friends() { (*target).flags |= MF_JUSTHIT; }
         P_SetMobjState(target, (*info).painstate);
     }
 
@@ -266,11 +309,57 @@ pub unsafe extern "C" fn P_DamageMobj(
         && source != target
         && (*source).mobjtype != MT_VILE
     {
-        (*target).target = source;
-        (*target).threshold = BASETHRESHOLD;
-        let state_ptr = (*target).state as *mut State;
-        let spawnstate_ptr = &info::states[(*info).spawnstate as usize] as *const State;
-        if std::ptr::eq(state_ptr, spawnstate_ptr) && (*info).seestate != S_NULL { P_SetMobjState(target, (*info).seestate); }
+        // killough 9/9/98 (mbf p_inter.c:884-887): MBF adds the
+        // infighting gate -- fight back across the friend/enemy divide,
+        // or when the monster_infighting knob allows it. The reference's
+        // `|| demo_version < 203` third arm makes the gate all-true
+        // below the MBF tier.
+        let infight_ok = if mbf_friends()
+        {
+            ((*source).flags ^ (*target).flags) & MF_FRIEND != 0
+                || infighting_style() == InfightStyle::Vanilla
+        }
+        else { true };
+
+        if infight_ok
+        {
+            // killough 2/15/98, 9/9/98 (mbf p_inter.c:891-899): remember
+            // the last enemy -- at 203, when the remembered one is gone
+            // or same-friendliness AND the current target differs from
+            // the source.
+            if mbf_friends()
+            {
+                let lastenemy = crate::doom::p_enemy::friends::mbf_lastenemy(target);
+                if lastenemy.is_null()
+                    || (*lastenemy).health <= 0
+                    || ((((*target).flags ^ (*lastenemy).flags) & MF_FRIEND) == 0
+                        && (*target).target != source)
+                {
+                    crate::doom::p_enemy::friends::mbf_set_lastenemy(target, (*target).target);
+                }
+            }
+            (*target).target = source;
+            (*target).threshold = BASETHRESHOLD;
+            let state_ptr = (*target).state as *mut State;
+            let spawnstate_ptr = &info::states[(*info).spawnstate as usize] as *const State;
+            if std::ptr::eq(state_ptr, spawnstate_ptr) && (*info).seestate != S_NULL
+            {
+                P_SetMobjState(target, (*info).seestate);
+            }
+        }
+    }
+
+    // killough 11/98 (mbf p_inter.c:908-911): don't attack a friend,
+    // unless hit by that friend. The guard's friend term is all-true
+    // below the MBF tier -- where the vanilla unconditional write above
+    // already ran -- so the MBF arm is the only one that reaches this.
+    if justhit
+        && mbf_friends()
+        && ((*target).target == source
+            || (*target).target.is_null()
+            || (((*target).flags & (*(*target).target).flags & MF_FRIEND) == 0))
+    {
+        (*target).flags |= MF_JUSTHIT;
     }
 }
 

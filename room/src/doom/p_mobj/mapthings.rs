@@ -13,8 +13,7 @@ use crate::doom::g_game::{
     G_PlayerReborn,
 };
 use crate::doom::hu_stuff::HU_Start;
-use crate::doom::info::{self, *};
-use crate::doom::m_fixed::FRACBITS;
+use crate::doom::info::{self, *};use crate::doom::m_fixed::FRACBITS;
 use crate::doom::m_random::{P_Random_class, PrClass};
 use crate::doom::p_pspr::P_SetupPsprites;
 use crate::doom::p_setup::{deathmatch_p, deathmatchstarts, playerstarts};
@@ -28,7 +27,9 @@ use crate::i_error;
 /// writing directly to the deathmatch-starts array.
 type SetupMapThing = crate::doom::p_setup::mapthing_t;
 
-use super::consts::{MTF_AMBUSH, ONCEILINGZ, ONFLOORZ, PST_LIVE, PST_REBORN, VIEWHEIGHT};
+use super::consts::{
+    MTF_AMBUSH, MTF_FRIEND, MTF_RESERVED, ONCEILINGZ, ONFLOORZ, PST_LIVE, PST_REBORN, VIEWHEIGHT,
+};
 use super::dtmc::{mapthing_angle_quantize, spawn_skill_bit};
 use super::spawn::spawn_mobj;
 
@@ -184,6 +185,18 @@ pub unsafe extern "C" fn spawn_map_thing(mthing: *mut mapthing_t)
 
     if mthing.r#type as c_int <= 0 { return; }
 
+    // killough 11/98 (mbf p_mobj.c:943-953): clear the mapthing option
+    // bits Doom does not use when the editor marked the thing reserved
+    // -- at demo version 203 only (the `demo_compatibility` disjunct of
+    // the reference gate is Boom's flag, false for every Boom-format
+    // demo, so this tree's Boom arm is untouched). The MBF option bits
+    // (MTF_FRIEND 128, MTF_RESERVED 256, ...) live above the vanilla
+    // mask of EASY|NORMAL|HARD|AMBUSH|NOTSINGLE (0x1f).
+    if crate::doom::compat::queries::mbf_friends() && mthing.options as c_int & MTF_RESERVED != 0
+    {
+        mthing.options &= 0x1f;
+    }
+
     if mthing.r#type as c_int <= 4
     {
         let ps = std::ptr::addr_of_mut!(playerstarts[0]) as *mut mapthing_t;
@@ -232,7 +245,26 @@ pub unsafe extern "C" fn spawn_map_thing(mthing: *mut mapthing_t)
     (*mobj).spawnpoint = *mthing;
 
     if(*mobj).tics > 0 { (*mobj).tics = 1 + (P_Random_class(PrClass::SpawnThing) % (*mobj).tics); }
-    if(*mobj).flags & MF_COUNTKILL != 0 { totalkills += 1; }
+
+    // killough 10/98 (mbf p_mobj.c:1066-1072): an MTF_FRIEND mapthing
+    // makes its thing friendly at demo version 203+ -- flag transfer,
+    // then the explicit `P_UpdateThinker` re-thread. Below the MBF tier
+    // the mapthing bit is editor-only data the reference never reads
+    // (< 203 demos gate it off), and the transfer is dead.
+    if (*mobj).flags & MF_FRIEND == 0
+        && mthing.options as c_int & MTF_FRIEND != 0
+        && crate::doom::compat::queries::mbf_friends()
+    {
+        (*mobj).flags |= MF_FRIEND;
+        crate::doom::p_enemy::friends::mbf_rethread(mobj);
+    }
+
+    // killough 7/20/98 (mbf p_mobj.c:1074-1076): exclude friends from
+    // the intermission kill total -- count only when the thing agrees
+    // with MF_COUNTKILL across the MF_FRIEND|MF_COUNTKILL bits, i.e.
+    // count-kill set AND friend clear. Below the MBF tier MF_FRIEND is
+    // never set, so this is exactly the vanilla `COUNTKILL` check.
+    if ((*mobj).flags ^ MF_COUNTKILL) & (MF_FRIEND | MF_COUNTKILL) == 0 { totalkills += 1; }
     if(*mobj).flags & MF_COUNTITEM != 0 { totalitems += 1; }
 
     (*mobj).angle = mapthing_angle_quantize(mthing.angle as u32);

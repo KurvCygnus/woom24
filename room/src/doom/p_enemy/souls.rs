@@ -10,7 +10,7 @@ use std::os::raw::c_int;
 use std::os::raw::c_uint;
 
 use crate::doom::compat::queries::{pain_skulls, skull_wall};
-use crate::doom::info::{mobjinfo, MF_SKULLFLY, MobjInfo, MT_SKULL};
+use crate::doom::info::{mobjinfo, MF_FRIEND, MF_SKULLFLY, MobjInfo, MT_SKULL};
 use crate::doom::m_fixed::{fixed_t, FixedMul, FRACUNIT};
 use crate::doom::p_inter::P_DamageMobj;
 use crate::doom::p_map::P_TryMove;
@@ -112,12 +112,24 @@ pub unsafe extern "C" fn action_pain_shoot_skull(actor: *mut mobj_t, angle: angl
             P_DamageMobj(newmobj, actor, actor, 10000 as c_int);
             return;
         }
+        // killough 7/20/98 - 8/29/98 (mbf p_enemy.c:1954-1958): PEs shoot
+        // lost souls with the same friendliness -- flag transfer, then
+        // the `P_UpdateThinker` re-thread. The expression reduces to
+        // `flags` below the MBF tier; the re-thread call is the MBF arm.
+        (*newmobj).flags =
+            ((*newmobj).flags & !MF_FRIEND) | ((*actor).flags & MF_FRIEND);
+        crate::doom::p_enemy::friends::mbf_rethread(newmobj);
         (*newmobj).target = (*actor).target;
         action_skull_attack(newmobj);
     }
     else
     {
         let newmobj: *mut mobj_t = P_SpawnMobj(x, y, z, MT_SKULL);
+        // killough 7/20/98 - 8/29/98 (mbf p_enemy.c:1954-1958): the same
+        // friendliness transfer + re-thread ahead of the launch probe.
+        (*newmobj).flags =
+            ((*newmobj).flags & !MF_FRIEND) | ((*actor).flags & MF_FRIEND);
+        crate::doom::p_enemy::friends::mbf_rethread(newmobj);
         if P_TryMove(newmobj as *mut CffiMobj, (*newmobj).x, (*newmobj).y) == 0
         {
             P_DamageMobj(newmobj, actor, actor, 10000 as c_int);

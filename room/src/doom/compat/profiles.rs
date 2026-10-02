@@ -96,6 +96,11 @@ pub fn profile(c: Complevel) -> &'static [Feature]
                 Feature::MbfDogs,
                 Feature::MbfDogJump,
                 Feature::MbfAiOptions,
+                //* F2-M4-T4: the friend/enemy infrastructure -- MF_FRIEND /
+                //* MTF_FRIEND lifecycle, the friend/enemy class threads,
+                //* and the MBF target search (`p_enemy/friends.rs` plus
+                //* the chase-side consumers).
+                Feature::MbfFriends,
             ],
     }
 }

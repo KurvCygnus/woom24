@@ -35,6 +35,15 @@ pub(super) const MELEERANGE: c_int = 64 * FRACUNIT;
 
 /// Thing-flag option bit: the thing was placed in ambush mode in the map editor.
 pub(super) const MTF_AMBUSH: c_int = 8;
+/// Thing-flag option bit: the thing spawns friendly (killough 10/98,
+/// `mbf doomdef.h:143`). Consumed at the MBF tier only (`mbf
+/// p_mobj.c:1066-1072`); vanilla/Boom WAD bits are untouched.
+pub(super) const MTF_FRIEND: c_int = 128;
+/// Thing-flag option bit: reserved under the MBF scheme (`mbf
+/// doomdef.h:144` `MTF_RESERVED`). When set on an MBF demo's mapthing,
+/// the whole option word is masked down to the vanilla bits (`mbf
+/// p_mobj.c:951-953`).
+pub(super) const MTF_RESERVED: c_int = 256;
 
 /// Player state: alive and playing.
 pub(super) const PST_LIVE: c_int = 0;

@@ -60,6 +60,36 @@
 //! an explicit follow-up (rides F3 planning); when it lands, the
 //! capability activates behind the existing query seam.
 //!   around it IS wired (`p_user/view.rs`).
+//!
+//! ## MBF structural windows (F2-M4-T4)
+//!
+//! Four MBF AI structures need Boom-era engine state this tree does not
+//! model (the same families as the Boom windows above); the T4 branches
+//! land with these sub-arms deferred, and each desyncs only an MBF demo
+//! whose knob/comp bits activate the missing arm:
+//!
+//! * `P_IsUnderDamage` (crusher-press sensing, `mbf p_enemy.c:287-297`)
+//!   walks the msecnode `touching_sectorlist` -- the same missing
+//!   infrastructure as `Feature::BoomSectorCheck`'s window. The stub
+//!   answers "not under damage" (`0`), so `monster_avoid_hazards`'
+//!   escape arm and the `pr_avoidcrush` draw stay unreached until the
+//!   msecnode port lands; the branch site + RNG consumer are wired.
+//! * `P_IsOnLift`'s active-lift short-circuit (`sec->floordata &&
+//!   T_PlatRaise`, `mbf p_enemy.c:256-258`) needs Boom's sector thinker
+//!   split -- the `BoomSectorActive` window. The ported half (the
+//!   lift-special tag scan, `:260-272`) carries the arm in practice:
+//!   an activating lift line always carries the sector's tag.
+//! * `monster_friction`'s move-factor (`P_GetMoveFactor`/`P_GetFriction`,
+//!   `mbf p_map.c:173-200`) reads Boom's sector `friction`/`movefactor`
+//!   state -- the `T_Friction` window above. The stub answers the
+//!   originals, making the MBF ice/sludge branches provably no-ops
+//!   until the friction subsystem lands.
+//! * `P_SetTarget`'s reference counts (`mbf p_tick.c:181-187`) delay an
+//!   mobj's free while thinkers still point at it (the zombie-lifetime
+//!   machinery). The pointer writes are ported, the refcounts are not:
+//!   a removed mobj's target pointers are NULLED at removal instead
+//!   (`mbf p_mobj.c:763-768`), which closes the dangling read this
+//!   tree's eager free would otherwise open.
 
 pub mod complevel;
 pub mod demo;
@@ -175,6 +205,7 @@ mod tests
                 Feature::MbfDogs,
                 Feature::MbfDogJump,
                 Feature::MbfAiOptions,
+                Feature::MbfFriends,
             ] as &[Feature]
         );
         // Every capability is answered by exactly one tier: a capability

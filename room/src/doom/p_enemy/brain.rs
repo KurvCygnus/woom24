@@ -12,7 +12,8 @@ use std::os::raw::c_uint;
 
 use crate::doom::g_game::{gameskill, G_ExitLevel};
 use crate::doom::info::{
-    MT_BOSSTARGET, MT_ROCKET, MT_SPAWNFIRE, MT_SPAWNSHOT, MobjInfo, State, S_BRAINEXPLODE1,
+    MF_FRIEND, MT_BOSSTARGET, MT_ROCKET, MT_SPAWNFIRE, MT_SPAWNSHOT, MobjInfo, State,
+    S_BRAINEXPLODE1,
 };
 use crate::doom::m_fixed::{fixed_t, FRACUNIT};
 use crate::doom::m_random::{P_Random_class, PrClass};
@@ -186,6 +187,15 @@ pub unsafe extern "C" fn action_brain_spit(mo: *mut mobj_t)
     (*newmobj).reactiontime = ((*targ).y as c_int - (*mo).y as c_int) /
         (*newmobj).momy as c_int /
         (*((*newmobj).state as *mut State)).tics;
+    // killough 7/18/98 - 8/29/98 (mbf p_enemy.c:2375-2378): brain
+    // friendliness is transferred to the spawner shot (the cube carries
+    // it to `A_SpawnFly`'s spawned monster), then the explicit
+    // `P_UpdateThinker` re-thread -- a non-killable shot classifies
+    // th_misc, so the call is a thread no-op here; the flag transfer is
+    // the observable half. Reduces to the vanilla shape below the MBF
+    // tier.
+    (*newmobj).flags = ((*newmobj).flags & !MF_FRIEND) | ((*mo).flags & MF_FRIEND);
+    crate::doom::p_enemy::friends::mbf_rethread(newmobj);
     S_StartSound(std::ptr::null_mut::<c_void>(), Sfx::Bospit as c_int);
 }
 
@@ -228,6 +238,13 @@ pub unsafe extern "C" fn action_spawn_fly(mo: *mut mobj_t)
     let r: c_int = P_Random_class(PrClass::SpawnFly);
     let type_0: mobjtype_t = spawn_fly_pick(r);
     let newmobj: *mut mobj_t = P_SpawnMobj((*targ).x, (*targ).y, (*targ).z, type_0);
+    // killough 7/18/98 - 8/29/98 (mbf p_enemy.c:2397-2400 in the
+    // reference's A_SpawnFly): brain friendliness is transferred from
+    // the cube to the spawned monster, then the `P_UpdateThinker`
+    // re-thread by the monster's new classification. Reduces to the
+    // vanilla shape below the MBF tier.
+    (*newmobj).flags = ((*newmobj).flags & !MF_FRIEND) | ((*mo).flags & MF_FRIEND);
+    crate::doom::p_enemy::friends::mbf_rethread(newmobj);
     if look_for_players(newmobj, crate::types::Boolean::TRUE).is_truthy()
     {
         P_SetMobjState(

@@ -192,6 +192,15 @@ pub unsafe extern "C" fn nightmare_respawn(mobj: *mut mobj_t)
     (*mo).spawnpoint = mobj.spawnpoint;
     (*mo).angle = mapthing_angle_quantize(mthing.angle as u32);
     if mthing.options & MTF_AMBUSH as i16 != 0 { (*mo).flags |= MF_AMBUSH; }
+    // killough 11/98 (mbf p_mobj.c:588-589): transfer friendliness from
+    // the deceased. MBF-tier only. The reference does NOT rethread here
+    // -- the respawned friend stays classified by its spawn-time flags
+    // (an MBF quirk: the flag transfer happens after `P_AddThinker`'s
+    // `P_UpdateThinker` classification), and the port preserves that.
+    if crate::doom::compat::queries::mbf_friends()
+    {
+        (*mo).flags = ((*mo).flags & !MF_FRIEND) | (mobj.flags & MF_FRIEND);
+    }
     (*mo).reactiontime = 18;
     remove_mobj(mobj as *mut mobj_t);
 }
@@ -244,6 +253,27 @@ pub unsafe extern "C" fn remove_mobj(mobj: *mut mobj_t)
 
     P_UnsetThingPosition(mobj as *mut mobj_t as *mut crate::doom::c_ffi::mobj_t);
     S_StopSound(mobj as *mut mobj_t as *mut MobjStub);
+
+    // killough 11/98 (mbf p_mobj.c:755-768): remove any references to
+    // other mobjs at demo version 203+. The reference routes the writes
+    // through `P_SetTarget` (its refcounts defer the free while
+    // thinkers still point here); this tree frees eagerly, so the port
+    // keeps the NULL writes -- they close the dangling read the eager
+    // free would otherwise open. MBF-tier only (old demos leave the
+    // fields alone).
+    if crate::doom::compat::queries::mbf_friends()
+    {
+        crate::doom::p_enemy::friends::mbf_set_lastenemy(mobj as *mut mobj_t, std::ptr::null_mut());
+        mobj.target = std::ptr::null_mut();
+        mobj.tracer = std::ptr::null_mut();
+    }
+
+    // F2-M4-T4: the class-thread unlink half of `P_RemoveThinker` (`mbf
+    // p_tick.c:165-167`) -- drop the side-car record and leave the
+    // friend/enemy threads. Runs before the lazy thinker removal so no
+    // walker can reach the dying mobj through its thread.
+    crate::doom::p_enemy::friends::mbf_detach_mobj(mobj as *mut mobj_t);
+
     P_RemoveThinker(&mut mobj.thinker as *mut thinker_t);
 }
 
