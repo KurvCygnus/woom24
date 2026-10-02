@@ -95,6 +95,30 @@ pub static mut felldown: bool = false;
 #[no_mangle]
 pub static mut ceilingline: *mut line_t = ptr::null_mut();
 
+/// killough 8/1/98 (`mbf p_map.c:74-76`): the linedef that last set
+/// `tmfloorz`. Read only by `try_move`'s MBF `tmunstuck` escape arm
+/// (`mbf p_map.c:724-726`); reset with the other scratchpad line
+/// records by `check_position` (`mbf p_map.c:645`).
+#[no_mangle]
+pub static mut floorline: *mut line_t = ptr::null_mut();
+
+/// killough 8/1/98 (`mbf p_map.c:74-76`): the linedef that BLOCKED (or
+/// last narrowed the opening for) the move. Written at every tier -- at
+/// Vanilla/Boom it only re-splits the door-stuck tail's `good != 0`
+/// answer into bits, which that tail never reads -- and read by
+/// MBF's `pr_opendoor` classification (`good & 1`, `mbf
+/// p_enemy.c:412`). Reset by `check_position` (`mbf p_map.c:645`).
+#[no_mangle]
+pub static mut blockline: *mut line_t = ptr::null_mut();
+
+/// killough 8/1/98 (`mbf p_map.c:78`, set `:647-650`): whether the
+/// current position check may escape a sticky situation -- the mover is
+/// a player's own mobj (not a voodoo doll) AND the tier carries MBF's
+/// `demo_version >= 203` engine fixes. Always false below Mbf, so every
+/// `tmunstuck &&` arm reduces to the vanilla unconditional block there.
+#[no_mangle]
+pub static mut tmunstuck: bool = false;
+
 /// Array of special linedefs crossed during the current move attempt.
 ///
 /// Filled by `pit_check_line`; processed by `try_move` once the move

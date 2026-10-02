@@ -3,7 +3,7 @@
 //! and the three-trace `slide_move` resolver -- bit-exact with the slide
 //! half of `vendor/doomgeneric/p_map.c`.
 
-use std::ffi::{c_int, c_uint};
+use std::ffi::{c_int, c_uint, c_void};
 use std::ptr;
 
 use crate::doom::c_ffi::{intercept_t, line_t, mobj_t, LinedefFlag};
@@ -13,7 +13,9 @@ use crate::doom::p_maputl::{
     P_PointOnLineSide, PT_ADDLINES,
 };
 use crate::doom::r_main::R_PointToAngle2;
-use crate::doom::tables::{finecosine, finesine, ANG180, ANGLETOFINESHIFT};
+use crate::doom::s_sound::S_StartSound;
+use crate::doom::sounds::Sfx;
+use crate::doom::tables::{finecosine, finesine, ANG180, ANG45, ANG90, ANGLETOFINESHIFT};
 use crate::i_error;
 
 use super::consts::{ST_HORIZONTAL, ST_VERTICAL};
@@ -64,6 +66,20 @@ pub static mut tmxmove: fixed_t = 0;
 #[no_mangle]
 pub static mut tmymove: fixed_t = 0;
 
+/// `ORIG_FRICTION` (`mbf doomdef.h:286`): the vanilla friction value;
+/// the icy-floor test branches on deviations from it.
+const ORIG_FRICTION: c_int = 0xE800;
+
+/// Boom's `P_GetFriction` (killough 8/28/98, `boom p_map.c:135-175`,
+/// `mbf p_map.c:135-200`) -- WINDOWED STUB (compat/mod.rs, the
+/// `T_Friction` window): the reference derives the sector friction from
+/// Boom's `sector_t.friction`/flat-translation state, which this tree
+/// does not model. The stub answers the original value, so `icyfloor`
+/// in [`hit_slide_line`] is provably false and every icy arm is
+/// unreached until the friction subsystem lands (the same posture as
+/// the chase-side `get_move_factor` stub, p_enemy/chase.rs).
+fn get_friction(_mo: *mut mobj_t) -> c_int { ORIG_FRICTION }
+
 /// Project the current `(tmxmove, tmymove)` velocity onto linedef `ld`.
 ///
 /// Computes the component of the velocity vector that runs parallel to the
@@ -71,13 +87,28 @@ pub static mut tmymove: fixed_t = 0;
 /// Handles horizontal and vertical walls as fast special cases; uses
 /// trigonometry for diagonal walls.
 ///
+/// The MBF/Boom icy floor (F2-M4-T5, `mbf p_map.c:984-1042`): when the
+/// mover stands on ice, a steep approach BOUNCES (momentum halved,
+/// reflected / absorbed) instead of sliding, and `sfx_oof` plays. The
+/// version dispatch is the T5 threshold itself -- at 203 the bounce
+/// requires a momentum above `4*FRACUNIT` (killough 10/98: only bounce
+/// if hit hard), Boom's arm is the compatibility byte. Every icy arm is
+/// gated on the friction reads (`variable_friction` option byte +
+/// `P_GetFriction > ORIG_FRICTION`), whose stubs answer "not icy"
+/// (the `T_Friction` window) -- provably unreached until it closes;
+/// the non-icy paths are the frozen vanilla lines.
+///
 /// ## Technical Details
 ///
 /// The finetable indexing is exact-trig load-bearing: the wall angle
 /// (flipped by `ANG180` on the back side) and the `deltaangle` fixup
 /// (`> ANG180 -> += ANG180`) feed `finecosine`/`finesine` lookups whose
 /// exact index decides the projected momentum the next tic -- a one-ulp
-/// difference in either index is a movement desync.
+/// difference in either index is a movement desync. The icy arms index
+/// the REFLECTED move angle instead; both write `(tmxmove, tmymove)`
+/// and the else-arm keeps the wrap-before-shift order of the frozen
+/// body (the mbf reference computes the icy test on the UNwrapped
+/// delta).
 ///
 /// ## On Calling
 ///
@@ -95,28 +126,90 @@ pub static mut tmymove: fixed_t = 0;
 pub unsafe extern "C" fn hit_slide_line(ld: *mut line_t)
 {
     let ld = &*ld;
+
+    // phares, killough 10/98 (mbf p_map.c:998-1009): only bounce if hit
+    // hard (prevents wobbling) -- the threshold dispatch. Below the MBF
+    // tier Boom's arm reads the demo header's compatibility byte; at
+    // Vanilla no options latch exists, so `variable_friction` is false
+    // and the whole predicate is data-dead there (matching the
+    // reference tiers, where the ice requires the option byte too).
+    let variable_friction = crate::doom::compat::demo::boom_options()
+        .map(|o| o.variable_friction != 0)
+        .unwrap_or(false);
+    let threshold_ok = if crate::doom::compat::queries::mbf_engine_fixes()
+    {
+        P_AproxDistance(tmxmove, tmymove) > 4 * FRACUNIT
+    }
+    else
+    {
+        !crate::doom::compat::demo::boom_bug_compat()
+    };
+    let icyfloor = threshold_ok
+        && variable_friction
+        && (*slidemo).z <= (*slidemo).floorz
+        && get_friction(slidemo) > ORIG_FRICTION;
+
     if ld.slopetype == ST_HORIZONTAL
     {
-        tmymove = 0;
+        if icyfloor && tmymove.abs() > tmxmove.abs()
+        {
+            S_StartSound(slidemo as *mut c_void, Sfx::Oof as c_int); // oooff!
+            tmxmove /= 2; // absorb half the momentum
+            tmymove = -tmymove / 2;
+        }
+        else
+        {
+            tmymove = 0; // no more movement in the Y direction
+        }
         return;
     }
     if ld.slopetype == ST_VERTICAL
     {
-        tmxmove = 0;
+        if icyfloor && tmxmove.abs() > tmymove.abs()
+        {
+            S_StartSound(slidemo as *mut c_void, Sfx::Oof as c_int); // oooff!
+            tmxmove = -tmxmove / 2; // absorb half the momentum
+            tmymove /= 2;
+        }
+        else
+        {
+            tmxmove = 0; // no more movement in the X direction
+        }
         return;
     }
+
+    // The wall is angled: bounce if the angle of approach is within
+    // 45 degrees of head-on (phares), slide along it otherwise.
     let side = P_PointOnLineSide((*slidemo).x, (*slidemo).y, ld as *const _ as *mut _);
     let mut lineangle = R_PointToAngle2(0, 0, ld.dx, ld.dy);
     if side == 1 { lineangle = lineangle.wrapping_add(ANG180); }
-    let moveangle = R_PointToAngle2(0, 0, tmxmove, tmymove);
+    let mut moveangle = R_PointToAngle2(0, 0, tmxmove, tmymove);
+    // killough 3/2/98 (mbf p_map.c:1083-1086): the `moveangle += 10`
+    // rounding-error guard is a `!demo_compatibility` arm -- a
+    // Boom-era live delta this tree does NOT carry (a Boom-fidelity
+    // gap, ledgered at F2-M4-T5; landing it would move the Boom-tier
+    // finetable indices and is its own review).
     let mut deltaangle = moveangle.wrapping_sub(lineangle);
-    if deltaangle > ANG180 { deltaangle = deltaangle.wrapping_add(ANG180); }
-    let lineangle = (lineangle >> ANGLETOFINESHIFT) as usize;
-    let deltaangle = (deltaangle >> ANGLETOFINESHIFT) as usize;
-    let movelen = P_AproxDistance(tmxmove, tmymove);
-    let newlen = FixedMul(movelen, *finecosine.0.add(deltaangle));
-    tmxmove = FixedMul(newlen, *finecosine.0.add(lineangle));
-    tmymove = FixedMul(newlen, finesine[lineangle]);
+    let mut movelen = P_AproxDistance(tmxmove, tmymove);
+
+    if icyfloor && deltaangle > ANG45 && deltaangle < ANG90 + ANG45
+    {
+        S_StartSound(slidemo as *mut c_void, Sfx::Oof as c_int); // oooff!
+        moveangle = lineangle.wrapping_sub(deltaangle);
+        movelen /= 2; // absorb
+        let fine = (moveangle >> ANGLETOFINESHIFT) as usize;
+        tmxmove = FixedMul(movelen, *finecosine.0.add(fine));
+        tmymove = FixedMul(movelen, finesine[fine]);
+    }
+    else
+    {
+        if deltaangle > ANG180 { deltaangle = deltaangle.wrapping_add(ANG180); }
+        let lineangle = (lineangle >> ANGLETOFINESHIFT) as usize;
+        let deltaangle = (deltaangle >> ANGLETOFINESHIFT) as usize;
+        let newlen = FixedMul(movelen, *finecosine.0.add(deltaangle));
+        tmxmove = FixedMul(newlen, *finecosine.0.add(lineangle));
+        tmymove = FixedMul(newlen, finesine[lineangle]);
+    }
 }
 
 /// Path-traversal callback that finds blocking walls for slide movement.

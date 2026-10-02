@@ -57,7 +57,7 @@ use super::profiles::profile;
 //*   god_mode       -> comp_god       (8)  mbf p_inter.c:803, p_spec.c:2106
 //*   floor_clamp    -> comp_floors   (10)  mbf p_floor.c:109, 132, 152, 851;
 //*                                          p_plats.c:138, p_map.c:1792
-//*   door_stuck     -> comp_doorstuck(13)  mbf p_enemy.c:416
+//*   door_stuck     -> comp_doorstuck(13)  mbf p_enemy.c:416   [T5-rewired]
 //*   stairs         -> comp_stairs   (16)  mbf p_floor.c:810
 //*   zero_tags      -> comp_zerotags (18)  mbf p_spec.c:863
 //*
@@ -75,9 +75,14 @@ use super::profiles::profile;
 //* (gate_b is unconditionally true there: the profile carries the Boom
 //* feature and the MBF codec latches bug-compat false, so the
 //* comp arm could never decide). Any future row wired through this
-//* table (the eight byte-keyed ones: the p_spec/p_floor/p_doors set,
-//* plus `door_stuck`'s `pr_opendoor` rewrite) must use the same
-//* dispatch shape.
+//* table (the eight byte-keyed ones: the p_spec/p_floor/p_doors set)
+//* must use the same dispatch shape.
+//*
+//* T5 rewired `door_stuck` with the same dispatch (the `MbfDoorStuck`
+//* capability): at Mbf the comp_doorstuck bit selects between the
+//* `pr_opendoor` coin (bit 0 -- `mbf p_enemy.c:416-417`) and the
+//* bare-`good` vanilla answer (bit 1); the consumer additionally reads
+//* `mbf_door_stuck` to pick the coin.
 
 /// Whether capability `f` is enabled at the live tier.
 pub fn enabled(f: Feature) -> bool { profile(crate::doom::compat::complevel::live_complevel()).contains(&f) }
@@ -221,9 +226,36 @@ pub fn god_mode() -> bool { gate_b(Feature::BoomGodMode) }
 pub fn floor_clamp() -> bool { enabled(Feature::BoomFloorClamp) }
 
 /// Whether a monster blocked by a usable door special may open it and
-/// retry (the 3-of-4 `pr_trywalk` draw). Vanilla: the bare `good` flag,
-/// no draw. Boom, compat=0: `boom p_enemy.c:271`.
-pub fn door_stuck() -> bool { gate_b(Feature::BoomDoorStuck) }
+/// retry -- the DRAW arm of `P_Move`'s spechit tail. Vanilla: the bare
+/// `good` flag, no draw. Boom, compat=0: the 3-of-4 `pr_trywalk` draw
+/// (`boom p_enemy.c:271`). MBF (F2-M4-T5, the F1 dispatch shape):
+/// `comp[comp_doorstuck]` selects -- bit set restores the bare-`good`
+/// vanilla answer, the MBF default (0) runs the `pr_opendoor` coin
+/// (`mbf p_enemy.c:416-417`; handoff row
+/// `door_stuck -> comp_doorstuck (13)`). The consumer reads
+/// [`mbf_door_stuck`] to know WHICH coin to draw.
+pub fn door_stuck() -> bool
+{
+    if enabled(Feature::MbfDoorStuck) { !mbf_comp(COMP_DOORSTUCK) } else { gate_b(Feature::BoomDoorStuck) }
+}
+
+/// Whether the live door-stuck tail draws MBF's `pr_opendoor` coin
+/// instead of Boom's `pr_trywalk` (`mbf p_enemy.c:408-417` vs `boom
+/// p_enemy.c:271`): the tier gate behind `door_stuck`'s MBF arm. Only
+/// true at a tier carrying [`Feature::MbfDoorStuck`]; the caller
+/// reaches it only after [`door_stuck`] answered true, so the
+/// comp_doorstuck bit is 0 and the coin always draws there.
+pub fn mbf_door_stuck() -> bool { enabled(Feature::MbfDoorStuck) }
+
+/// Whether the unconditional MBF-tier engine fixes are live
+/// (F2-M4-T5): the archvile fog y-coordinate fix (`mbf
+/// p_enemy.c:1713-1716`), the player unstick (`tmunstuck`, `mbf
+/// p_map.c:647-650` plus its three escape arms), the split large-move
+/// `P_TryMove` (`mbf p_mobj.c:181`) and the icy-slide proximity
+/// threshold (`mbf p_map.c:1000-1010`). Vanilla/Boom: false -- every
+/// site keeps the vanilla/Boom arm byte-identically (the goldens are
+/// the proof).
+pub fn mbf_engine_fixes() -> bool { enabled(Feature::MbfEngineFixes) }
 
 /// Whether stair builders increment the step height only for started
 /// steps. Vanilla: increment before the busy check (a skipped step
@@ -288,6 +320,7 @@ const COMP_PAIN: usize = 3;
 const COMP_SKULL: usize = 4;
 const COMP_FALLOFF: usize = 9;
 const COMP_PURSUIT: usize = 12;
+const COMP_DOORSTUCK: usize = 13;
 const COMP_STAYLIFT: usize = 14;
 
 /// Gate-C arm: the capability is enabled at the tier AND the MBF demo's
@@ -479,6 +512,8 @@ mod tests
                 ("things_fall_off_ledges", things_fall_off_ledges),
                 ("monster_pursuit", monster_pursuit),
                 ("monsters_stay_on_lifts", monsters_stay_on_lifts),
+                ("mbf_door_stuck", mbf_door_stuck),
+                ("mbf_engine_fixes", mbf_engine_fixes),
             ];
 
         // Vanilla: every query answers false.
@@ -579,6 +614,15 @@ mod tests
                         // the goldens (the friend lifecycle must be a
                         // no-op at Vanilla/Boom).
                         | Feature::MbfFriends
+                        // F2-M4-T5: the unconditional engine fixes and
+                        // the door-stuck coin. `mbf_engine_fixes` is
+                        // live only in the Mbf column; `door_stuck` is
+                        // tier-dispatched (in the gate-B list above,
+                        // Boom-byte keyed below Mbf, comp-doorstuck
+                        // keyed at Mbf -- pinned by
+                        // `mbf_gate_c_queries_follow_the_latch`).
+                        | Feature::MbfEngineFixes
+                        | Feature::MbfDoorStuck
                 ),
                 "unhandled capability {cap:?}"
             );
@@ -681,6 +725,18 @@ mod tests
             vile_ghost_fix() && pain_skulls() && skull_wall(),
             "the all-zero default row restores the fix arms"
         );
+        assert!(door_stuck(), "comp_doorstuck = 0 runs the pr_opendoor coin");
+        assert!(mbf_door_stuck(), "the Mbf coin gate follows the tier");
+        assert!(mbf_engine_fixes(), "the engine fixes follow the tier");
+
+        //* comp_doorstuck = 1 restores the bare-`good` vanilla answer
+        //* (no draw) -- `door_stuck` answers false, which the tail
+        //* reads as the short-circuit.
+        let mut comp = [0u8; 32];
+        comp[COMP_DOORSTUCK] = 1;
+        latch_mbf_demo_state(MbfDemoState { knobs: MbfKnobs::default(), comp });
+        assert!(!door_stuck(), "comp_doorstuck = 1 restores the bare-good answer");
+        assert!(mbf_door_stuck(), "the coin gate is tier-keyed, not comp-keyed");
 
         //* And below the Mbf tier the dispatch falls back to gate_b: a
         //* Boom demo, byte 1, keeps the three queries false (the

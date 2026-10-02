@@ -295,8 +295,6 @@ unsafe fn move_step_dropoff(actor: *mut mobj_t, dropoff: c_int) -> Boolean
 {
     let mut ld: *mut line_t;
 
-    let mut good: Boolean;
-
     if(*actor).movedir == DI_NODIR as c_int { return Boolean::FALSE; }
     if(*actor).movedir as c_uint >= 8 as c_uint { i_error!("Weird actor->movedir!"); }
 
@@ -376,7 +374,14 @@ unsafe fn move_step_dropoff(actor: *mut mobj_t, dropoff: c_int) -> Boolean
         }
         if numspechit == 0 { return Boolean::FALSE; }
         (*actor).movedir = DI_NODIR as c_int;
-        good = Boolean::FALSE;
+        // Boom/MBF bit classification (mbf p_enemy.c:408-411): bit 1 =
+        // the blocking line itself (`blockline`) was usable, bit 2 =
+        // some other spechit line was. Vanilla/Boom collapse the flag
+        // to a plain boolean -- only the MBF tail's XOR reads the
+        // split, and at those tiers `good != 0` is the same answer
+        // either way (`blockline` tracking is unconditional, mbf
+        // p_map.c:349).
+        let mut good: c_int = 0;
         loop
         {
             let c2rust_fresh0 = numspechit;
@@ -396,27 +401,40 @@ unsafe fn move_step_dropoff(actor: *mut mobj_t, dropoff: c_int) -> Boolean
                 actor as *mut c_void,
                 ld as *mut crate::doom::p_lights::line_t,
                 0 as c_int,
-            ) != 0 { good = Boolean::TRUE; }
+            ) != 0
+            {
+                good |= if ld == crate::doom::p_map::blockline { 1 } else { 2 };
+            }
         }
-        // Boom, compat=0: the door attempt succeeds 3-of-4 -- and the retry
-        // DRAW is pr_trywalk (boom p_enemy.c:271). Vanilla returns the bare
-        // `good` flag without drawing (the `compatibility ||` arm
-        // short-circuits first); the draw only fires when the branch is
-        // live (table D row 1 of the RNG classification).
-        //? MBF's own tail (mbf p_enemy.c:416-417: `good && (demo_version <
-        //? 203 || comp[comp_doorstuck] || (pr_opendoor >= 230) ^ (good & 1))`,
-        //? with `blockline` classification) is F2-M4-T5's `MbfDoorStuck`
-        //? rewrite; until that lands the MBF tier runs the Boom arm --
-        //? disclosed interim, no MBF demo golden exists before T6.
-        if good.is_false() { return good; }
+        if good == 0 { return Boolean::FALSE; }
+        // The draw arm of the spechit tail. `door_stuck()` is the F1
+        // tier dispatch: Boom, compat=0 -- the 3-of-4 `pr_trywalk`
+        // retry (boom p_enemy.c:271); MBF (the T5 `MbfDoorStuck`
+        // rewrite) -- the `pr_opendoor` coin (mbf p_enemy.c:416-417);
+        // `comp_doorstuck` set already short-circuited to the bare
+        // `good` above. Vanilla returns the bare `good` flag without
+        // drawing (the arm never fires; table D row 1 of the RNG
+        // classification).
         if crate::doom::compat::queries::door_stuck()
         {
-            return Boolean::from_raw((P_Random_class(PrClass::TryWalk) & 3 as c_int) as c_uint);
+            return if crate::doom::compat::queries::mbf_door_stuck()
+            {
+                // `good && ((pr_opendoor >= 230) ^ (good & 1))` --
+                // activating the blocking line itself (bit 1) FLIPS the
+                // threshold: a low roll wins; any other line keeps it.
+                Boolean::from_raw(
+                    (c_int::from(P_Random_class(PrClass::OpenDoor) >= 230 as c_int) ^ (good & 1))
+                        as c_uint,
+                )
+            }
+            else
+            {
+                Boolean::from_raw((P_Random_class(PrClass::TryWalk) & 3 as c_int) as c_uint)
+            };
         }
-        return good;
+        return Boolean::TRUE;
     }
-    else { (*actor).flags &= !(MF_INFLOAT as c_int); }
-    // killough 11/98 (mbf p_enemy.c:422-424): fall more slowly, under
+    else { (*actor).flags &= !(MF_INFLOAT as c_int); }    // killough 11/98 (mbf p_enemy.c:422-424): fall more slowly, under
     // gravity, when `felldown` -- at demo version 203 a monster whose
     // last try deliberately dropped off does not snap to the floor.
     // Below the MBF tier `felldown` is never set, so the snap is the

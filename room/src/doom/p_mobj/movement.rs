@@ -89,7 +89,16 @@ pub unsafe extern "C" fn xy_movement(mo: *mut mobj_t)
 
     loop
     {
-        if xmove > MAXMOVE / 2 || ymove > MAXMOVE / 2
+        // killough 8/9/98 (mbf p_mobj.c:178-183): fix bug in original
+        // Doom source -- large NEGATIVE displacements were never
+        // considered either (the Mancubus fireball through-wall bug).
+        // The negative-arm half is version-gated at 203 behind
+        // `mbf_engine_fixes()`; the positive half is the frozen
+        // vanilla/Boom line.
+        if xmove > MAXMOVE / 2
+            || ymove > MAXMOVE / 2
+            || (crate::doom::compat::queries::mbf_engine_fixes()
+                && (xmove < -MAXMOVE / 2 || ymove < -MAXMOVE / 2))
         {
             ptryx = mo.x + xmove / 2;
             ptryy = mo.y + ymove / 2;

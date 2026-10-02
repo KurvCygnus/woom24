@@ -23,7 +23,7 @@ use crate::doom::c_ffi::{
 use crate::doom::g_game::gamemap;
 use crate::doom::info::MobjInfo;
 use crate::doom::m_bbox::BBox;
-use crate::doom::m_fixed::{fixed_t, FRACUNIT};
+use crate::doom::m_fixed::{fixed_t, FixedMul, FRACUNIT};
 use crate::doom::m_random::{P_Random_class, PrClass};
 use crate::doom::p_inter::{P_DamageMobj, P_TouchSpecialThing};
 use crate::doom::p_maputl::{
@@ -42,8 +42,8 @@ use super::consts::{
 };
 use super::spechit::spechit_overrun;
 use super::state::{
-    ceilingline, felldown, floatok, numspechit, spechit, tmbbox, tmceilingz, tmdropoffz, tmflags,
-    tmfloorz, tmthing, tmx, tmy, TeleptMobj,
+    blockline, ceilingline, felldown, floorline, floatok, numspechit, spechit, tmbbox, tmceilingz,
+    tmdropoffz, tmflags, tmfloorz, tmthing, tmunstuck, tmx, tmy, TeleptMobj,
 };
 
 /// Blockmap iterator callback used by `teleport_move` to stomp any thing
@@ -196,6 +196,34 @@ pub unsafe extern "C" fn teleport_move(thing: *mut mobj_t, x: fixed_t, y: fixed_
 ///
 /// Raw `line_t` / `mobj_t` and opening-global accesses throughout; see
 /// On Calling.
+/// killough 8/1/98 (`mbf p_map.c:307-318`): whether the moving thing is
+/// NOT already intersecting `ld` at its current position -- the
+/// no-movement overlap test the `tmunstuck` escapes require (only a
+/// genuinely stuck thing may pass through a wall). The C shadows the
+/// global `tmbbox` with a local scratch array; so does the port. The
+/// bbox arms short-circuit in reference order.
+///
+/// # Safety
+///
+/// `tmthing` must be set by the position check in flight; `ld` must
+/// point into the loaded lines array.
+unsafe fn untouched(ld: *mut line_t) -> bool
+{
+    let ldr = &*ld;
+    let mut bbox = [0 as fixed_t; 4];
+    let x = (*tmthing).x;
+    let y = (*tmthing).y;
+    bbox[BBox::RIGHT] = x + (*tmthing).radius;
+    if bbox[BBox::RIGHT] <= ldr.bbox[BBox::LEFT] { return true; }
+    bbox[BBox::LEFT] = x - (*tmthing).radius;
+    if bbox[BBox::LEFT] >= ldr.bbox[BBox::RIGHT] { return true; }
+    bbox[BBox::TOP] = y + (*tmthing).radius;
+    if bbox[BBox::TOP] <= ldr.bbox[BBox::BOTTOM] { return true; }
+    bbox[BBox::BOTTOM] = y - (*tmthing).radius;
+    if bbox[BBox::BOTTOM] >= ldr.bbox[BBox::TOP] { return true; }
+    P_BoxOnLineSide(bbox.as_mut_ptr(), ld) != -1
+}
+
 #[doc(alias = "PIT_CheckLine")]
 #[export_name = "PIT_CheckLine"]
 pub unsafe extern "C" fn pit_check_line(ld: *mut line_t) -> c_uint
@@ -209,10 +237,30 @@ pub unsafe extern "C" fn pit_check_line(ld: *mut line_t) -> c_uint
         return 1;
     }
     if P_BoxOnLineSide(std::ptr::addr_of_mut!(tmbbox[0]), ld as *const _ as *mut _) != -1 { return 1; }
-    if ld.backsector.is_null() { return 0; }
+
+    // killough 7/24/98 (mbf p_map.c:346-351): remember the blocking
+    // one-sided line for the door-stuck classification -- then, at
+    // demo version 203, let a wedged-in player escape ALONG the wall:
+    // the cross product asks whether the destination pulls the thing
+    // out in the line's direction. `tmunstuck` is always false below
+    // Mbf, so the arm returns blocked exactly like the vanilla `return
+    // 0` there.
+    if ld.backsector.is_null()
+    {
+        blockline = ld as *const _ as *mut _;
+        return (tmunstuck
+            && !untouched(ld as *const _ as *mut _)
+            && FixedMul(tmx - (*tmthing).x, ld.dy) > FixedMul(tmy - (*tmthing).y, ld.dx))
+            as c_uint;
+    }
     if (*tmthing).flags & MF_MISSILE == 0
     {
-        if(ld.flags as c_int) & (LinedefFlag::BLOCKING as c_int) != 0 { return 0; }
+        if(ld.flags as c_int) & (LinedefFlag::BLOCKING as c_int) != 0
+        {
+            // killough 8/1/98 (mbf p_map.c:355-357): the same escape
+            // arm for explicitly blocking lines.
+            return (tmunstuck && !untouched(ld as *const _ as *mut _)) as c_uint;
+        }
         if (*tmthing).player.is_null()
             && (ld.flags as c_int) & (LinedefFlag::BLOCKMONSTERS as c_int) != 0
         {
@@ -224,8 +272,14 @@ pub unsafe extern "C" fn pit_check_line(ld: *mut line_t) -> c_uint
     {
         tmceilingz = opentop;
         ceilingline = ld as *const _ as *mut _;
+        blockline = ld as *const _ as *mut _;
     }
-    if openbottom > tmfloorz { tmfloorz = openbottom; }
+    if openbottom > tmfloorz
+    {
+        tmfloorz = openbottom;
+        floorline = ld as *const _ as *mut _;
+        blockline = ld as *const _ as *mut _;
+    }
     if lowfloor < tmdropoffz { tmdropoffz = lowfloor; }
     if ld.special != 0
     {
@@ -414,11 +468,23 @@ pub unsafe extern "C" fn check_position(thing: *mut mobj_t, x: fixed_t, y: fixed
     tmbbox[BBox::LEFT] = x - (*tmthing).radius;
 
     let newsubsec = R_PointInSubsector(x, y) as *mut subsector_t;
-    ceilingline = ptr::null_mut();
+    // killough 8/1/98 (mbf p_map.c:645): the sticky-escape records
+    // reset with the ceiling line each probe.
+    floorline = ptr::null_mut();
+    blockline = ptr::null_mut();
     let sec = (*newsubsec).sector as *mut sector_t;
     tmfloorz = (*sec).floorheight;
     tmdropoffz = tmfloorz;
     tmceilingz = (*sec).ceilingheight;
+
+    // killough 8/1/98 (mbf p_map.c:647-650): whether object can get
+    // out of a sticky situation -- only players (not voodoo dolls),
+    // only at demo version 203 (the `mbf_engine_fixes()` gate). Always
+    // false below Mbf, so the `tmunstuck &&` arms in `pit_check_line`
+    // and `try_move_dropoff` reduce to the vanilla block there.
+    tmunstuck = !(*thing).player.is_null()
+        && ((*((*thing).player as *mut crate::doom::d_player::PlayerT)).mo as *mut mobj_t) == thing
+        && crate::doom::compat::queries::mbf_engine_fixes();
 
     validcount = validcount.wrapping_add(1);
     numspechit = 0;
@@ -506,10 +572,23 @@ pub(crate) unsafe fn try_move_dropoff(
     if check_position(thing, x, y) == 0 { return 0; }
     if (*thing).flags & MF_NOCLIP == 0
     {
-        if tmceilingz - tmfloorz < (*thing).height { return 0; }
-        floatok = 1;
-        if(*thing).flags & MF_TELEPORT == 0 && tmceilingz - (*thing).z < (*thing).height { return 0; }
-        if(*thing).flags & MF_TELEPORT == 0 && tmfloorz - (*thing).z > 24 * FRACUNIT { return 0; }
+        // killough 8/1/98 (mbf p_map.c:714-726): possibly allow escape
+        // if otherwise stuck. The reference folds `floatok = true` into
+        // the second disjunct (comma operator); the block mirrors that
+        // exactly -- `floatok` stays clear when the first check fires.
+        // `tmunstuck` is always false below Mbf, so the escape arm is
+        // the vanilla unconditional block there.
+        if tmceilingz - tmfloorz < (*thing).height
+            || {
+                floatok = 1;
+                (*thing).flags & MF_TELEPORT == 0 && tmceilingz - (*thing).z < (*thing).height
+            }
+            || ((*thing).flags & MF_TELEPORT == 0 && tmfloorz - (*thing).z > 24 * FRACUNIT)
+        {
+            return (tmunstuck
+                && (ceilingline.is_null() || !untouched(ceilingline))
+                && (floorline.is_null() || !untouched(floorline))) as c_uint;
+        }
         if(*thing).flags & (MF_DROPOFF | MF_FLOAT) == 0
         {
             if !crate::doom::compat::queries::controlled_dropoffs()

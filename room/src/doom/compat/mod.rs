@@ -206,6 +206,8 @@ mod tests
                 Feature::MbfDogJump,
                 Feature::MbfAiOptions,
                 Feature::MbfFriends,
+                Feature::MbfEngineFixes,
+                Feature::MbfDoorStuck,
             ] as &[Feature]
         );
         // Every capability is answered by exactly one tier: a capability

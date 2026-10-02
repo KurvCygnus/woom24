@@ -225,6 +225,31 @@ pub enum Feature
     /// knob draws) land in the same task behind this capability and
     /// [`Feature::MbfAiOptions`].
     MbfFriends,
+    /// The unconditional MBF-tier engine fixes (F2-M4-T5, report §3.6):
+    /// the archvile fog y-coordinate fix (`mbf p_enemy.c:1713-1716` --
+    /// the vanilla pass writes the target's x for the y argument, the
+    /// catalog's fire-coordinate bug), the player unstick (`tmunstuck`,
+    /// `mbf p_map.c:647-650` plus the three escape arms in
+    /// `PIT_CheckLine`/`try_move`), the split large-move `P_TryMove`
+    /// (`mbf p_mobj.c:181` -- large NEGATIVE displacements sub-step
+    /// too, the Mancubus fireball through-wall fix) and the icy-slide
+    /// proximity threshold (`mbf p_map.c:1000-1010` -- at 203 the icy
+    /// bounce requires a momentum above `4*FRACUNIT`, Boom's arm is the
+    /// compatibility byte). Vanilla/Boom keep their byte-identical arms
+    /// at every site; the icy floor's friction reads are the T_Friction
+    /// window stubs (the icy arms are provably unreached until that
+    /// subsystem lands).
+    MbfEngineFixes,
+    /// MBF's door-stuck retry coin (F2-M4-T5): `P_Move`'s spechit tail
+    /// answers `good && (comp[comp_doorstuck] || ((pr_opendoor >= 230)
+    /// ^ (good & 1)))` with the blocking-line bit classification (`mbf
+    /// p_enemy.c:408-417`), replacing Boom's `pr_trywalk & 3` arm
+    /// (`boom p_enemy.c:271`) at this tier; `comp_doorstuck` set
+    /// restores the bare-`good` vanilla answer (the handoff row
+    /// `door_stuck -> comp_doorstuck (13)`). The draw is T2's
+    /// `pr_opendoor` class -- its first consumer. Vanilla/Boom arms
+    /// untouched.
+    MbfDoorStuck,
 }
 
 /// Every capability, in definition order.
@@ -259,4 +284,6 @@ pub const ALL: &[Feature] =
         Feature::MbfDogJump,
         Feature::MbfAiOptions,
         Feature::MbfFriends,
+        Feature::MbfEngineFixes,
+        Feature::MbfDoorStuck,
     ];

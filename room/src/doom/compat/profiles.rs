@@ -101,6 +101,12 @@ pub fn profile(c: Complevel) -> &'static [Feature]
                 //* and the MBF target search (`p_enemy/friends.rs` plus
                 //* the chase-side consumers).
                 Feature::MbfFriends,
+                //* F2-M4-T5: the unconditional engine fixes (vile fog-y,
+                //* tmunstuck, split P_TryMove, icy-slide threshold --
+                //* report §3.6) and the `pr_opendoor` door-stuck coin
+                //* (mbf p_enemy.c:416-417, `MbfDoorStuck`).
+                Feature::MbfEngineFixes,
+                Feature::MbfDoorStuck,
             ],
     }
 }

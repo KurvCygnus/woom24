@@ -189,9 +189,13 @@ pub(crate) use consts::MAXSPECIALCROSS;
 
 //* path-stability re-export: the movement scratchpad keeps its module-
 //* root paths (p_enemy, p_mobj, c_tests/p_map_c zero-default pins).
+//* `floorline`/`blockline`/`tmunstuck` are the F2-M4-T5 sticky-escape
+//* records (mbf p_map.c:74-78): `blockline` feeds the door-stuck
+//* classification at every tier, the other two are read only behind
+//* the MBF engine-fixes gate.
 pub use state::{
-    ceilingline, felldown, floatok, numspechit, spechit, tmbbox, tmceilingz, tmdropoffz, tmflags,
-    tmfloorz, tmthing, tmx, tmy,
+    blockline, ceilingline, felldown, floorline, floatok, numspechit, spechit, tmbbox,
+    tmceilingz, tmdropoffz, tmflags, tmfloorz, tmthing, tmunstuck, tmx, tmy,
 };
 
 //* path-stability re-export: the slide state keeps its module-root paths

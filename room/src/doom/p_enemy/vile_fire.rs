@@ -96,7 +96,9 @@ pub unsafe extern "C" fn action_fire(actor: *mut mobj_t)
 ///
 /// Note: the C source passes `actor->target->x` for both X and Y of `P_SpawnMobj`,
 /// which is a vanilla Doom bug (Y should be `actor->target->y`). This port
-/// faithfully reproduces the original behavior.
+/// faithfully reproduces the original behavior; at the MBF tier the fix lands
+/// (`demo_version < 203 ? target->x : target->y`, killough 12/98, `mbf
+/// p_enemy.c:1710-1716`) behind `mbf_engine_fixes()`.
 ///
 /// # Safety
 ///
@@ -107,14 +109,20 @@ pub unsafe extern "C" fn action_vile_target(actor: *mut mobj_t)
 {
     if(*actor).target.is_null() { return; }
     action_face_target(actor);
-    // FIXME: p_enemy.c passes `actor->target->x` for the Y argument instead of
-    // `actor->target->y` - this is a vanilla Doom bug reproduced faithfully here.
-    let fog: *mut mobj_t = P_SpawnMobj(
-        (*(*actor).target).x,
-        (*(*actor).target).x,
-        (*(*actor).target).z,
-        MT_FIRE,
-    );
+    //* killough 12/98 (mbf p_enemy.c:1710-1716): fix Vile fog
+    //* coordinates. Below the y argument replays the vanilla x-bug
+    //* byte-identically (catalog entry 8); at the MBF tier the fog
+    //* spawns on the target's y.
+    let fog: *mut mobj_t = if crate::doom::compat::queries::mbf_engine_fixes()
+    {
+        P_SpawnMobj((*(*actor).target).x, (*(*actor).target).y, (*(*actor).target).z, MT_FIRE)
+    }
+    else
+    {
+        // FIXME: p_enemy.c passes `actor->target->x` for the Y argument instead of
+        // `actor->target->y` - this is a vanilla Doom bug reproduced faithfully here.
+        P_SpawnMobj((*(*actor).target).x, (*(*actor).target).x, (*(*actor).target).z, MT_FIRE)
+    };
     (*actor).tracer = fog;
     (*fog).target = actor;
     (*fog).tracer = (*actor).target;
