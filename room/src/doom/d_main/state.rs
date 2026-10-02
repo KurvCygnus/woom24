@@ -1,5 +1,7 @@
 //! The `d_main` engine-visible statics: ALL 22 `#[no_mangle] pub static
-//! mut` globals (startup flags, WAD paths, demo-sequencing slots) plus
+//! mut` globals (startup flags, WAD paths, demo-sequencing slots), the
+//! boot-owned `demolumpname` demo-name buffer (no symbol contract -- it
+//! was boot-local upstream until the demo-END lifetime fix), plus
 //! the test-only `title` buffer.
 //!
 //! One auditable home for the extern-by-symbol surface: every legacy
@@ -38,6 +40,28 @@ pub static mut savegamedir: *mut c_char = ptr::null_mut();
 /// Path to the currently loaded IWAD file.
 #[no_mangle]
 pub static mut iwadfile: *mut c_char = ptr::null_mut();
+
+/// The `-playdemo` / `-timedemo` demo lump name, written once at boot
+/// (the last lump `D_AddFile` registered, or the raw parm argument).
+///
+/// Upstream keeps this array on `D_DoomMain`'s frame (chocolate-doom
+/// `d_main.c:1330`), where it outlives playback only because
+/// `D_DoomLoop` never returns. This port's `doom_loop` runs one boot tic
+/// and returns (the host drives the rest), so that frame dies while
+/// `defdemoname` -- latched BY POINTER from this buffer by
+/// `G_DeferedPlayDemo` / `G_TimeDemo` -- still points into it; the
+/// demo-END release (`G_CheckDemoStatus` -> `W_ReleaseLumpName`, kept
+/// vanilla-verbatim -- Boom replaced it with `Z_ChangeTag` +
+/// `exit(0)`, `reference/boom/src/g_game.c:2095-2107`) then resolves
+/// the name out of dead stack and `I_Error`s. Boot-owned process
+/// lifetime restores the frame-outlives-playback invariant vanilla's
+/// release line silently relies on; same storage shape as this module's
+/// fixed boot strings (`wadfile` / `mapdir`).
+///
+/// Not `#[no_mangle]`: no legacy declarer links this name by symbol
+/// (boot-local upstream and in this tree until the lifetime fix), so
+/// the export set stays byte-identical.
+pub static mut demolumpname: [c_char; 9] = [0; 9];
 
 /// Started game with -devparm.
 #[no_mangle]

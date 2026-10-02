@@ -73,9 +73,9 @@ use super::identify::{
 };
 use super::sequencing::start_title as D_StartTitle;
 use super::state::{
-    autostart, bfgedition, devparm, fastparm, iwadfile, main_loop_started, nomonsters, respawnparm,
-    savegamedir, show_endoom, startepisode, startloadgame, startmap, startskill, storedemo,
-    wipegamestate,
+    autostart, bfgedition, demolumpname, devparm, fastparm, iwadfile, main_loop_started, nomonsters,
+    respawnparm, savegamedir, show_endoom, startepisode, startloadgame, startmap, startskill,
+    storedemo, wipegamestate,
 };
 
 extern "C"
@@ -250,7 +250,6 @@ extern "C" fn endoom() {
 pub extern "C" fn doom_main() {
     unsafe {
         let mut file: [c_char; 256] = [0; 256];
-        let mut demolumpname: [c_char; 9] = [0; 9];
 
         I_AtExit(D_Endoom, Boolean::FALSE);
 
@@ -367,11 +366,11 @@ pub extern "C" fn doom_main() {
             if D_AddFile(file.as_mut_ptr()) {
                 // Copy lump name from the last loaded lump
                 let name = (*lumpinfo.add(numlumps as usize - 1)).name;
-                std::ptr::copy_nonoverlapping(name.as_ptr(), demolumpname.as_mut_ptr(), 8);
+                std::ptr::copy_nonoverlapping(name.as_ptr(), std::ptr::addr_of_mut!(demolumpname[0]), 8);
                 demolumpname[8] = 0;
             } else {
                 // Still continue like Vanilla Doom
-                M_StringCopy(demolumpname.as_mut_ptr(), arg, demolumpname.len());
+                M_StringCopy(std::ptr::addr_of_mut!(demolumpname[0]), arg, 9);
             }
 
             println!("Playing demo {}.", c_str_to_str(file.as_ptr()));
@@ -528,7 +527,14 @@ pub extern "C" fn doom_main() {
         let p = M_CheckParmWithArgs(c"-playdemo".as_ptr().cast_mut(), 1);
         if p > 0 {
             singledemo = 1;
-            G_DeferedPlayDemo(demolumpname.as_ptr());
+            //* The name pointer must outlive playback: `G_DeferedPlayDemo`
+            // latches it BY POINTER and `G_CheckDemoStatus`'s playback arm
+            // re-resolves it through `W_ReleaseLumpName` at the demo-END
+            // tic -- after this boot frame is gone (doom_loop runs one tic
+            // and returns). The boot-owned `state::demolumpname` static is
+            // what keeps that pointer alive; never re-point it at a frame
+            // local (the use-after-scope this shape once had).
+            G_DeferedPlayDemo(std::ptr::addr_of!(demolumpname[0]));
             D_DoomLoop();
             return;
         }
@@ -536,7 +542,7 @@ pub extern "C" fn doom_main() {
         // -timedemo
         let p = M_CheckParmWithArgs(c"-timedemo".as_ptr().cast_mut(), 1);
         if p > 0 {
-            G_TimeDemo(demolumpname.as_mut_ptr());
+            G_TimeDemo(std::ptr::addr_of_mut!(demolumpname[0]));
             D_DoomLoop();
             return;
         }

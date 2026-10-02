@@ -277,9 +277,9 @@ fn soak_record_child()
 /// `-complevel` on the argv: detection must be header-driven). The child
 /// asserts the latched playback state, drives `job.tics` tics printing the
 /// per-tic state-hash series, and exits cleanly WITHOUT consuming the
-/// demo-end marker: the parent caps the drive at the demo's own length (the
-/// deferred `-playdemo` end-of-demo release reads dead stack -- the
-/// upstream-inherited shape demo_roundtrip documents; never triggered here).
+/// demo-end marker: the parent caps the drive at the demo's own length (a
+/// soak measures playback, not the demo-END handoff -- that path's
+/// regression lives in demo_roundtrip's drive-through child).
 /// The engine derives the added demo lump's name from the full file path (an
 /// 8-char truncation with a warning print) -- cosmetic only: the playback
 /// lookup runs through `demolumpname`, the last lump actually added.

@@ -696,9 +696,14 @@ unsafe fn begin_recording_mbf()
 /// `ga_playdemo` for the next `G_Ticker` pass.
 ///
 /// # Safety
-/// `name` must point to a NUL-terminated C string that lives at least until
-/// `G_DoPlayDemo` runs. The C symbol is pinned (`G_DeferedPlayDemo`) so
-/// the wasm export set stays byte-identical.
+/// `name` must point to a NUL-terminated C string that outlives the whole
+/// playback -- not just `G_DoPlayDemo` (which copies nothing and keeps the
+/// pointer), but also the demo-END release (`G_CheckDemoStatus` ->
+/// `W_ReleaseLumpName(defdemoname)`) at the marker tic, after the boot
+/// frame that passed it has long returned. The `-playdemo` boot passes
+/// `d_main`'s boot-owned `demolumpname` static for exactly this reason.
+/// The C symbol is pinned (`G_DeferedPlayDemo`) so the wasm export set
+/// stays byte-identical.
 #[doc(alias = "G_DeferedPlayDemo")]
 #[export_name = "G_DeferedPlayDemo"]
 pub unsafe extern "C" fn defered_play_demo(name: *const c_char)
@@ -1158,4 +1163,141 @@ pub unsafe extern "C" fn check_demo_status() -> boolean
     }
 
     0
+}
+
+// ---------------------------------------------------------------------------
+// Tests
+// ---------------------------------------------------------------------------
+
+#[cfg(test)]
+mod tests
+{
+    use std::ffi::c_char;
+    use std::ptr;
+
+    use super::{
+        check_demo_status, consoleplayer, deathmatch, defdemoname, defered_play_demo,
+        demoplayback, demorecording, fastparm, netdemo, netgame, nomonsters, playeringame,
+        respawnparm, singledemo, timingdemo,
+    };
+    use crate::doom::compat::demo::{
+        boom_bug_compat, boom_options, latch_boom_demo_state, latch_mbf_demo_state, mbf_demo_state,
+    };
+    use crate::doom::compat::{live_complevel, set_live_complevel, Complevel};
+    use crate::doom::d_main::demolumpname;
+    use crate::doom::violations::ENGINE_STATICS_TEST_LOCK;
+    use crate::doom::w_wad::test_support::{make_lump, mapped_wad, WadTestScope, WAD_LOCK};
+
+    /// The demo-END release regression (the `-playdemo` use-after-scope
+    /// fix): the deferred `-playdemo` boot latches `defdemoname` BY
+    /// POINTER out of `d_main`'s boot-owned `demolumpname` static, and
+    /// `check_demo_status`'s playback arm must re-resolve that pointer's
+    /// name against the WAD directory at the marker tic -- long after the
+    /// boot frame that filled the buffer returned (upstream keeps the
+    /// array frame-local, alive only because its `D_DoomLoop` never
+    /// returns; boom replaced the release with `Z_ChangeTag` +
+    /// `exit(0)`, `reference/boom/src/g_game.c:2095-2107`). IWAD-free:
+    /// the demo lump comes from the shared `w_wad::test_support`
+    /// fixtures. The end-to-end counterpart (a real boot, then the
+    /// release) is `tests/demo_roundtrip.rs`'s longtics playback child.
+    #[test]
+    fn check_demo_status_release_resolves_the_boot_owned_name()
+    {
+        let _engine = ENGINE_STATICS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        // Lock order: engine statics first, WAD globals second (the only
+        // dual window in the tree; no reverse order exists to cycle with).
+        let _wad = WAD_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+
+        let mut wad = mapped_wad();
+        let mut lumps = [make_lump(b"RTRIP", &mut wad)];
+        let _scope = unsafe { WadTestScope::install(lumps.as_mut_ptr(), 1) };
+
+        unsafe
+        {
+            // Leave-no-trace saves: the playback arm clears this whole set.
+            let saved_defdemoname = defdemoname;
+            let saved_playback = demoplayback;
+            let saved_singledemo = singledemo;
+            let saved_tier = live_complevel();
+            let saved_bug_compat = boom_bug_compat();
+            let saved_boom = boom_options();
+            let saved_mbf = mbf_demo_state();
+            let (saved_netdemo, saved_netgame, saved_deathmatch) = (netdemo, netgame, deathmatch);
+            let saved_playeringame = playeringame;
+            let (saved_respawn, saved_fast, saved_nomons, saved_console) =
+                (respawnparm, fastparm, nomonsters, consoleplayer);
+            let saved_name = demolumpname;
+
+            // The boot-shaped write (boot.rs's `-playdemo` arm): the lump
+            // name lands in the boot-owned static, then the latch aliases
+            // it by pointer -- the exact pointer the release re-reads.
+            for (i, &b) in b"RTRIP".iter().enumerate()
+            {
+                demolumpname[i] = b as c_char;
+            }
+            demolumpname[5] = 0;
+            defered_play_demo(ptr::addr_of!(demolumpname[0]));
+            assert!(
+                ptr::eq(defdemoname, ptr::addr_of!(demolumpname[0])),
+                "the latch must alias the boot-owned buffer"
+            );
+
+            // The routing contract: this must land in the playback arm.
+            //* Statics are read by value through `addr_of!`: an
+            //* `assert_eq!` operand would create a shared reference to a
+            //* mutable static (the ticcmd.rs test precedent).
+            let (td, rec) = (ptr::addr_of!(timingdemo).read(), ptr::addr_of!(demorecording).read());
+            assert_eq!(td, 0);
+            assert_eq!(rec, 0);
+            demoplayback = 1;
+            set_live_complevel(Complevel::Boom);
+            //* singledemo stays 0 here: the `I_Quit()` arm is declared
+            //* `-> !`, so the compiler plants a trap after the call site --
+            //* in a real process the exit-func walk (D_Endoom -> exit(0))
+            //* terminates first, but this harness would return into the
+            //* trap. The `singledemo` end path is exercised end-to-end by
+            //* `tests/demo_roundtrip.rs`'s longtics playback child instead
+            //* (a real boot, the release, then the I_Quit exit).
+            let saved_advancedemo = ptr::addr_of!(crate::doom::d_main::advancedemo).read();
+
+            let released = check_demo_status();
+
+            assert_eq!(released, 1, "the playback arm must claim the call");
+            assert_eq!(ptr::addr_of!(demoplayback).read(), 0, "the playback arm must clear the flag");
+            assert_eq!(
+                live_complevel(),
+                Complevel::Vanilla,
+                "the demo-END must return the session to Vanilla"
+            );
+            assert_eq!(
+                ptr::addr_of!(crate::doom::d_main::advancedemo).read(),
+                1,
+                "the loop arm must latch the attract advance"
+            );
+
+            // Restore.
+            defdemoname = saved_defdemoname;
+            demoplayback = saved_playback;
+            singledemo = saved_singledemo;
+            crate::doom::d_main::advancedemo = saved_advancedemo;
+            set_live_complevel(saved_tier);
+            netdemo = saved_netdemo;
+            netgame = saved_netgame;
+            deathmatch = saved_deathmatch;
+            playeringame = saved_playeringame;
+            respawnparm = saved_respawn;
+            fastparm = saved_fast;
+            nomonsters = saved_nomons;
+            consoleplayer = saved_console;
+            demolumpname = saved_name;
+            if let Some(options) = saved_boom
+            {
+                latch_boom_demo_state(saved_bug_compat, options);
+            }
+            if let Some(state) = saved_mbf
+            {
+                latch_mbf_demo_state(state);
+            }
+        }
+    }
 }

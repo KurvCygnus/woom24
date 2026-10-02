@@ -134,6 +134,7 @@
 //! | (private) `InitGameVersion` | `identify::init_game_version` | glue | `-gameversion` parse + auto-detect + retail/Final clamps; alias `InitGameVersion` |
 //! | (data) 22 `#[no_mangle]` statics (`savegamedir` .. `wipegamestate`) | `state` | data | names + `#[no_mangle]` kept verbatim (statics ruling); the extern-by-symbol surface lives here (declarers in the table's Notes column of the wiring list above); root re-exports hold every consumer path |
 //! | (data) `wadfile` / `mapdir` | `state` | data | dead-but-exported (zero callers in the tree): kept for symbol-set byte-identity, retires with the freeze zone |
+//! | (data) `demolumpname` | `state` | data | the `-playdemo`/`-timedemo` boot latch; boot-owned static (process lifetime) since the demo-END use-after-scope fix -- upstream keeps the array on `D_DoomMain`'s frame, alive only because its `D_DoomLoop` never returns; no `#[no_mangle]` (no legacy declarer) |
 //! | (data) `title` | `state` (private) | data | kept for the buffer-size test only; retires with the freeze zone |
 //! | (data) `D_DISP_VIEWACTIVE` / `D_DISP_MENUACTIVE` / `D_DISP_INHELPSCREENS` / `D_DISP_FULLSCREEN` / `D_DISP_OLD_GAMESTATE` / `D_DISP_BORDERDRAWCOUNT` | `display` (private) | data | `display`'s frame-diff statics; written only by `display` |
 //! | (data) `D_DEVSTR` / `HUSTR_KEY*` / type aliases / `GS_*` / `ga_*` / `sk_*` / `banners` / `SyncPtr` + `sp` / `GAME_VERSIONS` + `GameVersionDesc` / `PACKS` + `PackDesc` / `IWAD_CHECK_NAMES` / `COPYRIGHT_BANNERS` | `consts` (`pub(super)`) | data | upstream names kept; static-initializer arrays stay Allman-expanded |
@@ -224,9 +225,10 @@ pub use sequencing::{
 //* module-root paths (`crate::doom::d_main::<name>`) -- the freeze-zone
 //* path consumers (report §2.3), the `c_ffi.rs:745-748` re-export block
 //* feeding `c_tests/d_main_c.rs`, and every F9 harness import resolve
-//* through this block.
+//* through this block. `demolumpname` rides along (the 23rd, boot-owned
+//* since the demo-END lifetime fix; no C-symbol contract, see state.rs).
 pub use state::{
-    advancedemo, autostart, bfgedition, devparm, demosequence, fastparm, iwadfile,
+    advancedemo, autostart, bfgedition, demolumpname, demosequence, devparm, fastparm, iwadfile,
     main_loop_started, mapdir, nomonsters, pagename, pagetic, respawnparm, savegamedir,
     show_endoom, startepisode, startloadgame, startmap, startskill, storedemo, wadfile,
     wipegamestate,

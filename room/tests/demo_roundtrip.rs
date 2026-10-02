@@ -120,6 +120,11 @@ const HASH_TAG: &str = "ROUNDTRIP_TIC";
 const RECORD_FLUSH_TAG: &str = "ROUNDTRIP_RECORD_FLUSH";
 const PLAYBACK_END_TAG: &str = "ROUNDTRIP_PLAYBACK_DEMO_END";
 
+/// Stdout tag the longtics playback child prints right before driving the
+/// demo-END marker tic (the parent pairs it with the exit status to prove
+/// the drive-through actually happened).
+const DEMO_END_DRIVE_TAG: &str = "ROUNDTRIP_PLAYBACK_DEMO_END_DRIVE";
+
 // ---------------------------------------------------------------------------
 // Engine statics (extern "C": these resolve to the Rust statics' C symbols,
 // the demo_playthrough pattern)
@@ -330,14 +335,15 @@ fn demo_roundtrip_record_child()
 
 /// Replay `rtrip.lmp` through `-playdemo` (no `-complevel`): detection must
 /// latch Longtics from the 111 header alone. The child hashes every tic,
-/// then exits cleanly WITHOUT driving the marker tic: the engine's
-/// end-of-demo arm (`G_CheckDemoStatus` -> `W_ReleaseLumpName`) resolves
-/// `defdemoname`, which for the deferred `-playdemo` path points into
-/// `d_main`'s stack-local `demolumpname` -- a frame that died when
-/// `doom_main` returned, so the release lookup reads dead stack and
-/// `I_Error`s (upstream-inherited shape; reported, not fixed here). The
-/// roundtrip's contract is the 300-tic state equality below, which the
-/// extra tic never influenced.
+/// then drives THROUGH the demo end: the marker tic runs the engine's
+/// end-of-demo arm, whose `W_ReleaseLumpName(defdemoname)` re-resolves the
+/// name the boot latched BY POINTER from `d_main`'s boot-owned
+/// `demolumpname` static (the demo-END lifetime fix; before it, that tic
+/// read a dead boot frame and `I_Error`ed, which is why this child used to
+/// stop one tic short). On success the engine exits the process from
+/// inside the final tick (`I_Quit` -> the atexit walk -> `D_Endoom` ->
+/// `exit(0)`), so the parent's status-success assert IS the clean demo-END
+/// proof.
 #[test]
 fn demo_roundtrip_playback_child()
 {
@@ -363,12 +369,17 @@ fn demo_roundtrip_playback_child()
         tick_and_hash(tic);
     }
 
-    // Stop here: driving one more tic would consume the DEMOMARKER and run
-    // the engine's end-of-demo release, whose dangling `defdemoname` lookup
-    // I_Errors the process (see this test's doc). The role tag plus the
-    // explicit exit keep the child's success contract self-describing.
-    println!("{PLAYBACK_END_TAG}");
-    std::process::exit(0);
+    // Drive the marker tic: `G_ReadDemoTiccmd` sees DEMOMARKER, dispatches
+    // `G_CheckDemoStatus` (the release resolves the latched name), then the
+    // singledemo `I_Quit` path exits the process inside the tick. The hash
+    // line below must never print -- the post-demo state is outside the
+    // equality contract.
+    println!("{DEMO_END_DRIVE_TAG}");
+    room::doom::d_main::doomgeneric_Tick();
+    // The engine exits above. Control reaching here means the demo-END
+    // contract changed (no longer the `I_Quit` exit) -- fail loudly instead
+    // of falling through green.
+    panic!("the demo-end tic must exit the process through the I_Quit path");
 }
 
 // ---------------------------------------------------------------------------
@@ -436,10 +447,9 @@ fn demo_roundtrip_boom_record_child()
 /// the recorded options block (the 109-byte header carries rngseed /
 /// insurance / bobbing, which the RNG and `P_CalcHeight` consume). The
 /// child hashes every tic, then exits cleanly WITHOUT driving the marker
-/// tic -- the same deferred `-playdemo` end-of-demo use-after-scope shape
-/// the longtics child documents (upstream-inherited; reported, not fixed).
-/// The roundtrip's contract is the 300-tic state equality below, which the
-/// extra tic never influenced.
+/// tic -- a harness choice keeping this child's contract the 300-tic state
+/// equality; the demo-END drive-through lives in the longtics playback
+/// child (the engine path itself is tier-shared).
 #[test]
 fn demo_roundtrip_boom_playback_child()
 {
@@ -580,11 +590,10 @@ fn demo_roundtrip_mbf_record_child()
 /// and latch the Mbf tier + the recorded options block (the 109-byte
 /// header carries the Boom prefix AND the v203 extension, which the RNG
 /// and the gate-C queries consume). The child hashes every tic, then
-/// exits cleanly WITHOUT driving the marker tic -- the same deferred
-/// `-playdemo` end-of-demo use-after-scope shape the longtics child
-/// documents (upstream-inherited; reported, not fixed). The roundtrip's
-/// contract is the 300-tic state equality below, which the extra tic
-/// never influenced.
+/// exits cleanly WITHOUT driving the marker tic -- a harness choice
+/// keeping this child's contract the 300-tic state equality; the demo-END
+/// drive-through lives in the longtics playback child (the engine path
+/// itself is tier-shared).
 #[test]
 fn demo_roundtrip_mbf_playback_child()
 {
@@ -824,8 +833,13 @@ fn demo_roundtrip_longtics()
 
     let playback = run_child("demo_roundtrip_playback_child", &dir);
     assert!(
-        playback.status_success || playback.stdout.contains(PLAYBACK_END_TAG),
-        "playback child must exit cleanly (engine end-of-demo path or the tagged fall-through)"
+        playback.stdout.contains(DEMO_END_DRIVE_TAG),
+        "playback child must reach the demo-END drive (tag missing)"
+    );
+    assert!(
+        playback.status_success,
+        "playback child must exit 0 through the engine's demo-END path \
+         (the drive-through release; a non-zero exit means the release failed)"
     );
 
     compare_hashes(&record.hashes, &playback.hashes, "longtics roundtrip");
