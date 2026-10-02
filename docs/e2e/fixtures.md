@@ -44,3 +44,23 @@ as `target_iwad`.
 
 - Fallback path (gitignore + CI fetch) was NOT needed: the license check
   passed on first inspection.
+
+## Soak corpus (F9-M5)
+
+The live-corpus soak (`room/tests/live_soak.rs`) is manifest-driven:
+`room/tests/fixtures/soak/manifest.json` is the runtime provenance record —
+every entry carries a mandatory `provenance` string naming where its demo
+came from, and every downloaded file carries its own `sha256` pin (verified
+in Rust before an entry runs). Runbook and entry-curation flow:
+`docs/e2e/live-soak.md`.
+
+- `boom-selftest` (v1, the only entry): demo source `selftest` — produced
+  by the test binary itself (in-engine Boom recording, the `demo_roundtrip`
+  boom drive) into the cache dir, byte-pinned by `sha256`
+  (`ffea240f272b438a62d5090fc8cc08e7bdeb4a77a83b323301d79bf8eef2b849`).
+  Fully offline against the vendored shareware IWAD.
+- The freedoom WADs above are the designated target IWADs for future
+  external corpus entries (shareware `doom1.wad` cannot take PWADs).
+- External demo entries are curated by the maintainer in later passes; each
+  lands with its manifest `provenance` line and, where the source needs more
+  than a URL + hash (license, archive integrity), a section in this file.

@@ -1,8 +1,9 @@
-# F9 three-job CI (M3): host suite, wasm goldens, cross-target gate.
+# F9 four-job CI (M3 + M5): host suite, wasm goldens, cross-target gate,
+# live-corpus soak (non-blocking).
 #
 # Upstream (room) carried a single `cargo test` job plus a main-only SBOM
 # submission job; both dispositions are recorded in the adopting commit
-# (the SBOM job was dropped - see commit body). The three jobs below are
+# (the SBOM job was dropped - see commit body). The first three jobs are
 # Task 7 of the F9 e2e-infra plan:
 # - host: workspace build + clippy + tests (default members; the nightly-only
 #   c2rust-intermediate crate is not a default member, so plain commands
@@ -17,11 +18,12 @@
 #   four listed flows, and save_load_roundtrip is strict state-parity with
 #   no frame anchors yet (frame anchors deferred - see F9 M4).
 #
-# M5 soak job placeholder (lands with M5, not now):
-#   soak:
-#     Target IWADs: freedoom1.wad / freedoom2.wad (vendored via LFS,
-#     provenance in docs/e2e/fixtures.md) as target_iwad over long-horizon
-#     runs; see docs/F9-e2e-infra.md M5 for the planned shape.
+# The fourth job is the M5 live-corpus soak (F9-M5 realization): manifest-
+# driven (room/tests/fixtures/soak/manifest.json), downloads OUTSIDE the
+# tests via the fetch step below, cache keyed on the manifest hash, tests
+# skip gracefully on absent files. NON-BLOCKING by design (continue-on-error):
+# external corpus health must never gate the tree. The runbook and the
+# "how to add a corpus entry" guide live in docs/e2e/live-soak.md.
 
 name: ci
 
@@ -158,3 +160,52 @@ jobs:
           for f in title_attract e1m1_combat restart_flow save_load_roundtrip sf2_music; do
             node shells/web/scripts/diff-ledgers.mjs "out/wasm/wasm-$f.jsonl" "shells/web/scripts/scenarios/out/host-$f.jsonl"
           done
+
+  # Live-corpus soak (F9-M5, NON-BLOCKING): replays the manifest-declared
+  # external demos through the real detection path and pins their final
+  # state. Absent corpus files make entries skip (the tests never fetch);
+  # the fetch lives in the step below, OUTSIDE the tests, the same command
+  # shape the local runbook documents (docs/e2e/live-soak.md).
+  live-soak:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    continue-on-error: true
+    steps:
+      # LFS checkout: the selftest entry boots the vendored shareware IWAD.
+      - name: Checkout repository (with LFS)
+        uses: actions/checkout@v4
+        with:
+          lfs: true
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo registry and build artifacts
+        uses: Swatinem/rust-cache@v2
+
+      # Corpus cache keyed on the manifest: a manifest change refetches,
+      # everything else reuses the downloaded files.
+      - name: Restore the soak corpus cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/woom24/soak
+          key: soak-${{ hashFiles('room/tests/fixtures/soak/manifest.json') }}
+
+      # Fetch every manifest-declared download into the cache dir. jq ships
+      # with the runner (and doubles as a manifest syntax check); each cache
+      # entry carries its own url + file + sha256, and the Rust side
+      # re-verifies every hash before an entry runs.
+      - name: Fetch the soak corpus into the cache
+        run: |
+          mkdir -p ~/.cache/woom24/soak
+          jq -r '.entries[] | (.iwad, .demos[], .pwads[]) | select(.url != null) | "\(.url)\t\(.file)"' \
+            room/tests/fixtures/soak/manifest.json |
+          while IFS=$'\t' read -r url file; do
+            echo "fetching $url -> $file"
+            curl -fsSL --retry 3 -o ~/.cache/woom24/soak/"$file" "$url"
+          done
+
+      # Entries whose files are still absent print SOAK SKIP and pass; the
+      # selftest entry (vendored IWAD + in-engine recording) always runs.
+      - name: Test
+        run: cargo test -p room --test live_soak --locked

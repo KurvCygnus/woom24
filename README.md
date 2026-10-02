@@ -89,6 +89,9 @@ cargo check -p room -p woom24-libc -p room-shell-web --target wasm32-unknown-unk
   produce bit-identical simulation state, and render-side features must never perturb them.
 - A jittered-clock determinism harness drives the frame/pump split at deliberately irregular
   cadences and compares full simulation state against the exact-cadence run.
+- The **live-corpus soak** (`cargo test -p room --test live_soak`) replays external Boom/MBF
+  demos through the real detection path; downloaded files are sha256-verified and cached
+  outside the tests, absent files skip gracefully. Runbook: `docs/e2e/live-soak.md`.
 - `c_tests/` contains the differential C-vs-Rust suites (LP64 platforms; see
   `docs/audit-c-long.md`).
 
@@ -98,8 +101,8 @@ cargo check -p room -p woom24-libc -p room-shell-web --target wasm32-unknown-unk
 - `docs/DESIGN.md` — the architecture umbrella: layer map, roadmap, and design decisions.
 - `docs/vanilla-workarounds.md` — the binding catalog of emulated vanilla DOOM bugs and
   memory violations (root cause, emulation site, semantics, reference derivation).
-- `docs/e2e/` — the end-to-end verification story: golden-flow fixtures provenance and the
-  mutation-demo gate evidence.
+- `docs/e2e/` — the end-to-end verification story: golden-flow fixtures provenance, the
+  live-corpus soak runbook, and the mutation-demo gate evidence.
 - Working design specs and implementation plans are **local-only** (git-ignored under
   `docs/specs/`); the repository carries only the distilled, reader-facing documents above.
 
