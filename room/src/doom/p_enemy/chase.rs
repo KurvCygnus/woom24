@@ -11,19 +11,24 @@ use std::os::raw::c_int;
 use std::os::raw::c_uint;
 
 use crate::doom::c_ffi::line_t;
+use crate::doom::compat::queries::{
+    avoid_hazards, controlled_dropoffs, friend_distance, help_friends, infighting_style,
+    mbf_friends, monster_pursuit, monsters_back_out, monsters_obey_friction,
+    monsters_stay_on_lifts, monsters_remember, InfightStyle,
+};
 use crate::doom::d_main::fastparm;
 use crate::doom::d_player::{players, PlayerT};
 use crate::doom::g_game::playeringame;
 use crate::doom::g_game::{gameskill, netgame};
-use crate::i_error;
 use crate::doom::info::{
-    MF_AMBUSH, MF_FLOAT, MF_INFLOAT, MF_JUSTATTACKED, MF_JUSTHIT, MF_SHOOTABLE, MobjInfo, MT_CYBORG,
-    MT_SKULL, MT_SPIDER, MT_UNDEAD, MT_VILE,
+    MF_AMBUSH, MF_DROPOFF, MF_FLOAT, MF_FRIEND, MF_INFLOAT, MF_JUSTATTACKED, MF_JUSTHIT,
+    MF_SHOOTABLE, MobjInfo, MT_CYBORG, MT_SKULL, MT_SPIDER, MT_UNDEAD, MT_VILE,
 };
-use crate::doom::m_fixed::{fixed_t, FRACUNIT};
+use crate::doom::m_fixed::{fixed_t, FRACBITS, FRACUNIT};
 use crate::doom::m_random::{P_Random_class, PrClass};
-use crate::doom::p_map::{floatok, numspechit, tmfloorz, P_TryMove};
-use crate::doom::p_maputl::P_AproxDistance;
+use crate::i_error;
+use crate::doom::p_map::{felldown, floatok, numspechit, tmfloorz, try_move_dropoff, P_TryMove};
+use crate::doom::p_maputl::{P_AproxDistance, P_SetThingPosition, P_UnsetThingPosition};
 use crate::doom::p_mobj::P_SetMobjState;
 use crate::doom::p_sight::P_CheckSight;
 use crate::doom::p_switch::P_UseSpecialLine;
@@ -38,6 +43,22 @@ use super::consts::{
     angle_t, statenum_t, DI_EAST, DI_NODIR, DI_NORTH, DI_NORTHEAST, DI_NORTHWEST, DI_SOUTH,
     DI_SOUTHEAST, DI_SOUTHWEST, DI_WEST, FLOATSPEED, MELEERANGE, sk_nightmare,
 };
+use super::friends as mbf;
+
+/// `ORIG_FRICTION` (`mbf doomdef.h:286`): the vanilla friction value;
+/// the MBF monster-friction arm branches on deviations from it.
+const ORIG_FRICTION: c_int = 0xE800;
+/// `ORIG_FRICTION_FACTOR` (`mbf doomdef.h:287`).
+const ORIG_FRICTION_FACTOR: c_int = 2048;
+/// `BASETHRESHOLD` (`mbf p_inter.c:33`): the pursuecount reset and the
+/// help-friend pursuit hold.
+const BASETHRESHOLD: c_int = 100;
+/// `wp_fist` / `wp_chainsaw` (`mbf doomdef.h` `weapontype_t`): the
+/// armed-with-melee weapons `monster_backing` backs away from.
+const WP_FIST: c_int = 0;
+const WP_CHAINSAW: c_int = 7;
+/// `PST_LIVE`: the live player state the friend-arm player scan reads.
+const PST_LIVE: c_int = 0;
 
 /// Type alias used for cross-module pointer casts where both sides are
 /// `#[repr(C)]`-identical `mobj_t` definitions.
@@ -114,6 +135,10 @@ pub unsafe extern "C" fn check_melee_range(actor: *mut mobj_t) -> Boolean
 {
     if(*actor).target.is_null() { return Boolean::FALSE; }
     let pl: *mut mobj_t = (*actor).target;
+    // killough 7/18/98 (mbf p_enemy.c:140-141): friendly monsters
+    // don't attack other friends. MF_FRIEND is never set below the MBF
+    // tier, so the guard is all-false there.
+    if mbf_friends() && ((*actor).flags & (*pl).flags & MF_FRIEND) != 0 { return Boolean::FALSE; }
     let dist: fixed_t = P_AproxDistance((*pl).x - (*actor).x, (*pl).y - (*actor).y);
     if dist >= MELEERANGE - 20 as c_int * FRACUNIT + (*((*pl).info as *mut MobjInfo)).radius { return Boolean::FALSE; }
     if P_CheckSight(actor, (*actor).target) == 0 { return Boolean::FALSE; }
@@ -145,7 +170,38 @@ pub unsafe extern "C" fn check_missile_range(actor: *mut mobj_t) -> Boolean
     if(*actor).flags & MF_JUSTHIT as c_int != 0
     {
         (*actor).flags &= !(MF_JUSTHIT as c_int);
-        return Boolean::TRUE;
+        // killough 7/18/98 - 11/98 (mbf p_enemy.c:179-188): the target
+        // just hit the enemy, so fight back -- except that a friend
+        // holds fire on corpses, on other friends (rolled through
+        // `pr_defect`, the infighting defect coin), and on players
+        // unless the monster_infighting knob allows it. Every friend
+        // term is false below the MBF tier, so the expression is the
+        // vanilla unconditional TRUE there.
+        let keep_fighting =
+            if (*actor).flags & MF_FRIEND as c_int == 0
+            {
+                true
+            }
+            else if (*(*actor).target).health <= 0 { false }
+            else if (*(*actor).target).flags & MF_FRIEND as c_int == 0 { true }
+            else if !(*(*actor).target).player.is_null()
+            {
+                infighting_style() == InfightStyle::Vanilla
+                    || P_Random_class(PrClass::Defect) > 128 as c_int
+            }
+            else
+            {
+                (*(*actor).target).flags & MF_JUSTHIT as c_int == 0
+                    && P_Random_class(PrClass::Defect) > 128 as c_int
+            };
+        return Boolean::from_raw(keep_fighting as c_uint);
+    }
+    // killough 7/18/98 (mbf p_enemy.c:191-194): friendly monsters don't
+    // attack other friendly monsters or players (except when attacked,
+    // and then only once -- the JUSTHIT arm above).
+    if mbf_friends() && ((*actor).flags & (*(*actor).target).flags & MF_FRIEND as c_int) != 0
+    {
+        return Boolean::FALSE;
     }
     if(*actor).reactiontime != 0
     {
@@ -171,6 +227,15 @@ pub unsafe extern "C" fn check_missile_range(actor: *mut mobj_t) -> Boolean
     if dist > 200 as c_int { dist = 200 as c_int as fixed_t; }
     if(*actor).mobjtype as c_uint == MT_CYBORG as c_int as c_uint && dist > 160 as c_int { dist = 160 as c_int as fixed_t; }
     if P_Random_class(PrClass::MissRange) < dist { return Boolean::FALSE; }
+    // killough 12/98 (mbf p_enemy.c:233-234): `P_HitFriend` -- a friend
+    // holds fire when the line to its target first crosses another same-
+    // friendliness thing. Friend-flagged actors only.
+    if mbf_friends()
+        && (*actor).flags & MF_FRIEND as c_int != 0
+        && mbf::hit_friend(actor)
+    {
+        return Boolean::FALSE;
+    }
     Boolean::TRUE
 }
 
@@ -190,9 +255,43 @@ pub unsafe extern "C" fn check_missile_range(actor: *mut mobj_t) -> Boolean
 /// `actor` must be a non-null, valid `mobj_t` with valid `info`. All globals
 /// `floatok`, `tmfloorz`, `numspechit`, and `spechit` must be consistent with the
 /// most recent `P_TryMove` call. Called from C.
+/// The 1-arg vanilla/Boom `P_Move` export: the C ABI surface the
+/// freeze-zone declarers link by symbol. Forwards to
+/// [`move_step_dropoff`] with dropoff disallowed (the reference's
+/// vanilla `P_TryMove` shape); the MBF chase calls the 2-arg form
+/// through `P_SmartMove`.
+///
+/// # Safety
+///
+/// `actor` must be a non-null, valid `mobj_t` with valid `info`. All
+/// globals `floatok`, `tmfloorz`, `numspechit`, and `spechit` must be
+/// consistent with the most recent `P_TryMove` call. Called from C.
 #[doc(alias = "P_Move")]
 #[export_name = "P_Move"]
-pub unsafe extern "C" fn move_step(actor: *mut mobj_t) -> Boolean
+pub unsafe extern "C" fn move_step(actor: *mut mobj_t) -> Boolean { move_step_dropoff(actor, 0) }
+
+/// MBF `P_GetMoveFactor` (killough 10/98, `mbf p_map.c:173-200`) --
+/// WINDOWED STUB (compat/mod.rs, the `T_Friction` window): the
+/// reference computes the sector-friction move factor from Boom's
+/// `sector_t.friction`/flat-translation state, which this tree does not
+/// model. The stub answers the originals, so the MBF sludge speed
+/// shrink and the ice-momentum carry in [`move_step_dropoff`] are
+/// provably no-ops until the friction subsystem lands; the branch sites
+/// and their shape are the reference's.
+fn get_move_factor(_actor: *mut mobj_t) -> (c_int, fixed_t) { (ORIG_FRICTION, ORIG_FRICTION_FACTOR as fixed_t) }
+
+/// `P_Move` with killough's dropoff parameter (`mbf p_enemy.c:312-427`):
+/// move in the current direction; `dropoff` is 0 (no dropoffs), 1
+/// (controlled dropoff allowed) or 2 (the dog ledge-jump: only up to a
+/// 128 drop with the target on the far side, checked in `P_TryMove`).
+/// Below the MBF tier every MBF arm is dead and the body is the vanilla
+/// step exactly.
+///
+/// # Safety
+///
+/// `actor` must be a non-null, valid `mobj_t` with valid `info`; the
+/// movement scratchpad globals must be quiescent.
+unsafe fn move_step_dropoff(actor: *mut mobj_t, dropoff: c_int) -> Boolean
 {
     let mut ld: *mut line_t;
 
@@ -200,9 +299,72 @@ pub unsafe extern "C" fn move_step(actor: *mut mobj_t) -> Boolean
 
     if(*actor).movedir == DI_NODIR as c_int { return Boolean::FALSE; }
     if(*actor).movedir as c_uint >= 8 as c_uint { i_error!("Weird actor->movedir!"); }
-    let tryx: fixed_t = (*actor).x + (*((*actor).info as *mut MobjInfo)).speed as fixed_t * xspeed[(*actor).movedir as usize];
-    let tryy: fixed_t = (*actor).y + (*((*actor).info as *mut MobjInfo)).speed as fixed_t * yspeed[(*actor).movedir as usize];
-    let try_ok: Boolean = Boolean::from_raw(P_TryMove(actor as *mut CffiMobj, tryx, tryy));
+
+    // killough 10/98 (mbf p_enemy.c:328-341): make monsters get affected
+    // by ice and sludge too. The knob's move-factor read is the
+    // `T_Friction` window stub (always the originals), so both the
+    // sludge speed shrink below and the ice-momentum carry at the try
+    // are inert until that window closes.
+    let movefactor_friction =
+        if mbf_friends() && monsters_obey_friction() { get_move_factor(actor) }
+        else { (ORIG_FRICTION, ORIG_FRICTION_FACTOR as fixed_t) };
+    let friction: c_int = movefactor_friction.0;
+    let movefactor: fixed_t = movefactor_friction.1;
+
+    let mut speed: fixed_t = (*((*actor).info as *mut MobjInfo)).speed as fixed_t;
+
+    // mbf p_enemy.c:335-338 -- sludge: monsters start off slowly and
+    // always keep a little bit of speed.
+    if mbf_friends() && friction < ORIG_FRICTION
+    {
+        speed = ((ORIG_FRICTION_FACTOR - (ORIG_FRICTION_FACTOR - movefactor) / 2) * speed)
+            / ORIG_FRICTION_FACTOR as fixed_t;
+        if speed == 0 { speed = 1; }
+    }
+
+    let deltax: fixed_t = speed * xspeed[(*actor).movedir as usize];
+    let deltay: fixed_t = speed * yspeed[(*actor).movedir as usize];
+    let tryx: fixed_t = (*actor).x + deltax;
+    let tryy: fixed_t = (*actor).y + deltay;
+
+    // killough 12/98 (mbf p_enemy.c:343-373): rearrange, fix potential
+    // for stickiness on ice -- friction ABOVE the original value is ice;
+    // there the step's positional change is undone and normal momentum
+    // carries the monster instead of steptoeing it across.
+    let try_ok: Boolean = if mbf_friends() && friction > ORIG_FRICTION
+    {
+        let x = (*actor).x;
+        let y = (*actor).y;
+        let floorz = (*actor).floorz;
+        let ceilingz = (*actor).ceilingz;
+        let dropoffz = mbf::mbf_dropoffz(actor);
+
+        let ok = Boolean::from_raw(try_move_dropoff(actor as *mut CffiMobj, tryx, tryy, dropoff));
+        if ok.is_truthy()
+        {
+            P_UnsetThingPosition(actor as *mut super::consts::CffiMobj);
+            (*actor).x = x;
+            (*actor).y = y;
+            (*actor).floorz = floorz;
+            (*actor).ceilingz = ceilingz;
+            mbf::mbf_set_dropoffz(actor, dropoffz);
+            P_SetThingPosition(actor as *mut super::consts::CffiMobj);
+            let carry =
+                movefactor * ((FRACUNIT / ORIG_FRICTION_FACTOR as c_int / 4) as fixed_t);
+            (*actor).momx += crate::doom::m_fixed::FixedMul(deltax, carry);
+            (*actor).momy += crate::doom::m_fixed::FixedMul(deltay, carry);
+        }
+        ok
+    }
+    else if mbf_friends()
+    {
+        Boolean::from_raw(try_move_dropoff(actor as *mut CffiMobj, tryx, tryy, dropoff))
+    }
+    else
+    {
+        Boolean::from_raw(P_TryMove(actor as *mut CffiMobj, tryx, tryy))
+    };
+
     if try_ok.is_false()
     {
         if(*actor).flags & MF_FLOAT as c_int != 0 && floatok != 0
@@ -241,6 +403,11 @@ pub unsafe extern "C" fn move_step(actor: *mut mobj_t) -> Boolean
         // `good` flag without drawing (the `compatibility ||` arm
         // short-circuits first); the draw only fires when the branch is
         // live (table D row 1 of the RNG classification).
+        //? MBF's own tail (mbf p_enemy.c:416-417: `good && (demo_version <
+        //? 203 || comp[comp_doorstuck] || (pr_opendoor >= 230) ^ (good & 1))`,
+        //? with `blockline` classification) is F2-M4-T5's `MbfDoorStuck`
+        //? rewrite; until that lands the MBF tier runs the Boom arm --
+        //? disclosed interim, no MBF demo golden exists before T6.
         if good.is_false() { return good; }
         if crate::doom::compat::queries::door_stuck()
         {
@@ -249,7 +416,61 @@ pub unsafe extern "C" fn move_step(actor: *mut mobj_t) -> Boolean
         return good;
     }
     else { (*actor).flags &= !(MF_INFLOAT as c_int); }
-    if(*actor).flags & MF_FLOAT as c_int == 0 { (*actor).z = (*actor).floorz; }
+    // killough 11/98 (mbf p_enemy.c:422-424): fall more slowly, under
+    // gravity, when `felldown` -- at demo version 203 a monster whose
+    // last try deliberately dropped off does not snap to the floor.
+    // Below the MBF tier `felldown` is never set, so the snap is the
+    // vanilla unconditional one.
+    if(*actor).flags & MF_FLOAT as c_int == 0 && (!felldown || !mbf_friends())
+    {
+        (*actor).z = (*actor).floorz;
+    }
+    Boolean::TRUE
+}
+
+/// killough 9/12/98 (mbf p_enemy.c:435-475): `P_SmartMove` -- `P_Move`
+/// plus the lift/hazard awareness: stay on a lift the target is on
+/// (`pr_stayonlift` hold), jump down to a close target for dogs (the
+/// dog-jump arm lands with F2-M4-T4c), and back out of crushing or
+/// damaging areas (`pr_avoidcrush` escape; the under-damage sensor is
+/// the msecnode window stub). MBF-tier only -- called from the MBF arms
+/// of [`try_walk`] / [`action_chase`].
+unsafe fn smart_move(actor: *mut mobj_t) -> Boolean
+{
+    let target: *mut mobj_t = (*actor).target;
+
+    // killough 9/12/98 (mbf p_enemy.c:440-443): stay on a lift if the
+    // target is on one -- `!comp[comp_staylift]` is the
+    // `monsters_stay_on_lifts()` gate.
+    let on_lift = monsters_stay_on_lifts()
+        && !target.is_null()
+        && (*target).health > 0
+        && (*(*(*target).subsector).sector).tag == (*(*(*actor).subsector).sector).tag
+        && mbf::is_on_lift(actor);
+
+    let under_damage: c_int = if avoid_hazards() { mbf::is_under_damage(actor) } else { 0 };
+
+    // killough 10/98 (mbf p_enemy.c:447-458): allow dogs to drop off of
+    // taller ledges sometimes -- dropoff 2 means only up to 128 high,
+    // and only if the target is immediately on the other side. The
+    // F2-M4-T4c dog arm adds the `MT_DOGS` branch here.
+
+    if move_step_dropoff(actor, 0).is_false() { return Boolean::FALSE; }
+
+    // killough 9/9/98 (mbf p_enemy.c:463-472): avoid crushing ceilings
+    // or other damaging areas.
+    let now_damage: c_int = if avoid_hazards() { mbf::is_under_damage(actor) } else { 0 };
+    if (on_lift
+        && P_Random_class(PrClass::StayOnLift) < 230 as c_int
+        && !mbf::is_on_lift(actor))
+        || (avoid_hazards()
+            && under_damage == 0
+            && now_damage != 0
+            && (now_damage < 0 || P_Random_class(PrClass::AvoidCrush) < 200 as c_int))
+    {
+        (*actor).movedir = DI_NODIR as c_int; // avoid the area (most of the time anyway)
+    }
+
     Boolean::TRUE
 }
 
@@ -266,39 +487,33 @@ pub unsafe extern "C" fn move_step(actor: *mut mobj_t) -> Boolean
 #[export_name = "P_TryWalk"]
 pub unsafe extern "C" fn try_walk(actor: *mut mobj_t) -> Boolean
 {
-    if move_step(actor).is_false() { return Boolean::FALSE; }
+    // killough 9/12/98 (mbf p_enemy.c:489-495): the MBF chase walks
+    // through `P_SmartMove` (lift/hazard awareness); vanilla and Boom
+    // walk through the plain step. One body, tier-dispatched.
+    let stepped = if mbf_friends() { smart_move(actor) } else { move_step(actor) };
+    if stepped.is_false() { return Boolean::FALSE; }
     (*actor).movecount = P_Random_class(PrClass::TryWalk) & 15 as c_int;
     Boolean::TRUE
 }
 
-/// Selects a new movement direction for `actor` based on the vector to its target.
-///
-/// Algorithm (mirrors `P_NewChaseDir` in `p_enemy.c`):
-/// 1. Compute axis-aligned directions toward the target (`d[1]`, `d[2]`).
-/// 2. Prefer the diagonal that combines both axes; try it first if not a U-turn.
-/// 3. With 20% probability (or if |dy|>|dx|) swap x/y preference.
-/// 4. Filter out the reverse direction and try each axis individually.
-/// 5. Fall back to continuing the previous direction.
-/// 6. Last resort: sweep all eight directions (randomly forward or backward).
-/// 7. If still blocked, set `movedir = DI_NODIR`.
-///
-/// Panics (via `i_error!`) if `actor->target` is null.
+/// `P_DoNewChaseDir` (killough 9/8/98, `mbf p_enemy.c:506-559`): the
+/// direction chooser proper -- everything but what determines the new
+/// direction. Bit-exact with the direction half of the vanilla
+/// `P_NewChaseDir` this tree carried before F2-M4-T4 (the reference
+/// split the function; the chooser's draw order is identical:
+/// `pr_newchase` swap, `pr_newchasedir` sweep).
 ///
 /// # Safety
 ///
-/// `actor` must be non-null with a valid, non-null `target`. Called from C.
-#[doc(alias = "P_NewChaseDir")]
-#[export_name = "P_NewChaseDir"]
-pub unsafe extern "C" fn new_chase_dir(actor: *mut mobj_t)
+/// `actor` must be non-null with a valid movedir; `deltax`/`deltay` are
+/// the (possibly reversed) chase vector.
+unsafe fn do_new_chase_dir(actor: *mut mobj_t, deltax: fixed_t, deltay: fixed_t)
 {
     let mut d: [dirtype_t; 3] = [DI_EAST; 3];
     let mut tdir: c_int;
 
-    if(*actor).target.is_null() { i_error!("P_NewChaseDir: called with no target"); }
     let olddir: dirtype_t = (*actor).movedir as dirtype_t;
     let turnaround: dirtype_t = opposite[olddir as usize];
-    let deltax: fixed_t = (*(*actor).target).x - (*actor).x;
-    let deltay: fixed_t = (*(*actor).target).y - (*actor).y;
     if deltax > 10 as c_int * FRACUNIT { d[1 as c_int as usize] = DI_EAST; }
     else if deltax < -10 as c_int * FRACUNIT { d[1 as c_int as usize] = DI_WEST; }
     else { d[1 as c_int as usize] = DI_NODIR; }
@@ -312,18 +527,18 @@ pub unsafe extern "C" fn new_chase_dir(actor: *mut mobj_t)
                 + (deltax > 0 as c_int) as c_int) as usize] as c_int;
             if(*actor).movedir != turnaround as c_int && try_walk(actor).is_truthy() { return; }
         }
-    
+
     if P_Random_class(PrClass::NewChase) > 200 as c_int || (deltay as c_int).abs() > (deltax as c_int).abs()
     {
         tdir = d[1 as c_int as usize] as c_int;
         d[1 as c_int as usize] = d[2 as c_int as usize];
         d[2 as c_int as usize] = tdir as dirtype_t;
     }
-    
+
     if d[1 as c_int as usize] as c_uint == turnaround as c_uint { d[1 as c_int as usize] = DI_NODIR; }
-    
+
     if d[2 as c_int as usize] as c_uint == turnaround as c_uint { d[2 as c_int as usize] = DI_NODIR; }
-    
+
     if d[1 as c_int as usize] as c_uint != DI_NODIR as c_int as c_uint
     {
         (*actor).movedir = d[1 as c_int as usize] as c_int;
@@ -373,6 +588,99 @@ pub unsafe extern "C" fn new_chase_dir(actor: *mut mobj_t)
     (*actor).movedir = DI_NODIR as c_int;
 }
 
+/// Selects a new movement direction for `actor` based on the vector to
+/// its target. Vanilla shape: straight at the target. The MBF preamble
+/// (killough 8/8/98 - 10/98, `mbf p_enemy.c:638-698`) adds, before the
+/// chooser: the controlled-dropoff avoidance steering
+/// (`P_AvoidDropoff`, `pr_`-free), the distfriend keep-away for
+/// friends, and `monster_backing`'s strafe away from armed enemies
+/// (`pr_enemystrafe`); after the chooser it transfers the strafe count
+/// into `movecount`.
+///
+/// # Safety
+///
+/// `actor` must be non-null with a valid, non-null `target`. Called
+/// from C.
+#[doc(alias = "P_NewChaseDir")]
+#[export_name = "P_NewChaseDir"]
+pub unsafe extern "C" fn new_chase_dir(actor: *mut mobj_t)
+{
+    if(*actor).target.is_null() { i_error!("P_NewChaseDir: called with no target"); }
+    let target: *mut mobj_t = (*actor).target;
+    let mut deltax: fixed_t = (*target).x - (*actor).x;
+    let mut deltay: fixed_t = (*target).y - (*actor).y;
+
+    // killough 8/8/98 (mbf p_enemy.c:644-698): sometimes move away from
+    // the target, keeping distance -- 1) stay a certain distance from a
+    // friend to avoid being in their way, 2) take advantage over an
+    // enemy without missiles by keeping distance. `strafecount = 0`
+    // runs unconditionally in the reference; below the MBF tier the
+    // side-car write is a no-op.
+    mbf::mbf_set_strafecount(actor, 0);
+
+    if mbf_friends()
+    {
+        // Controlled-dropoff avoidance (mbf p_enemy.c:651-663): a
+        // non-floating, non-dropping monster standing over a tall
+        // ledge (comp_dropoff clear) steers away in small steps.
+        if (*actor).floorz - mbf::mbf_dropoffz(actor) > FRACUNIT * 24
+            && (*actor).z <= (*actor).floorz
+            && (*actor).flags & (MF_DROPOFF | MF_FLOAT) as c_int == 0
+            && !controlled_dropoffs()
+            && mbf::avoid_dropoff(actor) != 0
+        {
+            do_new_chase_dir(actor, mbf::DROPOFF_DELTAX, mbf::DROPOFF_DELTAY);
+            // If moving away from dropoff, set movecount to 1 so that
+            // small steps are taken to get the monster away.
+            (*actor).movecount = 1;
+            return;
+        }
+
+        let dist: fixed_t = P_AproxDistance(deltax, deltay);
+
+        // Move away from friends when too close, except in certain
+        // situations (e.g. a crowded lift) (mbf p_enemy.c:671-674).
+        if (*actor).flags & (*target).flags & MF_FRIEND as c_int != 0
+            && (friend_distance() as c_int).wrapping_shl(FRACBITS) > dist
+            && !mbf::is_on_lift(target)
+            && mbf::is_under_damage(actor) == 0
+        {
+            deltax = -deltax;
+            deltay = -deltay;
+        }
+        else if (*target).health > 0
+            && ((*actor).flags ^ (*target).flags) & MF_FRIEND as c_int != 0
+        {
+            // Live enemy target (mbf p_enemy.c:676-688): back away from
+            // a melee-capable pursuer when `monster_backing` is set --
+            // the `pr_enemystrafe` strafe-length draw.
+            if monsters_back_out()
+                && (*((*actor).info as *mut MobjInfo)).missilestate != 0
+                && (*actor).mobjtype != MT_SKULL
+                && ((*((*target).info as *mut MobjInfo)).missilestate == 0
+                    && dist < MELEERANGE * 2
+                    || (!(*target).player.is_null()
+                        && dist < MELEERANGE * 3
+                        && ((*((*target).player as *mut PlayerT)).readyweapon == WP_FIST
+                            || (*((*target).player as *mut PlayerT)).readyweapon
+                                == WP_CHAINSAW)))
+            {
+                mbf::mbf_set_strafecount(actor, P_Random_class(PrClass::EnemyStrafe) & 15);
+                deltax = -deltax;
+                deltay = -deltay;
+            }
+        }
+    }
+
+    do_new_chase_dir(actor, deltax, deltay);
+
+    // If strafing, set movecount to strafecount so that old Doom logic
+    // still works the same, except in the strafing part (mbf
+    // p_enemy.c:696-697).
+    let strafecount = mbf::mbf_strafecount(actor);
+    if strafecount != 0 { (*actor).movecount = strafecount; }
+}
+
 /// Scans active players to find a visible target for `actor`; returns `TRUE` if one is found.
 ///
 /// Iterates up to four player slots starting from `actor->lastlook`, cycling with `& 3`.
@@ -382,6 +690,18 @@ pub unsafe extern "C" fn new_chase_dir(actor: *mut mobj_t)
 /// the actor (angle difference in ANG90..ANG270) unless they are within melee range.
 /// On success sets `actor->target` to the found player's map object.
 ///
+/// MBF arms (F2-M4-T4): a FRIEND takes the killough 9/9/98 friendly
+/// scan (`mbf p_enemy.c:779-809`) -- any live player, visible or not;
+/// a missile-state friend drops into its see state and clears JUSTHIT
+/// to avoid refiring at the player. A found target grants the 203
+/// pursuit threshold (`threshold = 60` while `comp_pursuit` is clear,
+/// `mbf p_enemy.c:838-841`). The stop-count dispatch: MBF keeps the
+/// plain 2 (`demo_version >= 203`, `mbf p_enemy.c:816-817`), Boom's
+/// monster-memory scan examines up to MAXPLAYERS when
+/// `monsters_remember` is set (`boom p_enemy.c:424-434` -- an M3-row
+/// site rewired at this T4 touch; our recorded Boom demos carry the
+/// byte as 0, so the arm is golden-inert), and vanilla keeps 2.
+///
 /// # Safety
 ///
 /// `actor` must be a non-null, valid `mobj_t`. The global `players` array and
@@ -390,6 +710,44 @@ pub unsafe extern "C" fn new_chase_dir(actor: *mut mobj_t)
 #[export_name = "P_LookForPlayers"]
 pub unsafe extern "C" fn look_for_players(actor: *mut mobj_t, allaround: Boolean) -> Boolean
 {
+    // killough 9/9/98 (mbf p_enemy.c:779-809): friendly monsters go
+    // about players differently -- go back to a player, no matter
+    // whether it's visible or not.
+    if mbf_friends() && (*actor).flags & MF_FRIEND as c_int != 0
+    {
+        for anyone in 0..=1
+        {
+            for c in 0..crate::doom::d_player::MAXPLAYERS
+            {
+                if playeringame[c] != 0
+                    && players[c].playerstate == PST_LIVE
+                    && (anyone == 1
+                        || mbf::is_visible(
+                            actor,
+                            players[c].mo as *mut mobj_t,
+                            allaround.is_truthy(),
+                        ))
+                {
+                    (*actor).target = players[c].mo as *mut mobj_t;
+
+                    // killough 12/98: get out of refiring loop, to avoid
+                    // hitting the player accidentally.
+                    if (*((*actor).info as *mut MobjInfo)).missilestate != 0
+                    {
+                        P_SetMobjState(
+                            actor,
+                            (*((*actor).info as *mut MobjInfo)).seestate as statenum_t,
+                        );
+                        (*actor).flags &= !(MF_JUSTHIT as c_int);
+                    }
+
+                    return Boolean::TRUE;
+                }
+            }
+        }
+        return Boolean::FALSE;
+    }
+
     let mut c: c_int;
 
     let mut player: *mut PlayerT;
@@ -397,6 +755,18 @@ pub unsafe extern "C" fn look_for_players(actor: *mut mobj_t, allaround: Boolean
     let mut an: angle_t;
 
     let mut dist: fixed_t;
+
+    // The stop-count dispatch (boom p_enemy.c:424-434, mbf
+    // p_enemy.c:816-817): MBF keeps the plain 2 -- the monster-memory
+    // stop count is version-gated off at 203; Boom examines up to
+    // MAXPLAYERS slots when the demo's `monsters_remember` byte is set;
+    // vanilla (no option byte, always off) keeps 2.
+    let stopc: c_int = if mbf_friends()
+    {
+        2
+    }
+    else if monsters_remember() { crate::doom::d_player::MAXPLAYERS as c_int }
+    else { 2 };
 
     c = 0 as c_int;
     let stop: c_int = ((*actor).lastlook - 1 as c_int) & 3 as c_int;
@@ -408,7 +778,7 @@ pub unsafe extern "C" fn look_for_players(actor: *mut mobj_t, allaround: Boolean
             {
                 let c2rust_fresh1 = c;
                 c += 1;
-                if c2rust_fresh1 == 2 as c_int || (*actor).lastlook == stop { return Boolean::FALSE; }
+                if c2rust_fresh1 == stopc || (*actor).lastlook == stop { return Boolean::FALSE; }
                 player = (&raw mut players as *mut PlayerT).offset((*actor).lastlook as isize);
                 if(*player).health > 0 as c_int
                 {
@@ -423,7 +793,7 @@ pub unsafe extern "C" fn look_for_players(actor: *mut mobj_t, allaround: Boolean
                                 (*((*player).mo as *mut mobj_t)).x,
                                 (*((*player).mo as *mut mobj_t)).y,
                             ).wrapping_sub((*actor).angle);
-                            
+
                             if an > ANG90 as angle_t && an < ANG270
                             {
                                 dist = P_AproxDistance(
@@ -434,12 +804,44 @@ pub unsafe extern "C" fn look_for_players(actor: *mut mobj_t, allaround: Boolean
                             }
                         }
                         (*actor).target = (*player).mo as *mut mobj_t;
+
+                        // killough 9/9/98 (mbf p_enemy.c:838-841): give
+                        // monsters a threshold towards getting players
+                        // (we don't want it to be too easy for a player
+                        // with dogs).
+                        if monster_pursuit() { (*actor).threshold = 60 as c_int; }
+
                         return Boolean::TRUE;
                     }
                 }
             }
         }
         (*actor).lastlook = ((*actor).lastlook + 1 as c_int) & 3 as c_int;
+    }
+}
+
+/// `P_LookForTargets` (killough 9/5/98, `mbf p_enemy.c:936-941`): look
+/// for targets to go after, depending on the kind of monster. Below the
+/// MBF tier this is exactly `P_LookForPlayers` (the monster-vs-monster
+/// search does not exist there). A FRIEND searches monsters first and
+/// falls back to players; an enemy searches players first.
+///
+/// # Safety
+///
+/// `actor` must be a non-null, valid `mobj_t`; the side-car state must
+/// be live at the MBF tier.
+pub unsafe extern "C" fn look_for_targets(actor: *mut mobj_t, allaround: Boolean) -> Boolean
+{
+    if !mbf_friends() { return look_for_players(actor, allaround); }
+    if (*actor).flags & MF_FRIEND as c_int != 0
+    {
+        if mbf::look_for_monsters(actor, allaround.is_truthy()) { return Boolean::TRUE; }
+        look_for_players(actor, allaround)
+    }
+    else
+    {
+        if look_for_players(actor, allaround).is_truthy() { return Boolean::TRUE; }
+        Boolean::from_raw(mbf::look_for_monsters(actor, allaround.is_truthy()) as c_uint)
     }
 }
 
@@ -460,17 +862,59 @@ pub unsafe extern "C" fn look_for_players(actor: *mut mobj_t, allaround: Boolean
 pub unsafe extern "C" fn action_look(actor: *mut mobj_t)
 {
     (*actor).threshold = 0 as c_int;
-    let targ: *mut mobj_t = (*(*(*actor).subsector).sector).soundtarget as *mut mobj_t;
-    '_seeyou:
+    // killough 7/18/98 (mbf p_enemy.c:1001): the pursuecount resets with
+    // the threshold (MBF side state; a no-op below the MBF tier).
+    if mbf_friends() { mbf::mbf_set_pursuecount(actor, 0); }
+
+    // The wake ladder (mbf p_enemy.c:1002-1008):
+    //   if (!(FRIEND && P_LookForTargets(false)) &&
+    //       !((targ = soundtarget) && SHOOTABLE &&
+    //         (P_SetTarget(&target, targ), !AMBUSH || P_CheckSight)) &&
+    //       (FRIEND || !P_LookForTargets(false)))
+    //     return;
+    // Below the MBF tier every FRIEND term is false and the ladder
+    // reduces to the vanilla order: the soundtarget probe, then
+    // `P_LookForPlayers` (the `look_for_targets` dispatch is the same
+    // function there). The target is assigned BEFORE the ambush/sight
+    // tests in both shapes.
+    let mut woke = false;
+    'wake:
     {
+        // A friend looks for monsters first (the ladder's first clause).
+        if mbf_friends()
+            && (*actor).flags & MF_FRIEND as c_int != 0
+            && look_for_targets(actor, Boolean::FALSE).is_truthy()
+        {
+            woke = true;
+            break 'wake;
+        }
+
+        let targ: *mut mobj_t = (*(*(*actor).subsector).sector).soundtarget as *mut mobj_t;
         if !targ.is_null() && (*targ).flags & MF_SHOOTABLE as c_int != 0
         {
             (*actor).target = targ;
-            if(*actor).flags & MF_AMBUSH as c_int != 0 { if P_CheckSight(actor, (*actor).target) != 0 { break '_seeyou; } }
-            else { break '_seeyou; }
+            if (*actor).flags & MF_AMBUSH as c_int == 0
+            {
+                woke = true;
+                break 'wake;
+            }
+            if P_CheckSight(actor, targ) != 0
+            {
+                woke = true;
+                break 'wake;
+            }
         }
-        if look_for_players(actor, Boolean::FALSE).is_false() { return; }
+
+        // A friend never falls through to a second scan (its clause-1
+        // look already ran); an enemy looks for players.
+        if mbf_friends() && (*actor).flags & MF_FRIEND as c_int != 0
+        {
+            woke = true;
+            break 'wake;
+        }
+        if look_for_targets(actor, Boolean::FALSE).is_truthy() { woke = true; }
     }
+    if !woke { return; }
     if(*((*actor).info as *mut MobjInfo)).seesound != Sfx::None
     {
         let sound = match (*((*actor).info as *mut MobjInfo)).seesound
@@ -519,7 +963,14 @@ pub unsafe extern "C" fn action_chase(actor: *mut mobj_t)
         if(*actor).target.is_null() || (*(*actor).target).health <= 0 as c_int { (*actor).threshold = 0 as c_int; }
         else { (*actor).threshold -= 1; }
     }
-    if(*actor).movedir < 8 as c_int
+    // killough 9/7/98 (mbf p_enemy.c:1078-1091): keep facing towards
+    // the target when strafing or backing out -- a strafing monster
+    // turns through `A_FaceTarget` instead of the movedir snap.
+    if mbf_friends() && mbf::mbf_strafecount(actor) != 0
+    {
+        super::attacks::action_face_target(actor);
+    }
+    else if(*actor).movedir < 8 as c_int
     {
         (*actor).angle &= ((7 as c_int) << 29 as c_int) as angle_t;
         delta = (*actor).angle.wrapping_sub(((*actor).movedir << 29 as c_int) as angle_t) as c_int;
@@ -528,7 +979,10 @@ pub unsafe extern "C" fn action_chase(actor: *mut mobj_t)
     }
     if(*actor).target.is_null() || (*(*actor).target).flags & MF_SHOOTABLE as c_int == 0
     {
-        if look_for_players(actor, Boolean::TRUE).is_truthy() { return; }
+        // killough 9/5/98 (mbf p_enemy.c:1095): look for a new target
+        // through `P_LookForTargets` (the friend/enemy dispatch); below
+        // the MBF tier that is exactly `P_LookForPlayers`.
+        if look_for_targets(actor, Boolean::TRUE).is_truthy() { return; }
         P_SetMobjState(
             actor,
             (*((*actor).info as *mut MobjInfo)).spawnstate as statenum_t,
@@ -554,6 +1008,13 @@ pub unsafe extern "C" fn action_chase(actor: *mut mobj_t)
             actor,
             (*((*actor).info as *mut MobjInfo)).meleestate as statenum_t,
         );
+        // killough 8/98 (mbf p_enemy.c:1115-1116): a melee-only monster
+        // remembers an attack, so the JUSTHIT arms above keep it
+        // fighting. MBF-tier only.
+        if mbf_friends() && (*((*actor).info as *mut MobjInfo)).missilestate == 0
+        {
+            (*actor).flags |= MF_JUSTHIT as c_int;
+        }
         return;
     }
     if(*((*actor).info as *mut MobjInfo)).missilestate != 0 &&
@@ -571,9 +1032,88 @@ pub unsafe extern "C" fn action_chase(actor: *mut mobj_t)
             return;
         }
     
-    if netgame != 0 && (*actor).threshold == 0 && P_CheckSight(actor, (*actor).target) == 0 && look_for_players(actor, Boolean::TRUE).is_truthy() { return; }
+    if (*actor).threshold == 0
+    {
+        if !mbf_friends()
+        {
+            // killough 9/9/98, backward demo compatibility (mbf
+            // p_enemy.c:1131-1136): the vanilla/Boom netgame re-look.
+            if netgame != 0
+                && P_CheckSight(actor, (*actor).target) == 0
+                && look_for_players(actor, Boolean::TRUE).is_truthy()
+            {
+                return;
+            }
+        }
+        else if help_friends() && mbf::help_friend(actor)
+        {
+            return; // killough 9/8/98: help friends in need (mbf p_enemy.c:1138-1139)
+        }
+        else
+        {
+            // killough 7/18/98, 9/9/98 (mbf p_enemy.c:1140-1168): look
+            // for new targets if the current one is bad or out of view.
+            if mbf::mbf_pursuecount(actor) != 0
+            {
+                mbf::mbf_set_pursuecount(actor, mbf::mbf_pursuecount(actor) - 1);
+            }
+            else
+            {
+                mbf::mbf_set_pursuecount(actor, BASETHRESHOLD);
+
+                // If the current target is bad and a new one is found,
+                // return (mbf p_enemy.c:1148-1155). `comp[comp_pursuit]`
+                // reads through `!monster_pursuit()`; the infighting knob
+                // through `InfightStyle`.
+                let target = (*actor).target;
+                let target_good = !target.is_null()
+                    && (*target).health > 0
+                    && ((!monster_pursuit() && netgame == 0)
+                        || ((((*target).flags ^ (*actor).flags) & MF_FRIEND as c_int != 0
+                            || ((*actor).flags & MF_FRIEND as c_int == 0
+                                && infighting_style() == InfightStyle::Vanilla))
+                            && P_CheckSight(actor, target) != 0));
+                if !target_good && look_for_targets(actor, Boolean::TRUE).is_truthy()
+                {
+                    return;
+                }
+
+                // If the monster is a missile-less friend, give up
+                // pursuit and return to the player if no attacks have
+                // occurred recently (mbf p_enemy.c:1162-1167).
+                if (*((*actor).info as *mut MobjInfo)).missilestate == 0
+                    && (*actor).flags & MF_FRIEND as c_int != 0
+                {
+                    if (*actor).flags & MF_JUSTHIT as c_int != 0
+                    {
+                        (*actor).flags &= !(MF_JUSTHIT as c_int); // if recent action, keep fighting
+                    }
+                    else if look_for_players(actor, Boolean::TRUE).is_truthy()
+                    {
+                        return; // else return to player
+                    }
+                }
+            }
+        }
+    }
+    // killough 10/98 (mbf p_enemy.c:1170-1171): tick the strafe.
+    if mbf_friends()
+    {
+        let strafecount = mbf::mbf_strafecount(actor);
+        if strafecount != 0 { mbf::mbf_set_strafecount(actor, strafecount - 1); }
+    }
     (*actor).movecount -= 1;
-    if(*actor).movecount < 0 as c_int || move_step(actor).is_false() { new_chase_dir(actor); }
+    // ! The `movecount < 0` test MUST short-circuit the step attempt
+    // ! (mbf p_enemy.c:1174: `if (--actor->movecount<0 ||
+    // ! !P_SmartMove(actor)) P_NewChaseDir(actor)`) -- when the move
+    // ! counter expires the monster does NOT attempt a step this tic,
+    // ! and the step path carries RNG draws. An eager dispatch here
+    // ! desyncs vanilla at the first expired movecount.
+    if(*actor).movecount < 0 as c_int
+        || (if mbf_friends() { smart_move(actor) } else { move_step(actor) }).is_false()
+    {
+        new_chase_dir(actor);
+    }
     if(*((*actor).info as *mut MobjInfo)).activesound != Sfx::None && P_Random_class(PrClass::See) < 3 as c_int
     {
         S_StartSound(

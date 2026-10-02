@@ -168,6 +168,10 @@ pub use move_::{
     teleport_move as P_TeleportMove, thing_height_clip as P_ThingHeightClip,
     try_move as P_TryMove,
 };
+//* F2-M4-T4: the MBF dropoff-parameterized move (killough's 4th
+//* argument, `mbf p_map.c:703`) -- the freeze-zone callers keep the
+//* 3-arg `P_TryMove` export; the MBF chase walks through this.
+pub(crate) use move_::try_move_dropoff;
 pub(crate) use move_::check_sides;
 pub use radius::{pit_radius_attack as PIT_RadiusAttack, radius_attack as P_RadiusAttack};
 pub use sector::{change_sector as P_ChangeSector, pit_change_sector as PIT_ChangeSector};
@@ -186,8 +190,8 @@ pub(crate) use consts::MAXSPECIALCROSS;
 //* path-stability re-export: the movement scratchpad keeps its module-
 //* root paths (p_enemy, p_mobj, c_tests/p_map_c zero-default pins).
 pub use state::{
-    ceilingline, floatok, numspechit, spechit, tmbbox, tmceilingz, tmdropoffz, tmflags, tmfloorz,
-    tmthing, tmx, tmy,
+    ceilingline, felldown, floatok, numspechit, spechit, tmbbox, tmceilingz, tmdropoffz, tmflags,
+    tmfloorz, tmthing, tmx, tmy,
 };
 
 //* path-stability re-export: the slide state keeps its module-root paths

@@ -434,7 +434,7 @@ pub unsafe fn mbf_thread_move_to_front(mo: *mut mobj_t)
 
 /// `P_IsVisible` (`mbf p_enemy.c:706-717`): the front-semicircle +
 /// melee-range gate (unless allaround), then line of sight.
-unsafe fn is_visible(actor: *mut mobj_t, mo: *mut mobj_t, allaround: bool) -> bool
+pub(super) unsafe fn is_visible(actor: *mut mobj_t, mo: *mut mobj_t, allaround: bool) -> bool
 {
     if !allaround
     {

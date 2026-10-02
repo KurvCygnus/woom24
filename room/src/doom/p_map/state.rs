@@ -78,6 +78,15 @@ pub static mut tmceilingz: fixed_t = 0;
 #[no_mangle]
 pub static mut tmdropoffz: fixed_t = 0;
 
+/// killough 11/98 (`mbf p_map.c:707`, `felldown`): whether the move
+/// `P_TryMove` just validated was a deliberate dropoff (more than 24
+/// down, no gravity). MBF reads it in `P_Move`'s z-snap (`mbf
+/// p_enemy.c:422-424`: a falling monster does not snap to the floor at
+/// demo version 203). Never set below the MBF tier -- the write sits in
+/// the MBF dropoff-clipping arm only.
+#[no_mangle]
+pub static mut felldown: bool = false;
+
 /// The linedef that produced the current value of `tmceilingz`.
 ///
 /// Missiles use this to avoid exploding against "sky hack" walls: if the

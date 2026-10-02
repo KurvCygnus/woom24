@@ -42,8 +42,8 @@ use super::consts::{
 };
 use super::spechit::spechit_overrun;
 use super::state::{
-    ceilingline, floatok, numspechit, spechit, tmbbox, tmceilingz, tmdropoffz, tmflags, tmfloorz,
-    tmthing, tmx, tmy, TeleptMobj,
+    ceilingline, felldown, floatok, numspechit, spechit, tmbbox, tmceilingz, tmdropoffz, tmflags,
+    tmfloorz, tmthing, tmx, tmy, TeleptMobj,
 };
 
 /// Blockmap iterator callback used by `teleport_move` to stomp any thing
@@ -149,6 +149,10 @@ pub unsafe extern "C" fn teleport_move(thing: *mut mobj_t, x: fixed_t, y: fixed_
     P_UnsetThingPosition(thing);
     (*thing).floorz = tmfloorz;
     (*thing).ceilingz = tmceilingz;
+    // killough 11/98 (mbf p_map.c:262): the teleport destination's
+    // dropoff floor rides the same write (side-car mirror; a no-op
+    // below the MBF tier).
+    crate::doom::p_enemy::friends::mbf_set_dropoffz(thing as *mut crate::doom::p_telept::mobj_t, tmdropoffz);
     (*thing).x = x;
     (*thing).y = y;
     P_SetThingPosition(thing);
@@ -472,7 +476,33 @@ pub unsafe extern "C" fn check_position(thing: *mut mobj_t, x: fixed_t, y: fixed
 #[export_name = "P_TryMove"]
 pub unsafe extern "C" fn try_move(thing: *mut mobj_t, x: fixed_t, y: fixed_t) -> c_uint
 {
+    try_move_dropoff(thing, x, y, 0)
+}
+
+/// killough's dropoff-parameterized `P_TryMove` (`mbf p_map.c:703`):
+/// `dropoff` is 0 (no controlled dropoff), 1 (allowed) or 2 (the dog
+/// ledge-jump: only up to a 128 drop and only when the target stands on
+/// the other side). Below the MBF tier `controlled_dropoffs()` is false
+/// and the body is the vanilla step exactly (the `dropoff` parameter is
+/// dead); at the MBF tier the clipping block follows the reference's
+/// comp/monkeys arms and records `felldown` for `P_Move`'s z-snap.
+///
+/// # Safety
+///
+/// `thing` must be a valid, non-null pointer to a live `mobj_t`; the
+/// map structures must be initialised.
+pub(crate) unsafe fn try_move_dropoff(
+    thing: *mut mobj_t,
+    x: fixed_t,
+    y: fixed_t,
+    dropoff: c_int,
+) -> c_uint
+{
     floatok = 0;
+    // killough 11/98 (mbf p_map.c:707): the dropoff flag resets with
+    // floatok (read by P_Move's z-snap at the MBF tier; never set below
+    // it).
+    felldown = false;
     if check_position(thing, x, y) == 0 { return 0; }
     if (*thing).flags & MF_NOCLIP == 0
     {
@@ -480,7 +510,47 @@ pub unsafe extern "C" fn try_move(thing: *mut mobj_t, x: fixed_t, y: fixed_t) ->
         floatok = 1;
         if(*thing).flags & MF_TELEPORT == 0 && tmceilingz - (*thing).z < (*thing).height { return 0; }
         if(*thing).flags & MF_TELEPORT == 0 && tmfloorz - (*thing).z > 24 * FRACUNIT { return 0; }
-        if(*thing).flags & (MF_DROPOFF | MF_FLOAT) == 0 && tmfloorz - tmdropoffz > 24 * FRACUNIT { return 0; }
+        if(*thing).flags & (MF_DROPOFF | MF_FLOAT) == 0
+        {
+            if !crate::doom::compat::queries::controlled_dropoffs()
+            {
+                // The vanilla/Boom clip and the MBF comp_dropoff arm are
+                // the same test (mbf p_map.c:735-738: comp_dropoff set =
+                // the old behavior).
+                if tmfloorz - tmdropoffz > 24 * FRACUNIT { return 0; }
+            }
+            else
+            {
+                // killough 3/15/98, 7/24/98, 10/98, 11/98 (mbf p_map.c:740-753):
+                // allow dropoffs in controlled circumstances; improve the
+                // symmetry of the clipping on stairs when `monkeys` is set.
+                if dropoff == 0
+                    || (dropoff == 2 // large jump down (e.g. dogs)
+                        && (tmfloorz - tmdropoffz > 128 * FRACUNIT
+                            || (*thing).target.is_null()
+                            || (*(  (*thing).target as *mut crate::doom::p_telept::mobj_t)).z > tmdropoffz))
+                {
+                    if !crate::doom::compat::queries::monkeys()
+                    {
+                        if tmfloorz - tmdropoffz > 24 * FRACUNIT { return 0; }
+                    }
+                    else if (*thing).floorz - tmfloorz > 24 * FRACUNIT
+                        || crate::doom::p_enemy::friends::mbf_dropoffz(thing as *mut crate::doom::p_telept::mobj_t)
+                            - tmdropoffz
+                            > 24 * FRACUNIT
+                    {
+                        return 0;
+                    }
+                }
+                else
+                {
+                    // dropoff allowed -- record whether it fell more than 24
+                    // (read by P_Move's z-snap, mbf p_enemy.c:423).
+                    felldown = (*thing).flags & crate::doom::info::MF_NOGRAVITY == 0
+                        && (*thing).z - tmfloorz > 24 * FRACUNIT;
+                }
+            }
+        }
     }
 
     P_UnsetThingPosition(thing);
@@ -488,6 +558,9 @@ pub unsafe extern "C" fn try_move(thing: *mut mobj_t, x: fixed_t, y: fixed_t) ->
     let oldy = (*thing).y;
     (*thing).floorz = tmfloorz;
     (*thing).ceilingz = tmceilingz;
+    // killough 11/98 (mbf p_map.c:775): keep track of dropoffs (the
+    // side-car mirror of `mobj->dropoffz`; a no-op below the MBF tier).
+    crate::doom::p_enemy::friends::mbf_set_dropoffz(thing as *mut crate::doom::p_telept::mobj_t, tmdropoffz);
     (*thing).x = x;
     (*thing).y = y;
     P_SetThingPosition(thing);
