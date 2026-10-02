@@ -137,9 +137,10 @@ mod tests
                 Feature::GeneralizedSpecials,
             ] as &[Feature]
         );
-        //* Mbf's interim arm: the Boom set copied (a distinct static --
-        //* the by-reference pin above enforces that), extended by the
-        //* Mbf* capabilities in F2-M4-T3/T4.
+        //* Mbf's interim arm: the Boom set copied (content pinned below;
+        //* const promotion may dedupe the identical literals into one
+        //* static -- that is fine, the pins carry the invariant),
+        //* extended by the Mbf* capabilities in F2-M4-T3/T4.
         assert_eq!(
             profile(Complevel::Mbf),
             &[

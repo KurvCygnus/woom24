@@ -678,10 +678,15 @@ unsafe fn read_boom_header_fields(demo: &[u8]) -> (skill_t, c_int, c_int)
 /// blocks, report §1.4).
 ///
 /// The header byte 7 compatibility flag is read-and-ignored (OBSOLETE at
-/// 203; dsda skips its value, `dsda g_game.c:3782`). The Boom-prefix
-/// options bytes apply exactly as at Boom (`respawnparm` / `fastparm` /
-/// `nomonsters` reload, `mbf g_game.c` `G_ReadOptions`); the extension
-/// bytes the engine does not consume yet stay in the latched
+/// 203; dsda skips its value, `dsda g_game.c:3782`) -- the Boom latch
+/// receives `false` (the fixes arm), not the byte. The Boom-prefix
+/// options (block [0..14], byte-identical to Boom's) are latched like
+/// the Boom codec latches its options: the Boom RNG reads
+/// `boom_options().rngseed` during MBF playback too, and `demo_insurance`
+/// must not silently read 0 (review round F3 -- without the latch a
+/// custom-seed MBF demo desyncs at 1993). `respawnparm` / `fastparm` /
+/// `nomonsters` reload into their globals as at Boom. The v203
+/// extension bytes the engine does not consume yet stay in the latched
 /// `MbfDemoState` for the F2-M4-T3 gate-C queries. MBF's second
 /// `G_ReadOptions(option_p)` after `G_InitNew` (`mbf g_game.c:1063-1068`)
 /// exists for OPTIONS-lump support, which this port does not have --
@@ -702,6 +707,13 @@ unsafe fn read_mbf_header_fields(demo: &[u8]) -> (skill_t, c_int, c_int)
         Some(h) => h,
         None => I_Error(c"G_DoPlayDemo: MBF demo header truncated".as_ptr()),
     };
+    // The Boom-prefix options are latched exactly like the Boom codec
+    // latches its options (review round F3): `boom_options().rngseed`
+    // feeds the Boom RNG and `demo_insurance` reads it during MBF
+    // playback too. The obsolete compat byte latches `false` (the
+    // fixes arm) -- the gate-B queries then answer the Boom byte-0
+    // arms at this tier, which is what MBF comp-0 reproduces.
+    latch_boom_demo_state(false, header.options);
     latch_mbf_demo_state(header.extension);
     set_live_complevel(Complevel::Mbf);
     deathmatch = header.deathmatch as c_int;

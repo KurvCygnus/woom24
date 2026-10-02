@@ -50,16 +50,18 @@ pub fn profile(c: Complevel) -> &'static [Feature]
             ],
         Complevel::Mbf =>
             &[
-                //* Interim arm (F2-M4-T1): the Boom row copied verbatim,
-                //* deliberately a distinct static (tiers never share a
-                //* profile row by reference). MBF's default comp row is
-                //* all zero, which reproduces exactly the Boom byte-0
-                //* arms below (report §3.2 -- "the M3 branch sites serve
-                //* both tiers"); the exhaustive match forces the arm NOW
-                //* so the 203-'M' codec route has a tier to latch. The
-                //* Mbf* capabilities (RNG classes, comp-vector queries,
+                //* Interim arm (F2-M4-T1): the Boom row copied verbatim.
+                //* MBF's default comp row is all zero, which reproduces
+                //* exactly the Boom byte-0 arms below (report §3.2 --
+                //* "the M3 branch sites serve both tiers"); the
+                //* exhaustive match forces the arm NOW so the 203-'M'
+                //* codec route has a tier to latch. The Mbf*
+                //* capabilities (RNG classes, comp-vector queries,
                 //* friends, dogs, AI options, engine fixes, door-stuck)
-                //* land in M4-T3/T4 and extend this arm.
+                //* land in M4-T3/T4 and extend this arm. Const promotion
+                //* may dedupe identical row literals into one static --
+                //* the content pins in mod.rs carry the per-tier
+                //* invariant.
                 Feature::LimitRemoval,
                 Feature::BoomRng,
                 Feature::BoomSectorCheck,

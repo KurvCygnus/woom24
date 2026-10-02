@@ -36,7 +36,7 @@ pub enum DemoFormat
     /// MBF 2.03-format: Boom's exact 109-byte header (version byte 203 +
     /// the 6-byte MBF signature) with the v203 options-block extension
     /// (the 8 AI knobs + distfriend + comp[32] at block offsets
-    /// [15..59]), then the SAME continuous 4-byte-per-tic stream as
+    /// [14..58]), then the SAME continuous 4-byte-per-tic stream as
     /// Boom/vanilla. Never runs longtics -- no longtics exists anywhere
     /// in `reference/mbf/src` (report §1.4). Detection routes here only
     /// on the `M` signature byte (dsda g_game.c:3772-3785); the 203-`B`
@@ -268,11 +268,12 @@ pub(crate) fn clear_boom_demo_state()
 //* 1 compatibility byte + 5 gameplay bytes + the 64-byte options block +
 //* 4 playeringame bytes + 28 pad -- then ONE continuous 4-byte tic
 //* stream ending in a single `0x80`. The v203 payload lives INSIDE the
-//* options block at offsets [15..59] (the extension); offsets [0..15]
-//* are byte-identical to Boom's. The compatibility byte (header byte 7)
-//* is read and IGNORED at 203 -- OBSOLETE once MBF's comp[] vector
-//* replaces it (`mbf g_game.c:1019`; dsda skips its value,
-//* `dsda g_game.c:3782`).
+//* options block at offsets [14..58] (the extension): the Boom prefix
+//* is 14 bytes (the reserved skip at [4], rngseed big-endian at
+//* [10..14]), so `monster_infighting` is block[14] (`mbf g_game.c:2170`).
+//* The compatibility byte (header byte 7) is read and IGNORED at 203 --
+//* OBSOLETE once MBF's comp[] vector replaces it (`mbf g_game.c:1019`;
+//* dsda skips its value, `dsda g_game.c:3782`).
 
 /// The version byte an MBF 2.03 recording writes (`VERSION`,
 /// `reference/mbf/src/version.h:32`).
@@ -295,17 +296,19 @@ pub const MBF_SIGNATURE: [u8; 6] = [0x1d, b'M', b'B', b'F', 0xe6, 0x00];
 pub const MBF_HEADER_LEN: usize = BOOM_HEADER_LEN;
 
 /// The eight MBF AI knobs + distfriend -- the v203 options-block bytes
-/// that configure MBF's monster AI (report §1.3: block offsets [15..27];
-/// `mbf g_game.c:2168-2212`). Carried as demo DATA, latched at demo
-/// load; the semantic gate-C queries are F2-M4-T3.
+/// that configure MBF's monster AI (report §1.3 corrected per the
+/// review round: block offsets [14..26]; `mbf g_game.c:2170-2206`).
+/// Carried as demo DATA, latched at demo load; the semantic gate-C
+/// queries are F2-M4-T3.
 ///
-/// The neutral default (`Default`) is dsda's `!mbf_features` forcing --
+/// The neutral default ([`Default`], written by hand -- the derive would
+/// give `monster_infighting = 0`) is dsda's `!mbf_features` forcing --
 /// `monster_infighting = 1`, everything else 0 (`dsda g_game.c:2730-2741`),
 /// the same set MBF itself defaults for `< 203` demos (`mbf
-/// g_game.c:2218-2244`). `distfriend`'s recording-side config default
+/// g_game.c:2224-2244`). `distfriend`'s recording-side config default
 /// (`128 << FRACBITS`) is the F2-M4-T6 writer's concern; the neutral
 /// latch value is 0.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct MbfKnobs
 {
     /// Monsters may retarget each other (comp-independent at MBF).
@@ -328,6 +331,27 @@ pub struct MbfKnobs
     pub monkeys: u8,
 }
 
+impl Default for MbfKnobs
+{
+    /// The neutral knob set: dsda's `!mbf_features` forcing (infighting
+    /// 1, everything else 0) -- see the struct doc.
+    fn default() -> Self
+    {
+        MbfKnobs
+        {
+            monster_infighting: 1,
+            dogs: 0,
+            distfriend: 0,
+            monster_backing: 0,
+            monster_avoid_hazards: 0,
+            monster_friction: 0,
+            help_friends: 0,
+            dog_jumping: 0,
+            monkeys: 0,
+        }
+    }
+}
+
 /// The MBF demo state latched at demo load (report §3.8): the 8 AI
 /// knobs plus distfriend and the comp[32] gate-C vector, all carried in
 /// the v203 options block. Demo-load-scoped exactly like
@@ -337,11 +361,13 @@ pub struct MbfKnobs
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub struct MbfDemoState
 {
-    /// The AI knobs (block offsets [15..27]).
+    /// The AI knobs (block offsets [14..26]).
     pub knobs: MbfKnobs,
-    /// The comp vector, one byte per flag (block offsets [27..59]); the
+    /// The comp vector, one byte per flag (block offsets [26..58]); the
     /// writer stores `comp[i] != 0` so on-the-wire bytes are 0/1 (`mbf
-    /// g_game.c:2110-2114`).
+    /// g_game.c:2208-2212`). Block [58] is the pad byte dsda consumes
+    /// as "unused forceOldBsp" (`dsda g_game.c:3347-3348`) -- always 0
+    /// in MBF-written demos.
     pub comp: [u8; 32],
 }
 
@@ -370,9 +396,9 @@ pub struct MbfHeader
     pub deathmatch: u8,
     /// Viewing player.
     pub consoleplayer: u8,
-    /// The Boom-identical options prefix (block offsets [0..15]).
+    /// The Boom-identical options prefix (block offsets [0..14]).
     pub options: BoomOptions,
-    /// The v203 options extension (block offsets [15..59]).
+    /// The v203 options extension (block offsets [14..58]).
     pub extension: MbfDemoState,
     /// The four playeringame slots (offsets `header_len - 32`..).
     pub playeringame: [u8; 4],
@@ -415,16 +441,24 @@ pub fn parse_mbf_header(demo: &[u8]) -> Option<MbfHeader>
     })
 }
 
-/// Decode the v203 options-block extension (block offsets [15..59]):
+/// Decode the v203 options-block extension (block offsets [14..58]):
 /// `G_ReadOptions`'s `demo_version >= 203` branch (`mbf
-/// g_game.c:2168-2212`). Block offsets [0..15] are Boom's
-/// ([`parse_boom_options`]); [59..64] are zero pad both sides skip.
-/// Block [17] (classic_bfg) and [18] (beta_emulation) are written 0 in
-/// release builds and skipped by the reader (`mbf g_game.c:2083-2089`;
-/// dsda g_game.c:3324). A version below 203 (reachable only through an
-/// explicitly forced parse) takes MBF's reference `< 203` defaults
-/// instead: comp[i] = the header's compatibility byte, knobs neutral
-/// (`mbf g_game.c:2218-2244`). `block` is exactly
+/// g_game.c:2168-2212`, every offset verified against the writer
+/// `:2083-2114`). Block offsets [0..14] are Boom's
+/// ([`parse_boom_options`]); the extension reads are block[14]
+/// monster_infighting (`:2170`), [15] dogs (`:2173`), [16]/[17]
+/// classic_bfg/beta_emulation -- written 0 in release builds and skipped
+/// by the reader (`mbf g_game.c:2083-2089`; dsda g_game.c:3324),
+/// [18..20] distfriend big-endian (`:2189-2190`), [20] monster_backing
+/// (`:2192`), [21] monster_avoid_hazards (`:2194`), [22]
+/// monster_friction (`:2196`), [23] help_friends (`:2198`), [24]
+/// dog_jumping (`:2201`), [25] monkeys (`:2206`), [26..58] comp[32]
+/// (`:2208-2212`). Block [58] is the pad byte dsda consumes as "unused
+/// forceOldBsp" (`dsda g_game.c:3347-3348`) and [59..64] the remaining
+/// zero pad -- both sides skip them. A version below 203 (reachable
+/// only through an explicitly forced parse) takes MBF's reference
+/// `< 203` defaults instead: comp[i] = the header's compatibility byte,
+/// knobs neutral (`mbf g_game.c:2218-2244`). `block` is exactly
 /// [`BOOM_GAME_OPTION_SIZE`] bytes (the caller slices it).
 fn parse_mbf_extension(version: u8, compat_byte: u8, block: &[u8]) -> MbfDemoState
 {
@@ -433,20 +467,20 @@ fn parse_mbf_extension(version: u8, compat_byte: u8, block: &[u8]) -> MbfDemoSta
         return MbfDemoState { knobs: MbfKnobs::default(), comp: [compat_byte; 32] };
     }
     let mut comp = [0u8; 32];
-    comp.copy_from_slice(&block[27..59]);
+    comp.copy_from_slice(&block[26..58]);
     MbfDemoState
     {
         knobs: MbfKnobs
         {
-            monster_infighting: block[15],
-            dogs: block[16],
-            distfriend: u16::from_be_bytes([block[19], block[20]]),
-            monster_backing: block[21],
-            monster_avoid_hazards: block[22],
-            monster_friction: block[23],
-            help_friends: block[24],
-            dog_jumping: block[25],
-            monkeys: block[26],
+            monster_infighting: block[14],
+            dogs: block[15],
+            distfriend: u16::from_be_bytes([block[18], block[19]]),
+            monster_backing: block[20],
+            monster_avoid_hazards: block[21],
+            monster_friction: block[22],
+            help_friends: block[23],
+            dog_jumping: block[24],
+            monkeys: block[25],
         },
         comp,
     }
@@ -462,7 +496,7 @@ static mut MBF_DEMO_STATE: Option<MbfDemoState> = None;
 /// queries read.
 pub fn mbf_demo_state() -> Option<MbfDemoState> { unsafe { MBF_DEMO_STATE } }
 
-/// The demo-carried comp flag `i` (options block offsets [27..59]):
+/// The demo-carried comp flag `i` (options block offsets [26..58]):
 /// `true` when the MBF demo in play carries a nonzero byte (`mbf
 /// g_game.c:2208-2212`). `false` outside an MBF demo -- MBF's own
 /// default comp row is all zero (report §3.2), and out-of-range
@@ -775,9 +809,11 @@ mod tests
     /// signature with `sig_byte2` at offset 2 (detection's dispatch
     /// byte), `compat_byte`, fixed gameplay fields, a 64-byte options
     /// block whose Boom prefix matches `boom_header_demo`'s values plus
-    /// the v203 extension with distinctive values (the report §1.3
-    /// offsets), the playeringame block + 28-byte pad, two neutral
-    /// 4-byte tics and the end marker.
+    /// the v203 extension with distinctive values -- field-by-field per
+    /// the reference writer `G_WriteOptions` (`mbf g_game.c:2044-2126`;
+    /// the Boom prefix is 14 bytes, the extension starts at block[14]),
+    /// the playeringame block + 28-byte pad, two neutral 4-byte tics
+    /// and the end marker.
     fn mbf_header_demo(version: u8, sig_byte2: u8, compat_byte: u8) -> Vec<u8>
     {
         let mut v = vec![version];
@@ -792,19 +828,22 @@ mod tests
         options[5] = 1; // player_bobbing
         options[9] = 2; // demo_insurance
         options[10..14].copy_from_slice(&0xDEAD_BEEFu32.to_be_bytes()); // rngseed, big-endian
-        //* v203 extension (block offsets [15..59], mbf g_game.c:2083-2114):
-        options[15] = 1; // monster_infighting
-        options[16] = 2; // dogs
-        options[17] = 0; // classic_bfg (release-built 0, reader skips)
-        options[18] = 0; // beta_emulation (release-built 0, reader skips)
-        options[19..21].copy_from_slice(&0x0080u16.to_be_bytes()); // distfriend, big-endian
-        options[21] = 1; // monster_backing
-        options[22] = 1; // monster_avoid_hazards
-        options[23] = 0; // monster_friction
-        options[24] = 1; // help_friends
-        options[25] = 1; // dog_jumping
-        options[26] = 1; // monkeys
-        for (i, b) in options[27..59].iter_mut().enumerate() { *b = (i % 2) as u8; } // comp[0..32]
+        //* v203 extension (block offsets [14..58], mbf g_game.c:2083-2114):
+        options[14] = 1; // monster_infighting
+        options[15] = 2; // dogs
+        options[16] = 0; // classic_bfg (release-built 0, reader skips)
+        options[17] = 0; // beta_emulation (release-built 0, reader skips)
+        options[18..20].copy_from_slice(&0x0080u16.to_be_bytes()); // distfriend, big-endian
+        options[20] = 1; // monster_backing
+        options[21] = 1; // monster_avoid_hazards
+        options[22] = 0; // monster_friction
+        options[23] = 1; // help_friends
+        options[24] = 1; // dog_jumping
+        options[25] = 1; // monkeys
+        for (i, b) in options[26..58].iter_mut().enumerate() { *b = (i % 2) as u8; } // comp[0..32]
+        // options[58..64] stay 0: block[58] is the forceOldBsp pad slot
+        // (dsda g_game.c:3347-3348), [59..64] MBF's writer zero pad --
+        // a nonzero byte here is an impossible wire state.
         v.extend(options);
         v.extend([1u8, 0, 0, 0]); // playeringame
         v.extend(std::iter::repeat_n(0u8, 28)); // MIN_MAXPLAYERS pad
@@ -1028,10 +1067,11 @@ mod tests
     }
 
     /// The codec decodes every MBF header field: the Boom-identical
-    /// prefix (byte 7 compat byte, gameplay bytes, options [0..15] incl.
-    /// the big-endian rngseed) and the v203 extension at the report §1.3
-    /// offsets -- knobs at block [15..27] (with [17]/[18] skipped),
-    /// distfriend big-endian, comp[32] at block [27..59].
+    /// prefix (byte 7 compat byte, gameplay bytes, options [0..14] incl.
+    /// the big-endian rngseed) and the v203 extension at the reference
+    /// writer's offsets (`mbf g_game.c:2083-2114`) -- knobs at block
+    /// [14..26] (with [16]/[17] skipped), distfriend big-endian at
+    /// [18..20], comp[32] at block [26..58].
     #[test]
     fn parse_mbf_header_decodes_all_fields()
     {
@@ -1063,6 +1103,10 @@ mod tests
         {
             assert_eq!(*b, (i % 2) as u8, "comp[{i}] at its reported offset");
         }
+        // The pad behind comp -- block [58..64], including dsda's
+        // forceOldBsp slot -- is zero on the wire; the fixture must
+        // never model a nonzero byte there (review round F4c).
+        assert!(demo[13 + 58..13 + 64].iter().all(|b| *b == 0), "pad bytes behind comp stay zero");
         assert_eq!(h.playeringame, [1, 0, 0, 0]);
         assert_eq!(h.header_len, 109);
     }
