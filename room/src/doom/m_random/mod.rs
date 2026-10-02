@@ -16,12 +16,15 @@
 //!   `M_Random`, `M_ClearRandom`): cursor marshalling around
 //!   `dtmc::random_advance`, the Boom-tier class dispatcher
 //!   (`P_Random_class`), plus their cursor/reset test module
-//! - `boom.rs` -- the Boom 2.02 per-class LCG set (F2-M3-T2): the
-//!   frozen `PrClass` order, the seed chain, the `demo_insurance`
-//!   collapse and the `(gametic - levelstarttic) * 7` shuffle. Its
-//!   draws are reachable only through the class dispatcher at the
-//!   Boom tier (the compat `BoomRng` capability); the reseed chain
-//!   also runs at `M_ClearRandom` (dead state at the vanilla tier)
+//! - `boom.rs` -- the Boom 2.02 / MBF 2.03 per-class LCG set (F2-M3-T2,
+//!   extended F2-M4-T2): the frozen `PrClass` order (Boom's 50 + MBF's
+//!   12 appended classes, prefix-stable), the seed chain, the
+//!   `demo_insurance` collapse and the insured tic shuffle
+//!   (`levelstarttic` at Boom, `basetic` at Mbf behind
+//!   `MbfRngClasses`). Its draws are reachable only through the class
+//!   dispatcher at the Boom/Mbf tiers (the compat `BoomRng`
+//!   capability); the reseed chain also runs at `M_ClearRandom` (dead
+//!   state at the vanilla tier)
 //!
 //! The module root is documentation + wiring only: the `mod`
 //! declarations and the re-exports below keep every existing
@@ -85,8 +88,9 @@ pub mod table;
 //* `f_wipe.rs`, `p_*.rs`, `c_tests/harness.rs`).
 pub use random::{M_ClearRandom, M_Random, P_Random, P_Random_class};
 
-//* path-stability re-export: the Boom RNG class vocabulary (F2-M3-T2)
-//* -- the callsite classification imports it from the module root.
+//* path-stability re-export: the RNG class vocabulary (F2-M3-T2 Boom
+//* set + F2-M4-T2's MBF extension, classes #51-#62) -- the callsite
+//* classification imports it from the module root.
 pub use boom::PrClass;
 
 //* path-stability re-export: the cursor statics keep their

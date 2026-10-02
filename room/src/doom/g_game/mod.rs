@@ -230,13 +230,14 @@ pub use spawn::{
 pub use ticcmd::build_ticcmd as G_BuildTiccmd;
 pub use ticker::ticker as G_Ticker;
 
-//* path-stability re-export: ALL 57 engine-visible statics keep their
+//* path-stability re-export: ALL 58 engine-visible statics keep their
 //* module-root paths (`crate::doom::g_game::<name>`) -- the 27 path
 //* consumers (report SS2.1), the full-path web-shell reads
 //* (`shells/web/src/lib.rs:127`/`:322`) and every F9 harness import
-//* resolve through this block.
+//* resolve through this block. 58 = 57 upstream-doomgeneric + MBF's
+//* `basetic` (F2-M4-T2).
 pub use state::{
-    bodyque, bodyqueslot, consoleplayer, consistancy, cpars, d_episode, d_map, d_skill,
+    basetic, bodyque, bodyqueslot, consoleplayer, consistancy, cpars, d_episode, d_map, d_skill,
     deathmatch, defdemoname, demobuffer, demoname, demoend, demo_p, demoplayback, demorecording,
     displayplayer, gameaction, gameepisode, gamemap, gameskill, gamestate, levelstarttic,
     longtics, lowres_turn, netdemo, netgame, nodrawers, oldgamestate, paused, playeringame,

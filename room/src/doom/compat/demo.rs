@@ -365,7 +365,7 @@ pub struct MbfDemoState
     pub knobs: MbfKnobs,
     /// The comp vector, one byte per flag (block offsets [26..58]); the
     /// writer stores `comp[i] != 0` so on-the-wire bytes are 0/1 (`mbf
-    /// g_game.c:2208-2212`). Block [58] is the pad byte dsda consumes
+    /// g_game.c:2110-2114`). Block [58] is the pad byte dsda consumes
     /// as "unused forceOldBsp" (`dsda g_game.c:3347-3348`) -- always 0
     /// in MBF-written demos.
     pub comp: [u8; 32],
@@ -444,7 +444,7 @@ pub fn parse_mbf_header(demo: &[u8]) -> Option<MbfHeader>
 /// Decode the v203 options-block extension (block offsets [14..58]):
 /// `G_ReadOptions`'s `demo_version >= 203` branch (`mbf
 /// g_game.c:2168-2212`, every offset verified against the writer
-/// `:2083-2114`). Block offsets [0..14] are Boom's
+/// `:2075`). Block offsets [0..14] are Boom's
 /// ([`parse_boom_options`]); the extension reads are block[14]
 /// monster_infighting (`:2170`), [15] dogs (`:2173`), [16]/[17]
 /// classic_bfg/beta_emulation -- written 0 in release builds and skipped
@@ -828,7 +828,7 @@ mod tests
         options[5] = 1; // player_bobbing
         options[9] = 2; // demo_insurance
         options[10..14].copy_from_slice(&0xDEAD_BEEFu32.to_be_bytes()); // rngseed, big-endian
-        //* v203 extension (block offsets [14..58], mbf g_game.c:2083-2114):
+        //* v203 extension (block offsets [14..58], mbf g_game.c:2075-2114):
         options[14] = 1; // monster_infighting
         options[15] = 2; // dogs
         options[16] = 0; // classic_bfg (release-built 0, reader skips)
@@ -1069,7 +1069,7 @@ mod tests
     /// The codec decodes every MBF header field: the Boom-identical
     /// prefix (byte 7 compat byte, gameplay bytes, options [0..14] incl.
     /// the big-endian rngseed) and the v203 extension at the reference
-    /// writer's offsets (`mbf g_game.c:2083-2114`) -- knobs at block
+    /// writer's offsets (`mbf g_game.c:2075-2114`) -- knobs at block
     /// [14..26] (with [16]/[17] skipped), distfriend big-endian at
     /// [18..20], comp[32] at block [26..58].
     #[test]

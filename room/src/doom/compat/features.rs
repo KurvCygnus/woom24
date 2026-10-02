@@ -160,6 +160,18 @@ pub enum Feature
     /// the BoomSectorCheck/BoomSectorActive pattern. Boom demos on
     /// generalized-line maps desync until the port lands (F3 planning).
     GeneralizedSpecials,
+    /// MBF's RNG extension (F2-M4-T2): the 12 appended classes
+    /// `pr_opendoor`..`pr_defect` widen the frozen Boom enum 50 -> 62
+    /// (`mbf m_random.h:110-121`; `pr_targetsearch`/`pr_threshold` are
+    /// reserved -- no reference call site), and the demo-insurance
+    /// shuffle's tic anchor switches from `levelstarttic` to killough's
+    /// `basetic` (`mbf m_random.c:112-115`). Purely additive at the seed
+    /// chain: `M_ClearRandom`'s `rngseed*2+1; *= 69069` loop just runs 12
+    /// steps further (`mbf m_random.c:127-134`), so every Boom-tier
+    /// sequence is byte-identical -- the prefix-stability pin in
+    /// `m_random/boom.rs` is the proof. The class consumers (the
+    /// friend/enemy AI draws) land F2-M4-T4.
+    MbfRngClasses,
 }
 
 /// Every capability, in definition order.
@@ -188,4 +200,5 @@ pub const ALL: &[Feature] =
         Feature::BoomFastParms,
         Feature::BoomFinale,
         Feature::GeneralizedSpecials,
+        Feature::MbfRngClasses,
     ];

@@ -11,8 +11,8 @@ use super::features::Feature;
 /// per-class LCG, F2-M3-T2), the `demo_compatibility` engine set, and the
 /// compatibility-byte set (`Feature::GeneralizedSpecials` stays
 /// reserved -- F2-M3-T5 carries the deferment). Mbf copies the Boom row
-/// for now (see the arm comment); the `Mbf*` capabilities extend it in
-/// F2-M4-T3/T4.
+/// and gains the `Mbf*` capabilities as they land (T2: `MbfRngClasses`;
+/// the rest in F2-M4-T3/T4).
 pub fn profile(c: Complevel) -> &'static [Feature]
 {
     match c
@@ -55,13 +55,12 @@ pub fn profile(c: Complevel) -> &'static [Feature]
                 //* exactly the Boom byte-0 arms below (report §3.2 --
                 //* "the M3 branch sites serve both tiers"); the
                 //* exhaustive match forces the arm NOW so the 203-'M'
-                //* codec route has a tier to latch. The Mbf*
-                //* capabilities (RNG classes, comp-vector queries,
-                //* friends, dogs, AI options, engine fixes, door-stuck)
-                //* land in M4-T3/T4 and extend this arm. Const promotion
-                //* may dedupe identical row literals into one static --
-                //* the content pins in mod.rs carry the per-tier
-                //* invariant.
+                //* codec route has a tier to latch. The remaining Mbf*
+                //* capabilities (comp-vector queries, friends, dogs, AI
+                //* options, engine fixes, door-stuck) land in M4-T3/T4
+                //* and extend this arm. Const promotion may dedupe
+                //* identical row literals into one static -- the content
+                //* pins in mod.rs carry the per-tier invariant.
                 Feature::LimitRemoval,
                 Feature::BoomRng,
                 Feature::BoomSectorCheck,
@@ -85,6 +84,10 @@ pub fn profile(c: Complevel) -> &'static [Feature]
                 Feature::BoomFastParms,
                 Feature::BoomFinale,
                 Feature::GeneralizedSpecials,
+                //* F2-M4-T2: the first Mbf* capability -- RNG classes
+                //* #51-#62 plus the `basetic` insurance-shuffle anchor
+                //* (`mbf m_random.h:110-121`, `mbf m_random.c:112-115`).
+                Feature::MbfRngClasses,
             ],
     }
 }

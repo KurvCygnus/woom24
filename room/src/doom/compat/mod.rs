@@ -86,8 +86,9 @@ mod tests
     /// to answer every capability, and this test pins the whole table per tier.
     /// M2 added `Feature::LimitRemoval`; Vanilla's profile stays empty (the
     /// capability is defined but not enabled at this tier), F2-M3's Boom
-    /// row is the first to answer it, and F2-M4's Mbf row copies the Boom
-    /// set until the Mbf* capabilities land (T3/T4) -- the tier lands with
+    /// row is the first to answer it, and F2-M4's Mbf row copied the Boom
+    /// set at T1 and gains the `Mbf*` capabilities as they land (T2:
+    /// `MbfRngClasses`; T3/T4: the rest) -- the tier lands with
     /// its profile arm in the same change, so the matrix pin and the arm
     /// move together.
     #[test]
@@ -104,10 +105,10 @@ mod tests
         }
         // ! The old "two tiers must not share a profile row by reference"
         // ! pin died with M4: const promotion dedupes IDENTICAL row
-        // ! literals into one static, and Mbf's interim arm is exactly a
-        // ! Boom-row copy. The per-tier content pins below carry the
-        // ! invariant now; when the Mbf* capabilities extend the Mbf arm
-        // ! (T3/T4), the literals diverge -- and so do the pointers.
+        // ! literals into one static, and Mbf's interim T1 arm was
+        // ! exactly a Boom-row copy. The per-tier content pins below
+        // ! carried the invariant then; T2's MbfRngClasses diverged the
+        // ! literals again, so the rows are distinct statics once more.
         assert_eq!(profile(Complevel::Vanilla), &[] as &[Feature]);
         assert_eq!(
             profile(Complevel::Boom),
@@ -137,10 +138,10 @@ mod tests
                 Feature::GeneralizedSpecials,
             ] as &[Feature]
         );
-        //* Mbf's interim arm: the Boom set copied (content pinned below;
-        //* const promotion may dedupe the identical literals into one
-        //* static -- that is fine, the pins carry the invariant),
-        //* extended by the Mbf* capabilities in F2-M4-T3/T4.
+        //* Mbf's arm: the Boom set copied at T1, plus the Mbf*
+        //* capabilities as they land (T2: MbfRngClasses; T3/T4: the
+        //* rest -- content pinned below, the literals diverged at T2 so
+        //* the rows are distinct statics again).
         assert_eq!(
             profile(Complevel::Mbf),
             &[
@@ -167,6 +168,7 @@ mod tests
                 Feature::BoomFastParms,
                 Feature::BoomFinale,
                 Feature::GeneralizedSpecials,
+                Feature::MbfRngClasses,
             ] as &[Feature]
         );
         // Every capability is answered by exactly one tier: a capability

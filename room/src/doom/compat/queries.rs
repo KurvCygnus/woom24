@@ -35,6 +35,14 @@ pub fn enabled(f: Feature) -> bool { profile(crate::doom::compat::complevel::liv
 /// call site drawing from its Boom RNG class (`m_random::P_Random_class`).
 pub fn boom_rng() -> bool { enabled(Feature::BoomRng) }
 
+/// Whether the MBF RNG extension is live (F2-M4-T2): the 12 appended
+/// classes `pr_opendoor`..`pr_defect` (consumers land M4-T4) and the
+/// insured shuffle's `basetic` anchor (`mbf m_random.h:110-121`, `mbf
+/// m_random.c:112-115`). Vanilla/Boom: false -- Boom keeps the
+/// `levelstarttic` anchor (`boom m_random.c:113-114`) and the 50-class
+/// chain prefix, byte-identically.
+pub fn mbf_rng_classes() -> bool { enabled(Feature::MbfRngClasses) }
+
 /// Gate-B arm: the capability is enabled at the tier AND the demo's
 /// compatibility byte selects Boom's fixes (byte 0). Byte 1 (Boom's
 /// vanilla-bug mode) restores the vanilla arm of the gated site.
@@ -278,6 +286,11 @@ mod tests
                         // the call sites until the p_genlin port (mod.rs
                         // F2-M3-T5) -- no query exists for it yet.
                         | Feature::GeneralizedSpecials
+                        // MbfRngClasses: enabled at Mbf (F2-M4-T2); its
+                        // query is `mbf_rng_classes`, exercised by the
+                        // m_random prefix/switch pins rather than this
+                        // Vanilla/Boom matrix.
+                        | Feature::MbfRngClasses
                 ),
                 "unhandled capability {cap:?}"
             );

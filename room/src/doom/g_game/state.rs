@@ -1,7 +1,8 @@
-//! The `g_game` game-state statics: ALL 57 `#[no_mangle] pub static mut`
+//! The `g_game` game-state statics: ALL 58 `#[no_mangle] pub static mut`
 //! engine-visible globals (game-flow slots, per-player tables, demo I/O
 //! state, benchmark flags, movement tables, deferred new-game params, par
-//! tables, the body queue) plus the two cross-file private save latches.
+//! tables, the body queue; 57 upstream-doomgeneric + MBF's `basetic`,
+//! F2-M4-T2) plus the two cross-file private save latches.
 //!
 //! One auditable home for the extern-by-symbol surface: every legacy
 //! `extern "C"` declarer block in the tree links these BY SYMBOL --
@@ -155,6 +156,20 @@ pub static mut displayplayer: c_int = 0;
 /// Exported as `#[no_mangle]` for C callers.
 #[no_mangle]
 pub static mut levelstarttic: c_int = 0;
+
+/// MBF's session-base tic (`basetic`, `reference/mbf/src/g_game.c:98`,
+/// "killough 9/29/98: for demo sync"; `doomstat.h:213` calls it
+/// "levelstarttic, adjusted"): set at demo load / new game
+/// (`mbf g_game.c:947`, `:1909`), PERSISTS across level loads at the Mbf
+/// tier (MBF's `G_DoLoadLevel` re-bases it only below 203, `:551-552`),
+/// and is incremented while demo playback is paused (`:1464-1472`). The
+/// Mbf tier's insured RNG shuffle anchors on it (`mbf m_random.c:112-115`)
+/// instead of Boom's `levelstarttic`. Writers land with the MBF playback
+/// integration (F2-M4-T4/T6); until then only the RNG tests drive it.
+/// Exported as `#[no_mangle]` for C callers (no legacy declarer links it
+/// yet -- the MBF counterpart of `levelstarttic`).
+#[no_mangle]
+pub static mut basetic: c_int = 0;
 
 /// Sum of monster kills across all players for the current level.
 /// Exported as `#[no_mangle]` for C callers.

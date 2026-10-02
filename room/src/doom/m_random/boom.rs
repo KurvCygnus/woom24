@@ -2,23 +2,28 @@
 //! Width note: the LCG state is `u32` -- dsda/prboom2 (the matured
 //! oracle) store `unsigned int seed[]`, so effective semantics are
 //! mod 2^32 on every target; the DOS original is honored, not the
-//! LP64-widened `long` reading. The Boom 2.02 per-class random number generator (F2-M3-T2):
-//! killough's seeded LCG set from `reference/boom/src/m_random.c:73-133`,
-//! byte-exact in `u32` arithmetic. ONE LCG per RNG class: each of the 49
-//! frozen classes (plus `pr_misc`, plus the `pr_all_in_one` collapse
-//! bucket) owns an independently seeded state, so a stray or reordered
+//! LP64-widened `long` reading. The Boom 2.02 / MBF 2.03 per-class
+//! random number generator (F2-M3-T2, extended F2-M4-T2): killough's
+//! seeded LCG set from `reference/boom/src/m_random.c:73-117` and
+//! `reference/mbf/src/m_random.c:73-118`, byte-exact in `u32`
+//! arithmetic. ONE LCG per RNG class: each of the 49 frozen Boom
+//! classes (plus `pr_misc`, plus the `pr_all_in_one` collapse bucket)
+//! owns an independently seeded state, so a stray or reordered
 //! draw desynchronizes only its own class instead of the whole stream --
-//! the entire point of the Boom rewrite.
+//! the entire point of the Boom rewrite. MBF APPENDS 12 classes to the
+//! enum's end (`mbf m_random.h:110-121`, frozen order; the header
+//! comment at `mbf m_random.h:50-58` pins the discipline), growing
+//! `NUM_PR_CLASS` 50 -> 62 without touching a Boom-class ordinal.
 //!
 //! ## Original Fn Name Mapping
 //!
 //! | Original (C) | New location | Notes |
 //! |--------------|--------------|-------|
-//! | `pr_class_t` | [`PrClass`] | the enum order is FROZEN (`boom m_random.h:42-56`: "Changing the order of this list breaks all previous versions' demos"); explicit discriminants pin it |
-//! | `NUMPRCLASS` | [`NUM_PR_CLASS`] | 50: the 49 classes + `pr_all_in_one` (boom `m_random.h:108-112`) |
+//! | `pr_class_t` | [`PrClass`] | the enum order is FROZEN (`boom m_random.h:42-56`: "Changing the order of this list breaks all previous versions' demos"); explicit discriminants pin it. MBF appends `pr_opendoor`..`pr_defect` after `pr_all_in_one` (`mbf m_random.h:110-121`; `pr_targetsearch`/`pr_threshold` are reserved -- no call site in `reference/mbf/src`) |
+//! | `NUMPRCLASS` | [`NUM_PR_CLASS`] | 62: Boom's 50 (`boom m_random.h:108-112`) + MBF's 12 appended (`mbf m_random.h:110-121`) |
 //! | `rng.seed[]` | [`BOOM_SEED`] | the per-class LCG states (`boom m_random.h:116-119`) |
 //! | `P_Random(pr_class_t)` | [`draw`] | the LCG step; the `demo_compatibility` rndtable arm (`boom m_random.c:104-105`) is unreachable in this port -- the Boom tier is reachable only through Boom-format demos (or forced `-complevel boom`), where `demo_compatibility` is false by construction (`boom g_game.c:1993`) |
-//! | `M_ClearRandom` seed half | [`reseed`] | `seed = rngseed*2+1`, then `seed *= 69069` per class in enum order (`boom m_random.c:126-133`); the cursor zeroing stays in `random.rs`'s `M_ClearRandom` |
+//! | `M_ClearRandom` seed half | [`reseed`] | `seed = rngseed*2+1`, then `seed *= 69069` per class in enum order (`boom m_random.c:126-133`; MBF's loop is the identical chain over 62 entries, `mbf m_random.c:127-134` -- PREFIX-STABLE: classes 0..50 receive Boom's exact seeds, so no Boom sequence can move; pinned by test) |
 //! | `rngseed` | [`rngseed`] | read from the latched Boom demo options (`compat::demo::boom_options`, the demo's bytes 10-13 big-endian); Boom's global default 1993 otherwise (`boom m_random.c:71`) |
 //! | `demo_insurance` | [`demo_insurance`] | the demo's byte 9 during playback (`boom g_game.c:1871`); Boom's cfg default maps to 0 outside one |
 //!
@@ -29,21 +34,31 @@
 //! `(gametic - levelstarttic) * 7` -- the level-start shuffle that makes
 //! recordings robust to level-entry RNG divergence. Playback uses the
 //! demo's byte, so both shapes are reachable exactly as Boom produced
-//! them.
+//! them. MBF's ONE P_Random delta swaps the shuffle's tic for killough's
+//! `basetic` (`mbf m_random.c:112-115`, "killough 9/29/98: but use
+//! basetic now instead of levelstarttic"): at the Mbf tier the insured
+//! draw adds `(gametic - basetic) * 7`, gated on the `MbfRngClasses`
+//! capability so the graduated module never matches the tier.
 
 use std::ffi::c_int;
 
 use super::state::{prndindex, rndindex};
 use crate::doom::d_loop::gametic;
+use crate::doom::g_game::basetic;
 use crate::doom::g_game::levelstarttic;
 
 /// The RNG classes, in Boom's FROZEN enum order
-/// (`reference/boom/src/m_random.h:58-113`). The ordinal IS demo-visible
-/// state: it picks the LCG seed and feeds the `+ class*2` addend
-/// (`boom m_random.c:102`), so reordering or removing entries breaks every
-/// Boom demo ever recorded. `pr_genlift` has no callsite in this port (it
-/// belongs to Boom's generalized lifts, `boom p_genlin.c:555` -- the
-/// deferred p_genlin window) and is kept solely to preserve the order.
+/// (`reference/boom/src/m_random.h:58-113`), extended by MBF's 12
+/// appended classes (`reference/mbf/src/m_random.h:110-121`). The ordinal
+/// IS demo-visible state: it picks the LCG seed and feeds the
+/// `+ class*2` addend (`boom m_random.c:102`), so reordering or removing
+/// entries breaks every Boom demo ever recorded -- MBF's own header
+/// comment pins the same discipline ("Keep all current entries ... the
+/// same", `mbf m_random.h:50-58`) and appends strictly at the end, which
+/// is what keeps the seed chain prefix-stable. `pr_genlift` has no
+/// callsite in this port (it belongs to Boom's generalized lifts,
+/// `boom p_genlin.c:555` -- the deferred p_genlin window) and is kept
+/// solely to preserve the order.
 ///
 /// Note the cursor split vs vanilla: every class EXCEPT `pr_misc` ticks
 /// `rndindex`; `pr_misc` (the presentation/miscellaneous class, what
@@ -157,11 +172,58 @@ pub enum PrClass
     /// `pr_all_in_one` (#49) -- the collapse bucket every non-`pr_misc`
     /// class shares while `demo_insurance` is 0.
     AllInOne = 49,
+    //* MBF's 12 appended classes (`mbf m_random.h:110-121`, the header's
+    //* own "Start new entries -- add new entries below" section). NO
+    //* consumer draws from these until F2-M4-T4 wires the friend/enemy
+    //* AI (T5 owns `pr_opendoor`'s door-stuck arm); the variants, seeds
+    //* and vectors land here so the chain is already 62 wide.
+    /// `pr_opendoor` (MBF #51, ordinal 50) -- the door-stuck retry coin
+    /// replacing Boom's `pr_trywalk` draw (`mbf p_enemy.c:416-417`).
+    OpenDoor = 50,
+    /// `pr_targetsearch` (MBF #52, ordinal 51) -- RESERVED: no call site
+    /// anywhere in `reference/mbf/src` (grep clean); kept for frozen-order
+    /// fidelity, never observed.
+    TargetSearch = 51,
+    /// `pr_friends` (MBF #53, ordinal 52) -- the friend-target census in
+    /// `P_LookForTargets` (`mbf p_enemy.c:908`).
+    Friends = 52,
+    /// `pr_threshold` (MBF #54, ordinal 53) -- RESERVED: no call site
+    /// anywhere in `reference/mbf/src` (grep clean); kept for frozen-order
+    /// fidelity, never observed.
+    Threshold = 53,
+    /// `pr_skiptarget` (MBF #55, ordinal 54) -- the `P_SetTarget`
+    /// target-switch skip (`mbf p_enemy.c:742`).
+    SkipTarget = 54,
+    /// `pr_enemystrafe` (MBF #56, ordinal 55) -- the backing-away strafe
+    /// roll (`mbf p_enemy.c:685`).
+    EnemyStrafe = 55,
+    /// `pr_avoidcrush` (MBF #57, ordinal 56) -- the avoid-hazard chase
+    /// direction gate (`mbf p_enemy.c:470`).
+    AvoidCrush = 56,
+    /// `pr_stayonlift` (MBF #58, ordinal 57) -- the stay-on-lift chase
+    /// gate (`mbf p_enemy.c:465`).
+    StayOnLift = 57,
+    /// `pr_helpfriend` (MBF #59, ordinal 58) -- the friend help call gate
+    /// (`mbf p_enemy.c:966`).
+    HelpFriend = 58,
+    /// `pr_dropoff` (MBF #60, ordinal 59) -- the controlled-dropoff /
+    /// dog ledge-jump coin (`mbf p_enemy.c:456`).
+    Dropoff = 59,
+    /// `pr_randomjump` (MBF #61, ordinal 60) -- the DEH-only
+    /// `A_RandomJump` codepointer (`mbf p_enemy.c:2537-2541`); dormant
+    /// without the DEH tier.
+    RandomJump = 60,
+    /// `pr_defect` (MBF #62, ordinal 61) -- the infighting defect roll
+    /// (`mbf p_enemy.c:187-188`).
+    Defect = 61,
 }
 
-/// `NUMPRCLASS` (`boom m_random.h:112`): every LCG state, `pr_misc` and
-/// the collapse bucket included.
-pub const NUM_PR_CLASS: usize = 50;
+/// `NUMPRCLASS`: every LCG state, `pr_misc` and the collapse bucket
+/// included -- Boom's 50 (`boom m_random.h:112`) plus MBF's 12 appended
+/// classes (`mbf m_random.h:110-121`, `NUMPRCLASS` = 62 there). The
+/// growth is purely additive: `reseed`'s chain just runs 12 steps
+/// further, leaving seeds 0..50 byte-identical to Boom's.
+pub const NUM_PR_CLASS: usize = 62;
 
 /// Every class in frozen order -- the tests' iteration spine (the array
 /// order is itself asserted against the discriminants, so the enum and
@@ -218,6 +280,19 @@ const ALL_CLASSES: [PrClass; NUM_PR_CLASS] = [
     PrClass::SpawnFly,
     PrClass::Misc,
     PrClass::AllInOne,
+    //* MBF's 12 appended (`mbf m_random.h:110-121`), frozen order.
+    PrClass::OpenDoor,
+    PrClass::TargetSearch,
+    PrClass::Friends,
+    PrClass::Threshold,
+    PrClass::SkipTarget,
+    PrClass::EnemyStrafe,
+    PrClass::AvoidCrush,
+    PrClass::StayOnLift,
+    PrClass::HelpFriend,
+    PrClass::Dropoff,
+    PrClass::RandomJump,
+    PrClass::Defect,
 ];
 
 /// Boom's compiled-in default seed (`boom m_random.c:71`) -- what a fresh
@@ -280,9 +355,11 @@ pub fn reseed()
 ///    and the class is not `pr_misc` (`:95-96`);
 /// 3. LCG step the collapsed class's seed:
 ///    `seed = seed*1664525 + 221297 + class*2` (all mod 2^32, `:102`);
-/// 4. return `(old_seed >> 20) & 255`, plus the
-///    `(gametic - levelstarttic) * 7` level-start shuffle while insured
-///    (`:107-116`).
+/// 4. return `(old_seed >> 20) & 255`, plus the insured level-start
+///    shuffle `* 7`: `(gametic - levelstarttic)` at Boom (`:107-116`),
+///    `(gametic - basetic)` at Mbf (`mbf m_random.c:107-118` -- the
+///    `MbfRngClasses` capability selects the anchor, the graduated
+///    module never matches the tier).
 ///
 /// The `demo_compatibility` rndtable arm (`:104-105`) is deliberately
 /// absent: the Boom tier is only ever entered for Boom-format demos (or
@@ -309,7 +386,23 @@ pub fn draw(class: PrClass) -> c_int
         let mut r = boom >> 20;
         if insured
         {
-            r = r.wrapping_add(gametic.wrapping_sub(levelstarttic).wrapping_mul(7) as u32);
+            //* MBF swapped the shuffle's tic anchor: killough's `basetic`
+            //* instead of Boom's `levelstarttic` (`mbf m_random.c:112-115`
+            //* vs `boom m_random.c:109-114`). Feature-gated -- the switch
+            //* is inert at every tier below Mbf, so all Boom-tier
+            //* insured sequences are unchanged (the prefix pin proves
+            //* it). `basetic` is written by the MBF playback lifecycle
+            //* (F2-M4-T4/T6); until that lands the tests drive it
+            //* directly.
+            let base = if crate::doom::compat::queries::mbf_rng_classes()
+            {
+                basetic
+            }
+            else
+            {
+                levelstarttic
+            };
+            r = r.wrapping_add(gametic.wrapping_sub(base).wrapping_mul(7) as u32);
         }
         (r & 255) as c_int
     }
@@ -321,24 +414,30 @@ mod tests
     use std::ffi::c_int;
 
     use super::{draw, reseed, ALL_CLASSES, PrClass, NUM_PR_CLASS};
+    use crate::doom::compat::complevel::{set_live_complevel, Complevel};
     use crate::doom::compat::demo::{clear_boom_demo_state, latch_boom_demo_state, BoomOptions};
+    use crate::doom::compat::queries::mbf_rng_classes;
     use crate::doom::d_loop::gametic;
-    use crate::doom::g_game::levelstarttic;
+    use crate::doom::g_game::{basetic, levelstarttic};
     use crate::doom::m_random::state::{prndindex, rndindex};
     use crate::doom::violations::ENGINE_STATICS_TEST_LOCK;
 
     /// Restores the RNG-adjacent statics the tests touch: the Boom demo
-    /// latch, the tier-independent cursors, and the tic pair. Call under
-    /// the engine lock; run `reseed()` after for a known seed state.
+    /// latch, the live tier (pinned to Boom -- the `levelstarttic`
+    /// addend; Mbf-tier tests re-latch after), the tier-independent
+    /// cursors, and the tic triple. Call under the engine lock; run
+    /// `reseed()` after for a known seed state.
     fn reset_rng_state()
     {
         clear_boom_demo_state();
+        set_live_complevel(Complevel::Boom);
         unsafe
         {
             prndindex = 0;
             rndindex = 0;
             gametic = 0;
             levelstarttic = 0;
+            basetic = 0;
         }
     }
 
@@ -351,31 +450,40 @@ mod tests
         );
     }
 
-    /// Clears the Boom demo latch when the test exits. The latched
-    /// options block is global state other tests observe through the
-    /// semantic queries (`P_CalcHeight` reads `player_bobbing`, the
-    /// per-class RNG dispatch reads the tier): Drop also covers the
-    /// panic path, so a failing test cannot leak the latch into the
-    /// rest of the binary.
+    /// Clears the Boom demo latch and restores the Vanilla tier when the
+    /// test exits. The latched options block is global state other tests
+    /// observe through the semantic queries (`P_CalcHeight` reads
+    /// `player_bobbing`, the per-class RNG dispatch reads the tier):
+    /// Drop also covers the panic path, so a failing test cannot leak
+    /// the latch -- or a non-Vanilla tier -- into the rest of the
+    /// binary.
     struct ClearBoomLatch;
     impl Drop for ClearBoomLatch
     {
-        fn drop(&mut self) { clear_boom_demo_state(); }
+        fn drop(&mut self)
+        {
+            clear_boom_demo_state();
+            set_live_complevel(Complevel::Vanilla);
+        }
     }
 
-    /// The class table is Boom's frozen order: the ordinal picks the seed
+    /// The class table is the frozen order: the ordinal picks the seed
     /// slot AND the `+ class*2` LCG addend (`boom m_random.c:102`), so a
-    /// reordering would silently reshuffle every Boom demo. The extremes
-    /// pin the documented ordinals (`pr_misc` 48, `pr_all_in_one` 49) and
+    /// reordering would silently reshuffle every Boom demo. The Boom
+    /// extremes pin the documented ordinals (`pr_misc` 48,
+    /// `pr_all_in_one` 49), MBF's appended extremes pin theirs
+    /// (`pr_opendoor` 50, `pr_defect` 61, `mbf m_random.h:110-121`), and
     /// the table/discriminant agreement check catches any drift in
-    /// between.
+    /// between -- the whole 62-wide table, Boom prefix and MBF extension.
     #[test]
     fn class_ordinals_are_frozen()
     {
         assert_eq!(PrClass::SkullFly as usize, 0);
         assert_eq!(PrClass::Misc as usize, 48);
         assert_eq!(PrClass::AllInOne as usize, 49);
-        assert_eq!(NUM_PR_CLASS, 50);
+        assert_eq!(PrClass::OpenDoor as usize, 50);
+        assert_eq!(PrClass::Defect as usize, 61);
+        assert_eq!(NUM_PR_CLASS, 62);
         for (i, class) in ALL_CLASSES.iter().enumerate()
         {
             assert_eq!(*class as usize, i, "ALL_CLASSES[{i}] drifted off the frozen ordinal");
@@ -384,12 +492,17 @@ mod tests
 
     /// The seed chain reproduces `M_ClearRandom`'s arithmetic by hand for
     /// the default seed 1993: `s = 1993*2+1 = 3987`, then
-    /// `s *= 69069` per class. First, second, mid and last links are
-    /// pinned.
+    /// `s *= 69069` per class. First, second, mid and last Boom links
+    /// are pinned -- and the two MBF extension links prove the chain
+    /// merely CONTINUES (`mbf m_random.c:127-134` runs the identical
+    /// loop to 62): `seed[50]` and `seed[61]` are chain steps 51 and 62
+    /// of the same recurrence, hand-computed from the reference
+    /// constants.
     #[test]
     fn reseed_follows_the_reference_chain()
     {
         let _g = ENGINE_STATICS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _boom_latch = ClearBoomLatch;
         reset_rng_state();
         reseed();
         unsafe
@@ -399,6 +512,8 @@ mod tests
             assert_eq!(super::BOOM_SEED[25], 0x0571_EEAB);
             assert_eq!(super::BOOM_SEED[48], 0xBDB3_B8F7);
             assert_eq!(super::BOOM_SEED[49], 0xC246_A8CB);
+            assert_eq!(super::BOOM_SEED[50], 0xD1F2_798F);
+            assert_eq!(super::BOOM_SEED[61], 0xF234_325B);
         }
     }
 
@@ -410,6 +525,7 @@ mod tests
     fn uninsured_classes_collapse_onto_all_in_one()
     {
         let _g = ENGINE_STATICS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _boom_latch = ClearBoomLatch;
         reset_rng_state();
         reseed();
         let expected: [c_int; 10] = [36, 10, 193, 98, 219, 53, 91, 132, 22, 212];
@@ -426,6 +542,7 @@ mod tests
     fn misc_class_keeps_its_own_seed()
     {
         let _g = ENGINE_STATICS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _boom_latch = ClearBoomLatch;
         reset_rng_state();
         reseed();
         let expected: [c_int; 6] = [219, 223, 101, 18, 59, 213];
@@ -438,7 +555,10 @@ mod tests
     /// Insurance keeps every class on its own seed: with the tic shuffle
     /// neutralized (`gametic == levelstarttic`), the FIRST draw of each
     /// class is exactly `(seed[class] >> 20) & 255` -- the full 50-class
-    /// vector over the default seed chain.
+    /// Boom vector over the default seed chain. THE F2-M3-ERA VECTOR,
+    /// byte-frozen: it must pass unchanged over the 62-entry chain
+    /// (F2-M4-T2's prefix-stability proof, witness 1 of 2 -- witness 2
+    /// is the cross-tier script pin below).
     #[test]
     fn insured_per_class_first_draws_match_the_reference()
     {
@@ -447,7 +567,7 @@ mod tests
         reset_rng_state();
         latch_options(1993, 2);
         reseed();
-        let expected: [c_int; NUM_PR_CLASS] = [
+        let expected: [c_int; 50] = [
             6, 91, 5, 192, 62, 76, 132, 29, 133, 108,
             11, 74, 199, 55, 101, 249, 58, 167, 192, 72,
             138, 215, 54, 218, 126, 87, 64, 32, 0, 46,
@@ -462,7 +582,9 @@ mod tests
 
     /// The insured level-start shuffle: each draw adds
     /// `(gametic - levelstarttic) * 7` before the `& 255` mask
-    /// (`boom m_random.c:113-114`). A 3-tic delta shifts the same seed
+    /// (`boom m_random.c:113-114`; the tier is pinned Boom by
+    /// `reset_rng_state`, so the addend's anchor is `levelstarttic`). A
+    /// 3-tic delta shifts the same seed
     /// state's draw by exactly 21 (mod 256), a 12-tic delta by 84; each
     /// probe reseeds so all three reads consume the same LCG state.
     #[test]
@@ -495,6 +617,7 @@ mod tests
     fn cursor_split_mirrors_boom()
     {
         let _g = ENGINE_STATICS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _boom_latch = ClearBoomLatch;
         reset_rng_state();
         reseed();
         draw(PrClass::Damage);
@@ -543,5 +666,157 @@ mod tests
         let second = run();
         assert_eq!(first, second);
         assert_eq!(first, [49, 34, 177, 215, 235, 6, 0, 240, 173, 127, 239, 187]);
+    }
+
+    //* --- MBF extension (F2-M4-T2): the 12 appended classes, the
+    //* prefix-stability proof and the `basetic` insurance switch.
+
+    /// MBF's 12 appended classes draw from their own insured seeds: with
+    /// the tic shuffle neutralized, the FIRST draw of each is
+    /// `(seed[class] >> 20) & 255` where `seed[class]` is chain steps
+    /// 51-62 of the SAME `rngseed*2+1; *= 69069` recurrence
+    /// (`mbf m_random.c:127-134` loops it to `NUMPRCLASS` = 62). The
+    /// vector is hand-computed from the reference constants; the Mbf
+    /// tier is latched exactly as the g_game caller does (the Boom-prefix
+    /// options + `set_live_complevel(Mbf)`, g_game/demo.rs).
+    #[test]
+    fn mbf_classes_first_draws_match_the_reference()
+    {
+        let _g = ENGINE_STATICS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _boom_latch = ClearBoomLatch;
+        reset_rng_state();
+        latch_options(1993, 2);
+        set_live_complevel(Complevel::Mbf);
+        reseed();
+        let expected: [c_int; 12] = [31, 142, 16, 146, 6, 192, 68, 2, 22, 137, 51, 35];
+        for (i, want) in expected.iter().enumerate()
+        {
+            assert_eq!(draw(ALL_CLASSES[50 + i]), *want, "MBF class {} first draw", 50 + i);
+        }
+    }
+
+    /// Multi-draw sequences hand-computed from the reference LCG
+    /// constants (`seed = seed*1664525 + 221297 + class*2`, return
+    /// `(old >> 20) & 255`, `mbf m_random.c:98-102`): three of the
+    /// twelve classes, six draws each, insured with a neutral tic pair
+    /// -- `pr_opendoor` (the T5 door-stuck consumer, `+100` addend),
+    /// `pr_friends` (the T4 friend census, `+104`) and `pr_defect` (the
+    /// infighting defect roll, `+122`). Each class owns its seed slot,
+    /// so the three scripts share one session. The reserved classes
+    /// (`pr_targetsearch`/`pr_threshold` -- no reference call site) are
+    /// covered by the first-draw vector above.
+    #[test]
+    fn mbf_class_sequences_hand_computed()
+    {
+        let _g = ENGINE_STATICS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _boom_latch = ClearBoomLatch;
+        reset_rng_state();
+        latch_options(1993, 2);
+        set_live_complevel(Complevel::Mbf);
+        reseed();
+        let opendoor: [c_int; 6] = [31, 75, 169, 221, 84, 192];
+        for (i, want) in opendoor.iter().enumerate()
+        {
+            assert_eq!(draw(PrClass::OpenDoor), *want, "opendoor draw {i}");
+        }
+        let friends: [c_int; 6] = [16, 29, 83, 116, 42, 249];
+        for (i, want) in friends.iter().enumerate()
+        {
+            assert_eq!(draw(PrClass::Friends), *want, "friends draw {i}");
+        }
+        let defect: [c_int; 6] = [35, 57, 115, 200, 223, 207];
+        for (i, want) in defect.iter().enumerate()
+        {
+            assert_eq!(draw(PrClass::Defect), *want, "defect draw {i}");
+        }
+    }
+
+    /// THE prefix-stability pin (F2-M4-T2): extending the class set
+    /// 50 -> 62 must not move one Boom-tier sequence. A mixed 50-class
+    /// script (every Boom class twice, `pr_misc` and the collapse bucket
+    /// included) run at the Boom tier and at the Mbf tier produces
+    /// byte-identical sequences -- uninsured, AND insured with the tic
+    /// anchors equal (the tiers' ONLY delta, the shuffle's tic source,
+    /// is inert while `levelstarttic == basetic`). The extension cannot
+    /// have touched the Boom prefix: MBF's classes only extend the chain
+    /// (`mbf m_random.c:127-134`), the collapse site is class-agnostic
+    /// (`:95-96`), and the swap is capability-gated off at Boom.
+    #[test]
+    fn boom_sequences_are_prefix_stable_across_the_mbf_extension()
+    {
+        let _g = ENGINE_STATICS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _boom_latch = ClearBoomLatch;
+        let script: Vec<PrClass> =
+            ALL_CLASSES[..50].iter().copied().chain(ALL_CLASSES[..50].iter().copied()).collect();
+
+        let run_uninsured = |tier: Complevel|
+        {
+            reset_rng_state();
+            latch_options(0xDEAD_BEEF, 0);
+            set_live_complevel(tier);
+            reseed();
+            script.iter().copied().map(draw).collect::<Vec<_>>()
+        };
+        assert_eq!(run_uninsured(Complevel::Boom), run_uninsured(Complevel::Mbf));
+
+        let run_insured = |tier: Complevel|
+        {
+            reset_rng_state();
+            latch_options(1993, 2);
+            set_live_complevel(tier);
+            unsafe
+            {
+                levelstarttic = 100;
+                basetic = 100;
+                gametic = 137;
+            }
+            reseed();
+            script.iter().copied().map(draw).collect::<Vec<_>>()
+        };
+        assert_eq!(run_insured(Complevel::Boom), run_insured(Complevel::Mbf));
+    }
+
+    /// The MBF insurance switch: the insured shuffle reads `basetic` at
+    /// the Mbf tier and `levelstarttic` at Boom (`mbf m_random.c:112-115`
+    /// vs `boom m_random.c:109-114`). With the anchors equal the tiers
+    /// coincide; at Boom a `levelstarttic` move shifts the draw by
+    /// exactly 7/tic while a `basetic` move is invisible; at Mbf the
+    /// mirror image holds (an anchor moved 3 tics earlier shrinks the
+    /// delta by 3, shifting the draw by -21 mod 256 -- the probe fixes
+    /// `gametic` and moves the anchors). Each probe reseeds so all reads
+    /// consume the same LCG state, and the capability the switch reads
+    /// is pinned directly.
+    #[test]
+    fn insurance_tic_source_switches_with_the_tier()
+    {
+        let _g = ENGINE_STATICS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _boom_latch = ClearBoomLatch;
+        let probe = |tier: Complevel, level_tic: i32, base_tic: i32|
+        {
+            reset_rng_state();
+            latch_options(1993, 2);
+            set_live_complevel(tier);
+            reseed();
+            unsafe
+            {
+                levelstarttic = level_tic;
+                basetic = base_tic;
+                gametic = 200;
+            }
+            draw(PrClass::Damage)
+        };
+        reset_rng_state();
+        assert!(!mbf_rng_classes(), "the switch is off below Mbf");
+        set_live_complevel(Complevel::Mbf);
+        assert!(mbf_rng_classes(), "the switch is on at Mbf");
+
+        let boom_base = probe(Complevel::Boom, 100, 100);
+        let mbf_base = probe(Complevel::Mbf, 100, 100);
+        assert_eq!(boom_base, mbf_base, "equal anchors: identical insured streams");
+
+        assert_eq!(probe(Complevel::Boom, 103, 100), (boom_base - 21) & 255, "boom reads levelstarttic");
+        assert_eq!(probe(Complevel::Boom, 100, 103), boom_base, "boom is blind to basetic");
+        assert_eq!(probe(Complevel::Mbf, 100, 103), (mbf_base - 21) & 255, "mbf reads basetic");
+        assert_eq!(probe(Complevel::Mbf, 103, 100), mbf_base, "mbf is blind to levelstarttic");
     }
 }
