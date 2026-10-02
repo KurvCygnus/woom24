@@ -16,5 +16,9 @@ reference/
 !shells/web/scripts/scenarios/**
 shells/web/scripts/scenarios/out/
 
+# F9-M5 soak fixtures: the manifest + per-entry bless pins are committed
+# regression data (the *.json rule above would swallow them).
+!room/tests/fixtures/soak/**
+
 # working specs/plans are local-only (never committed; see AGENTS.md Documentation Standards)
 /docs/specs/

@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "entries": [
+    {
+      "name": "boom-selftest",
+      "kind": "boom",
+      "iwad": { "source": "vendored", "file": "doom1.wad" },
+      "demos": [
+        {
+          "source": "selftest",
+          "file": "boom-selftest.lmp",
+          "sha256": "ffea240f272b438a62d5090fc8cc08e7bdeb4a77a83b323301d79bf8eef2b849"
+        }
+      ],
+      "pwads": [],
+      "max_tics": 300,
+      "provenance": "self-recorded Boom roundtrip demo (the demo_roundtrip boom drive, in-tree pipeline test)"
+    }
+  ]
+}
