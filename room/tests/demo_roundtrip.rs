@@ -1,6 +1,11 @@
 //! F2-M1 Task 4: longtics record -> playback roundtrip golden.
 //! F2-M3 Task 6: the Boom-tier roundtrip (`demo_roundtrip_boom*`), the
 //! same shape with the 202-format writer/reader.
+//! F2-M4 Task 6: the MBF-tier roundtrip (`demo_roundtrip_mbf*`), the
+//! 203-format writer/reader with the v203 options extension -- the tier
+//! roundtrip golden closing the REQUIRED set, and the first live
+//! exercise of the MBF friend/enemy AI walks (the T5 round's F7 fix is
+//! the known-fixed hazard the drive exercises).
 //!
 //! Mechanism (the plan's preferred shape, disclosed): **cross-process**, the
 //! F9 `scenario_harness` self-exec pattern. One engine per process -- the
@@ -74,11 +79,22 @@ const DEMO_STEM: &str = "rtrip";
 /// [`DEMO_STEM`] so the two parents never share a file).
 const BOOM_DEMO_STEM: &str = "rtripb";
 
+/// File stem of the MBF demo (F2-M4-T6; 6 chars, distinct from the other
+/// stems so the three parents never share a file).
+const MBF_DEMO_STEM: &str = "rtripm";
+
 /// Longtics demo header byte (`DOOM_191_VERSION`).
 const DOOM_191_VERSION: u8 = 111;
 
 /// Boom 2.02 demo header byte (`VERSION`, boom version.h:33).
 const BOOM_VERSION: u8 = 202;
+
+/// MBF 2.03 demo header byte (`VERSION`, mbf version.h:32).
+const MBF_VERSION: u8 = 203;
+
+/// The MBF signature bytes a recording writes after the version byte
+/// (`G_BeginRecording`, mbf g_game.c:2256-2261).
+const MBF_SIGNATURE: [u8; 6] = [0x1d, b'M', b'B', b'F', 0xe6, 0x00];
 
 /// Boom-format header length (version + signature + compat + gameplay +
 /// options + playeringame + pad; boom g_game.c:1886-1924).
@@ -464,6 +480,156 @@ fn demo_roundtrip_boom_playback_child()
 }
 
 // ---------------------------------------------------------------------------
+// Child roles 5 + 6: MBF record / playback (F2-M4-T6)
+// ---------------------------------------------------------------------------
+
+/// The MBF session state the writer latches and the roundtrip header must
+/// carry (F2-M4-T6): MBF's own fresh-session defaults, verified this wave
+/// against the reference config tables -- the eight knobs per the
+/// `m_misc.c` defaults rows (`monster_infighting` 1, `player_helpers` 0,
+/// `friend_distance` 128, `monster_backing` 0, `monster_avoid_hazards` 1,
+/// `monster_friction` 1, `help_friends` 1, `dog_jumping` 1, `monkeys` 0)
+/// and the all-zero `default_comp` row (`doomstat.c:50`). The record child
+/// asserts the latch before tic 1; the playback child asserts the same
+/// state reconstructed from the written header bytes.
+fn expected_mbf_state() -> room::doom::compat::demo::MbfDemoState
+{
+    room::doom::compat::demo::MbfDemoState
+    {
+        knobs: room::doom::compat::demo::MbfKnobs
+        {
+            monster_infighting: 1,
+            dogs: 0,
+            distfriend: 128,
+            monster_backing: 0,
+            monster_avoid_hazards: 1,
+            monster_friction: 1,
+            help_friends: 1,
+            dog_jumping: 1,
+            monkeys: 0,
+        },
+        comp: [0; 32],
+    }
+}
+
+/// Record `rtripm.lmp` in the MBF format: `-complevel mbf` arms BOTH the
+/// writer and the session tier (the F2-M3 arming shape -- the tier is
+/// latched by `G_RecordDemo` before boot's `G_InitNew`, so the recorded
+/// session's setup RNG runs the 62-class generator the playback session
+/// will run after detecting the 203 header), `-record` starts the
+/// recording. Same drive script as the longtics/Boom children: 100 held
+/// `key_right` tics then neutral, flush through the engine's own
+/// `G_CheckDemoStatus` (writes the file, then the recording arm's
+/// `I_Error` exits -- no exit-status contract; the file plus the hash
+/// stream are the proof). The drive's 300 tics are the FIRST live
+/// exercise of the MBF friend/enemy AI walks (the T5 F7 fix made the
+/// class-thread searches actually live): every chasing monster's
+/// `A_Chase` runs the MBF arms -- pursuit thresholds, the stay-on-lift /
+/// avoid-hazard draws, the `pr_opendoor` coin on door-stuck retries --
+/// under the knobs this header will carry.
+#[test]
+fn demo_roundtrip_mbf_record_child()
+{
+    if !role_matches("demo_roundtrip_mbf_record_child") { return; }
+    let iwad = find_wad();
+    assert!(iwad.exists(), "mbf record child: IWAD missing at {}", iwad.display());
+
+    let key_right = room::doom::doomkeys::KEY_RIGHTARROW;
+    // Held from recorded tic 1: the boot tic's input pump pops this before
+    // the first cmd build.
+    push_key(true, key_right);
+
+    boot_engine(iwad.to_str().expect("IWAD path UTF-8"), &["-complevel", "mbf", "-record", MBF_DEMO_STEM]);
+
+    //* By-value reads (see the longtics record child's note).
+    let (recording, lt) = unsafe { (std::ptr::addr_of!(demorecording).read(), std::ptr::addr_of!(longtics).read()) };
+    assert_eq!(recording, 1, "mbf record child: -record must latch demorecording");
+    assert_eq!(lt, 0, "mbf record child: MBF demos never run longtics");
+    assert_eq!(
+        room::doom::compat::live_complevel(),
+        room::doom::compat::Complevel::Mbf,
+        "mbf record child: -complevel mbf must arm the session tier before the boot tic"
+    );
+    let options = room::doom::compat::demo::boom_options().expect("mbf record child: the session Boom-prefix options must be latched");
+    assert_eq!(options.rngseed, BOOM_RNG_SEED, "mbf record child: the header will carry the engine seed");
+    assert_eq!(options.demo_insurance, 0, "mbf record child: the session reseeded uninsured");
+    assert_eq!(
+        room::doom::compat::demo::mbf_demo_state(),
+        Some(expected_mbf_state()),
+        "mbf record child: the session AI state must be latched with the reference defaults"
+    );
+
+    // Tic 1 ran inside the boot; `G_DoLoadLevel` cleared the input latches
+    // during its action drain, so re-push the hold for tic 2 onward.
+    push_key(true, key_right);
+    println!("{HASH_TAG} 1 {:016x}", room::doom::harness_hash::state_hash());
+
+    for tic in 2..=TOTAL_TICS
+    {
+        if tic == KEY_HOLD_TICS + 1 { push_key(false, key_right); }
+        tick_and_hash(tic);
+    }
+
+    // Flush: M_WriteFile("rtripm.lmp") happens inside, then I_Error exits.
+    println!("{RECORD_FLUSH_TAG}");
+    unsafe { room::doom::g_game::G_CheckDemoStatus(); }
+}
+
+/// Replay `rtripm.lmp` through `-playdemo` with NO `-complevel`:
+/// detection must route the 203 + `M`-signature header to the MBF codec
+/// and latch the Mbf tier + the recorded options block (the 109-byte
+/// header carries the Boom prefix AND the v203 extension, which the RNG
+/// and the gate-C queries consume). The child hashes every tic, then
+/// exits cleanly WITHOUT driving the marker tic -- the same deferred
+/// `-playdemo` end-of-demo use-after-scope shape the longtics child
+/// documents (upstream-inherited; reported, not fixed). The roundtrip's
+/// contract is the 300-tic state equality below, which the extra tic
+/// never influenced.
+#[test]
+fn demo_roundtrip_mbf_playback_child()
+{
+    if !role_matches("demo_roundtrip_mbf_playback_child") { return; }
+    let iwad = find_wad();
+    assert!(iwad.exists(), "mbf playback child: IWAD missing at {}", iwad.display());
+
+    boot_engine(iwad.to_str().expect("IWAD path UTF-8"), &["-playdemo", MBF_DEMO_STEM]);
+
+    //* By-value reads (see the longtics record child's note).
+    let (playing, lt) = unsafe { (std::ptr::addr_of!(demoplayback).read(), std::ptr::addr_of!(longtics).read()) };
+    assert_eq!(playing, 1, "mbf playback child: the demo must be playing");
+    assert_eq!(lt, 0, "mbf playback child: the 203 header must not latch longtics");
+    assert_eq!(
+        room::doom::compat::demo::explicit_format(),
+        None,
+        "mbf playback child: no -complevel, detection must be header-driven"
+    );
+    assert_eq!(
+        room::doom::compat::live_complevel(),
+        room::doom::compat::Complevel::Mbf,
+        "mbf playback child: the 203 + M-signature header must route the Mbf tier"
+    );
+    let options = room::doom::compat::demo::boom_options().expect("mbf playback child: the header's Boom-prefix options must be latched");
+    assert_eq!(options.rngseed, BOOM_RNG_SEED, "mbf playback child: the header's rngseed must reach the RNG");
+    assert_eq!(options.demo_insurance, 0, "mbf playback child: the header's insurance byte must roundtrip");
+    assert_eq!(options.player_bobbing, 1, "mbf playback child: the header's bobbing byte must roundtrip");
+    assert_eq!(
+        room::doom::compat::demo::mbf_demo_state(),
+        Some(expected_mbf_state()),
+        "mbf playback child: the header's v203 extension must reconstruct the session AI state"
+    );
+
+    println!("{HASH_TAG} 1 {:016x}", room::doom::harness_hash::state_hash());
+    for tic in 2..=TOTAL_TICS
+    {
+        tick_and_hash(tic);
+    }
+
+    // Stop before the DEMOMARKER tic (see the longtics playback child).
+    println!("{PLAYBACK_END_TAG}");
+    std::process::exit(0);
+}
+
+// ---------------------------------------------------------------------------
 // Parent coordinator
 // ---------------------------------------------------------------------------
 
@@ -741,6 +907,145 @@ fn assert_boom_recorded_file(dir: &Path)
         "[roundtrip] {BOOM_DEMO_STEM}.lmp: {} bytes, {turning} held tics turn ({biased} with the biased byte 0xFE)",
         bytes.len()
     );
+}
+
+/// Structural pins on the MBF-format recorded file (F2-M4-T6): Boom's
+/// exact 109-byte header with the 203 version byte, the MBF signature,
+/// the obsolete (zero) compatibility byte, and the options block
+/// byte-exactly -- the Boom-identical prefix the session ran with, the
+/// v203 extension at the reference writer's offsets (`mbf
+/// g_game.c:2075-2114`: the knobs at [14..26] with [16]/[17]
+/// release-built zero, distfriend big-endian at [18..20], comp[32] as
+/// 0/1 at [26..58]), the zero pad behind comp, playeringame + pad --
+/// the exact 109 + 4*tics + 1 length, the single `DEMOMARKER` tail, and
+/// the round-half-up turn bytes (the Boom pins' mirror: the MBF writer
+/// uses the same `(angleturn+128)>>8` bias, mbf g_game.c:754).
+fn assert_mbf_recorded_file(dir: &Path)
+{
+    let path = dir.join(format!("{MBF_DEMO_STEM}.lmp"));
+    let bytes = std::fs::read(&path).unwrap_or_else(|e| panic!("recorded mbf demo {}: {e}", path.display()));
+    assert_eq!(bytes[0], MBF_VERSION, "recorded demo must carry the 203 MBF header");
+    assert_eq!(&bytes[1..7], &MBF_SIGNATURE, "the MBF signature must be written");
+    assert_eq!(bytes[7], 0, "the obsolete compatibility byte must be the G_ReloadDefaults false");
+    let expected_len = BOOM_HEADER_LEN + 4 * TOTAL_TICS + 1;
+    assert_eq!(
+        bytes.len(),
+        expected_len,
+        "recorded demo must be the 109-byte header + {TOTAL_TICS} four-byte tics + marker"
+    );
+    assert_eq!(bytes[bytes.len() - 1], DEMOMARKER, "recorded demo must end with a single DEMOMARKER");
+
+    // The options block (offsets 13..77): the engine-effective session
+    // values (`session_boom_options` prefix + `session_mbf_state`
+    // extension), the reserved zero at block offset 4, the big-endian
+    // rngseed, the all-zero comp row, zero pad behind comp.
+    let options = &bytes[13..77];
+    assert_eq!(options[0], 0, "monsters_remember must carry the engine-effective 0");
+    assert_eq!(options[4], 0, "the reserved options byte must be zero");
+    assert_eq!(options[5], 1, "player_bobbing must carry the engine-effective 1");
+    assert_eq!(options[6], 0, "respawnparm must carry the session latch");
+    assert_eq!(options[7], 0, "fastparm must carry the session latch");
+    assert_eq!(options[8], 0, "nomonsters must carry the session latch");
+    assert_eq!(options[9], 0, "demo_insurance must carry the latched 0 (collapse shape)");
+    assert_eq!(&options[10..14], &BOOM_RNG_SEED.to_be_bytes(), "rngseed must be big-endian 1993");
+    // The v203 extension (block offsets [14..58], mbf g_game.c:2075-2114):
+    // the session defaults (`session_mbf_state`, the m_misc.c defaults rows).
+    assert_eq!(options[14], 1, "monster_infighting must carry the m_misc default 1");
+    assert_eq!(options[15], 0, "dogs must carry the single-player default 0");
+    assert_eq!(options[16], 0, "classic_bfg must be release-built 0");
+    assert_eq!(options[17], 0, "beta_emulation must be release-built 0");
+    assert_eq!(
+        &options[18..20],
+        &128u16.to_be_bytes(),
+        "distfriend must be the raw config int 128, big-endian (no FRACBITS shift on the wire)"
+    );
+    assert_eq!(options[20], 0, "monster_backing must carry the m_misc default 0");
+    assert_eq!(options[21], 1, "monster_avoid_hazards must carry the m_misc default 1");
+    assert_eq!(options[22], 1, "monster_friction must carry the m_misc default 1");
+    assert_eq!(options[23], 1, "help_friends must carry the m_misc default 1");
+    assert_eq!(options[24], 1, "dog_jumping must carry the m_misc default 1");
+    assert_eq!(options[25], 0, "monkeys must carry the m_misc default 0");
+    assert!(
+        options[26..58].iter().all(|b| *b == 0),
+        "comp[32] must be the all-zero default_comp row, stored as 0/1 bytes"
+    );
+    assert!(options[58..].iter().all(|b| *b == 0), "the pad behind comp (incl. dsda's forceOldBsp slot) must be zero");
+    assert_eq!(&bytes[77..81], &[1, 0, 0, 0], "playeringame must be single-player shaped");
+    assert!(bytes[81..109].iter().all(|b| *b == 0), "the MIN_MAXPLAYERS pad must be zero");
+
+    let mut turning = 0;
+    let mut biased = 0;
+    for t in 0..TOTAL_TICS
+    {
+        let base = BOOM_HEADER_LEN + 4 * t;
+        let (forward, side, turn, buttons) = (bytes[base], bytes[base + 1], bytes[base + 2], bytes[base + 3]);
+        if t < KEY_HOLD_TICS
+        {
+            assert!(turn != 0, "held tic {} must carry a turn byte", t + 1);
+            assert_ne!(
+                turn, 0xFD,
+                "held tic {} must NOT carry the vanilla truncation byte for the built turn",
+                t + 1
+            );
+            assert!(forward == 0 && side == 0 && buttons == 0, "held tic {} must carry turn only", t + 1);
+            if turn == 0xFE { biased += 1; }
+            turning += 1;
+        }
+        else
+        {
+            assert!(
+                forward == 0 && side == 0 && turn == 0 && buttons == 0,
+                "neutral tic {} must be all-zero",
+                t + 1
+            );
+        }
+    }
+    assert_eq!(turning, KEY_HOLD_TICS, "exactly the held tics may carry turn payload");
+    assert!(biased > 0, "at least one held tic must carry the round-half-up byte 0xFE (the +128 bias)");
+    eprintln!(
+        "[roundtrip] {MBF_DEMO_STEM}.lmp: {} bytes, {turning} held tics turn ({biased} with the biased byte 0xFE)",
+        bytes.len()
+    );
+}
+
+/// The MBF-tier parent (F2-M4-T6, the tier roundtrip golden closing the
+/// REQUIRED set): record in one fresh engine process (`-complevel mbf
+/// -record`), replay in another (`-playdemo`, header-driven detection
+/// through the 203 + `M`-signature route), compare. No MBF LMP oracle
+/// exists in-tree (annex R3 -- dsda differential disclosed as the only
+/// external cross-check): this self-recorded roundtrip IS the tier's
+/// golden, and the AI walks it drives are the first live exercise of
+/// the T4/T5 friend/enemy infrastructure. A hash divergence here is a
+/// FINDING (bisect it), never something to paper over.
+#[test]
+fn demo_roundtrip_mbf()
+{
+    let iwad = find_wad();
+    if !iwad.exists()
+    {
+        panic!(
+            "doom1.wad not found at {}; the test requires the shareware IWAD",
+            iwad.display()
+        );
+    }
+
+    let dir = std::env::temp_dir().join(format!("woom24-demo-roundtrip-mbf-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("create the mbf roundtrip temp dir");
+
+    let record = run_child("demo_roundtrip_mbf_record_child", &dir);
+    assert!(!record.hashes.is_empty(), "mbf record child produced no hash lines");
+    assert_mbf_recorded_file(&dir);
+
+    let playback = run_child("demo_roundtrip_mbf_playback_child", &dir);
+    assert!(
+        playback.status_success || playback.stdout.contains(PLAYBACK_END_TAG),
+        "mbf playback child must exit cleanly (engine end-of-demo path or the tagged fall-through)"
+    );
+
+    compare_hashes(&record.hashes, &playback.hashes, "mbf roundtrip");
+
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// The Boom-tier parent (F2-M3-T6, closing annex R3): record in one fresh

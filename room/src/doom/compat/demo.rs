@@ -305,9 +305,11 @@ pub const MBF_HEADER_LEN: usize = BOOM_HEADER_LEN;
 /// give `monster_infighting = 0`) is dsda's `!mbf_features` forcing --
 /// `monster_infighting = 1`, everything else 0 (`dsda g_game.c:2730-2741`),
 /// the same set MBF itself defaults for `< 203` demos (`mbf
-/// g_game.c:2224-2244`). `distfriend`'s recording-side config default
-/// (`128 << FRACBITS`) is the F2-M4-T6 writer's concern; the neutral
-/// latch value is 0.
+/// g_game.c:2224-2244`). `distfriend`'s recording-side default (the plain
+/// config int 128, `doomstat.c:96` -- written big-endian as the raw int's
+/// low 16 bits, `mbf g_game.c:2091-2092`; the `<< FRACBITS` happens at
+/// the consumer, `mbf p_enemy.c:672`) is the F2-M4-T6 writer's concern;
+/// the neutral latch value is 0.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct MbfKnobs
 {

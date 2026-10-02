@@ -394,12 +394,12 @@ pub fn help_friends() -> bool { enabled(Feature::MbfAiOptions) && mbf_knobs().he
 pub fn monkeys() -> bool { enabled(Feature::MbfAiOptions) && mbf_knobs().monkeys != 0 }
 
 /// The friend keep-distance as MBF's reader reconstructs it (`mbf
-/// g_game.c:2189-2190`) -- the low 16 bits of the writer's fixed_t
+/// g_game.c:2189-2190`) -- the low 16 bits of the writer's raw int
 /// (`:2091-2092`), consumed shifted per the T4 friend sites
-/// (`p_enemy.c:672`). 0 outside an MBF demo; MBF's recording-side
-/// config default (128 << FRACBITS) truncates to 0 on the wire, so a
-/// 0 byte pair is a legal demo value, not "unset" -- the T4 consumer
-/// reads it only behind [`Feature::MbfAiOptions`].
+/// (`p_enemy.c:672`). 0 outside an MBF demo. MBF's recording-side
+/// default (the plain config int 128, `doomstat.c:96` -- NOT
+/// pre-shifted; the `<< FRACBITS` happens at the consumer) writes the
+/// wire pair `00 80`, so a recorded MBF demo latches 128 here.
 pub fn friend_distance() -> u16
 {
     if enabled(Feature::MbfAiOptions) { mbf_knobs().distfriend } else { 0 }

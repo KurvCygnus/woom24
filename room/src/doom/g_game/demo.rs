@@ -6,9 +6,11 @@
 //! longtics) so demos remain bit-compatible with the original DOS engine;
 //! the Boom 2.02 layout (F2-M3-T6) is the 109-byte header + the same
 //! 4-byte tic stream with Boom's round-half-up turn-byte bias, armed by
-//! `-complevel boom -record`. MBF 2.03 playback (F2-M4) parses Boom's
-//! 109-byte layout plus the v203 options extension through the compat
-//! codec; its writer is F2-M4-T6.
+//! `-complevel boom -record`; the MBF 2.03 layout (F2-M4-T6) is Boom's
+//! 109-byte header with the v203 options extension (the AI knobs +
+//! comp[32]) and the same biased tic stream, armed by
+//! `-complevel mbf -record`. MBF playback (F2-M4) parses the same layout
+//! through the compat codec.
 //!
 //! All of it is demo-synchronization surface whole-body (F10 wave C3
 //! adjudication) -- this file IS the demo stream's reader and writer.
@@ -25,7 +27,7 @@ use crate::doom::compat::demo::{
     boom_bug_compat, clear_boom_demo_state, detect_outcome, explicit_format, latch_boom_demo_state,
     latch_mbf_demo_state, parse_boom_header, parse_mbf_header, strict_demo, BoomOptions,
     DetectOutcome, DetectionPolicy, DemoFormat, BOOM_GAME_OPTION_SIZE, BOOM_PLAYERS_TOTAL,
-    BOOM_SIGNATURE, BOOM_VERSION,
+    BOOM_SIGNATURE, BOOM_VERSION, MBF_SIGNATURE, MBF_VERSION, MbfDemoState, MbfKnobs,
 };
 use crate::doom::compat::{live_complevel, set_live_complevel, Complevel};
 use crate::doom::crt::{c_printf3, c_snprintf1, c_snprintf2};
@@ -214,17 +216,18 @@ pub unsafe extern "C" fn write_demo_ticcmd(cmd: *mut TiccmdT)
     else
     {
         //* The turn byte: vanilla truncates (`cmd->angleturn >> 8`, the
-        //* writer shape this body moved from); the Boom writer
-        //* round-half-ups (`(cmd->angleturn+128)>>8`, boom g_game.c:1762).
-        //* The bytes differ exactly for non-multiples of 256 (+640: Boom
-        //* 3 -> decodes 768, vanilla 2 -> 512) and agree elsewhere. Keyed
-        //* on the live tier: a vanilla recording runs Vanilla here, so
-        //* the vanilla bytes are untouched; only the `-complevel boom
-        //* -record` session (tier armed by `record_demo`) lands in the
-        //* biased arm. The read-back below then feeds the ROUNDED value
-        //* to the sim -- Boom-faithful, no residual carry (Boom has no
-        //* `lowres_turn`).
-        if live_complevel() == Complevel::Boom
+        //* writer shape this body moved from); the Boom AND MBF writers
+        //* round-half-up (`(cmd->angleturn+128)>>8`, boom g_game.c:1762 /
+        //* mbf g_game.c:754). The bytes differ exactly for non-multiples
+        //* of 256 (+640: Boom/MBF 3 -> decodes 768, vanilla 2 -> 512) and
+        //* agree elsewhere. Keyed on the live tier: a vanilla recording
+        //* runs Vanilla here, so the vanilla bytes are untouched; only
+        //* the `-complevel boom|mbf -record` sessions (tiers armed by
+        //* `record_demo`) land in the biased arm. The read-back below
+        //* then feeds the ROUNDED value to the sim -- reference-faithful
+        //* for both tiers, no residual carry (neither port has
+        //* `lowres_turn` at these tiers).
+        if live_complevel() == Complevel::Boom || live_complevel() == Complevel::Mbf
         {
             *demo_p = ((i32::from(cmd.angleturn) + 128) >> 8) as byte;
         }
@@ -276,6 +279,15 @@ pub unsafe extern "C" fn write_demo_ticcmd(cmd: *mut TiccmdT)
 /// (no Boom selection) keeps the Vanilla tier and the byte-identical
 /// vanilla writer.
 ///
+/// F2-M4-T6 extends the same arming to `-complevel mbf`: the MBF session
+/// state ([`session_mbf_state`], the reference config defaults) and the
+/// Boom-prefix options are latched and the `Complevel::Mbf` tier armed
+/// before boot's `G_InitNew`, so the 62-class RNG and the AI knobs run
+/// the session the playback side reconstructs from the written header.
+/// The latch values are exactly the bytes [`begin_recording_mbf`] writes
+/// -- the M3-T6 precedent (recorded header options equal the session
+/// values) carried to the wider block.
+///
 /// # Safety
 /// `name` must be a valid NUL-terminated C string. The C symbol is pinned
 /// (`G_RecordDemo`) so the wasm export set stays byte-identical.
@@ -292,6 +304,12 @@ pub unsafe extern "C" fn record_demo(name: *mut c_char)
     {
         latch_boom_demo_state(false, session_boom_options());
         set_live_complevel(Complevel::Boom);
+    }
+    if explicit_format() == Some(DemoFormat::Mbf)
+    {
+        latch_boom_demo_state(false, session_boom_options());
+        latch_mbf_demo_state(session_mbf_state());
+        set_live_complevel(Complevel::Mbf);
     }
 
     let name_len = libc::strlen(name);
@@ -339,8 +357,10 @@ pub unsafe extern "C" fn vanilla_version_code() -> c_int { super::dtmc::vanilla_
 /// (`record_demo` armed it from the explicit `-complevel boom`), the
 /// 109-byte Boom-format header is written instead ([`begin_recording_boom`]
 /// -- which also clears `longtics`, since Boom demos never run longtics).
-/// Plain `-record` sees the Vanilla tier and takes the vanilla path below,
-/// byte-identical to the pre-M3 writer.
+/// F2-M4-T6 adds the mirror MBF dispatch: the live `Complevel::Mbf` tier
+/// selects [`begin_recording_mbf`] (203 + signature + the v203 options
+/// extension). Plain `-record` sees the Vanilla tier and takes the
+/// vanilla path below, byte-identical to the pre-M3 writer.
 ///
 /// # Safety
 /// Mutates `longtics`, `lowres_turn`, the demo cursor and the demo buffer.
@@ -355,6 +375,11 @@ pub unsafe extern "C" fn begin_recording()
     if live_complevel() == Complevel::Boom
     {
         begin_recording_boom();
+        return;
+    }
+    if live_complevel() == Complevel::Mbf
+    {
+        begin_recording_mbf();
         return;
     }
 
@@ -491,6 +516,160 @@ unsafe fn begin_recording_boom()
     block[8] = options.nomonsters;
     block[9] = options.demo_insurance;
     block[10..14].copy_from_slice(&options.rngseed.to_be_bytes());
+    for b in block
+    {
+        *demo_p = b as byte;
+        demo_p = demo_p.add(1);
+    }
+
+    for i in 0..MAXPLAYERS
+    {
+        *demo_p = playeringame[i] as byte;
+        demo_p = demo_p.add(1);
+    }
+    for _ in MAXPLAYERS..BOOM_PLAYERS_TOTAL
+    {
+        *demo_p = 0;
+        demo_p = demo_p.add(1);
+    }
+}
+
+/// The MBF recording-session AI state (F2-M4-T6, the [`session_boom_options`]
+/// precedent carried to the v203 options extension): the values the recorded
+/// session actually runs with -- [`record_demo`] latches exactly this state
+/// before boot's `G_InitNew`, and [`begin_recording_mbf`] writes exactly
+/// these bytes -- never MBF's cfg-file tables (this engine has none).
+/// Every value is MBF's own fresh-session default, so a self-recorded demo
+/// replays under the reference's stock configuration:
+///
+/// * the eight knobs are the `m_misc.c` defaults-table rows:
+///   `monster_infighting` 1 (`:239-243`), `player_helpers` 0 (`:283-287`),
+///   `friend_distance` 128 (`:289-293`), `monster_backing` 0 (`:246-249`),
+///   `monster_avoid_hazards` 1 (`:253-256`), `monster_friction` 1
+///   (`:267-270`), `help_friends` 1 (`:274-277`), `dog_jumping` 1
+///   (`:296-300`), `monkeys` 0 (`:260-263`) -- with `dogs` narrowed by
+///   `G_ReloadDefaults` (`dogs = netgame ? 0 : G_GetHelpers()`, mbf
+///   g_game.c:1847; this session is single-player with no `-dogs` parm, so
+///   the `default_dogs` 0 stands).
+/// * `distfriend` is the plain config int 128 (`doomstat.c:96`,
+///   `G_ReloadDefaults` copies it verbatim, mbf g_game.c:1851): the
+///   `<< FRACBITS` happens at the CONSUMER (`distfriend << FRACBITS >
+///   dist`, mbf p_enemy.c:672), not before the demo write -- the writer
+///   stores the raw int's low 16 bits big-endian (`:2091-2092`), so the
+///   wire pair is `00 80`, read back as 128.
+/// * the comp vector is the all-zero `default_comp` row (`doomstat.c:50`,
+///   zero-initialized storage; `G_ReloadDefaults` `memcpy`, mbf
+///   g_game.c:1889) -- MBF's own default comp row, report §3.2.
+///
+/// # Safety
+/// Reads the same session globals as [`session_boom_options`] (via the
+/// shared Boom-prefix block); both callers run inside the boot-driven
+/// record path, after the parm pass initialized them.
+unsafe fn session_mbf_state() -> MbfDemoState
+{
+    MbfDemoState
+    {
+        knobs: MbfKnobs
+        {
+            monster_infighting: 1,
+            dogs: 0,
+            distfriend: 128,
+            monster_backing: 0,
+            monster_avoid_hazards: 1,
+            monster_friction: 1,
+            help_friends: 1,
+            dog_jumping: 1,
+            monkeys: 0,
+        },
+        comp: [0; 32],
+    }
+}
+
+/// Write the MBF-format demo header at the start of the demo buffer
+/// (F2-M4-T6, the writer mirror of [`read_mbf_header_fields`] /
+/// `G_BeginRecording`, `mbf g_game.c:2249-2287`): version 203, the 6-byte
+/// MBF signature, the obsolete compatibility byte, the five gameplay
+/// bytes, the 64-byte options block (the Boom-identical prefix from
+/// [`session_boom_options`] + the v203 extension from [`session_mbf_state`],
+/// `mbf g_game.c:2044-2126` -- comp bytes written `!= 0`, `:2110-2114`,
+/// pad zero to 64), the four playeringame bytes and the 28-byte
+/// `MIN_MAXPLAYERS` pad -- Boom's exact 109 bytes, then the continuous
+/// 4-byte tic stream ending in the single `DEMOMARKER`.
+///
+/// MBF demos never run longtics (`no longtics exists anywhere in
+/// reference/mbf/src`, report §1.4): `longtics` is cleared unconditionally
+/// (a stray `-longtics` parm is ignored, the Boom-tier shape) and
+/// `lowres_turn` is cleared -- the writer's round-half-up bias IS the
+/// quantization (`(cmd->angleturn+128)>>8`, mbf g_game.c:754).
+///
+/// # Safety
+/// Mutates `longtics`, `lowres_turn`, the demo cursor and the demo
+/// buffer; the caller guarantees the recording buffer (>= 109 bytes).
+unsafe fn begin_recording_mbf()
+{
+    longtics = 0;
+    lowres_turn = 0;
+
+    demo_p = demobuffer;
+
+    *demo_p = MBF_VERSION as byte;
+    demo_p = demo_p.add(1);
+    for b in MBF_SIGNATURE
+    {
+        *demo_p = b as byte;
+        demo_p = demo_p.add(1);
+    }
+    // The obsolete compatibility byte: written for wire shape only -- every
+    // reader skips its value at 203 (`mbf g_game.c:2266` writes the cfg
+    // `compatibility` flag, which `G_ReloadDefaults` forced false, mbf
+    // g_game.c:1888; dsda: "has no meaning in mbf+", dsda g_game.c:3402-3405).
+    *demo_p = 0;
+    demo_p = demo_p.add(1);
+    *demo_p = gameskill as byte;
+    demo_p = demo_p.add(1);
+    *demo_p = gameepisode as byte;
+    demo_p = demo_p.add(1);
+    *demo_p = gamemap as byte;
+    demo_p = demo_p.add(1);
+    *demo_p = deathmatch as byte;
+    demo_p = demo_p.add(1);
+    *demo_p = consoleplayer as byte;
+    demo_p = demo_p.add(1);
+
+    // The 64-byte options block (offsets 13..77): the Boom-identical 14-byte
+    // prefix, then the v203 extension at [14..58] (the writer order of mbf
+    // g_game.c:2075-2114: knobs, distfriend big-endian, comp[32] as 0/1),
+    // zero pad to 64.
+    let options = session_boom_options();
+    let state = session_mbf_state();
+    let mut block = [0u8; BOOM_GAME_OPTION_SIZE];
+    block[0] = options.monsters_remember;
+    block[1] = options.variable_friction;
+    block[2] = options.weapon_recoil;
+    block[3] = options.allow_pushers;
+    block[4] = 0;
+    block[5] = options.player_bobbing;
+    block[6] = options.respawnparm;
+    block[7] = options.fastparm;
+    block[8] = options.nomonsters;
+    block[9] = options.demo_insurance;
+    block[10..14].copy_from_slice(&options.rngseed.to_be_bytes());
+    block[14] = state.knobs.monster_infighting;
+    block[15] = state.knobs.dogs;
+    block[16] = 0;
+    block[17] = 0;
+    block[18] = (state.knobs.distfriend >> 8) as u8;
+    block[19] = (state.knobs.distfriend & 0xff) as u8;
+    block[20] = state.knobs.monster_backing;
+    block[21] = state.knobs.monster_avoid_hazards;
+    block[22] = state.knobs.monster_friction;
+    block[23] = state.knobs.help_friends;
+    block[24] = state.knobs.dog_jumping;
+    block[25] = state.knobs.monkeys;
+    for (i, b) in block[26..58].iter_mut().enumerate()
+    {
+        *b = u8::from(state.comp[i] != 0);
+    }
     for b in block
     {
         *demo_p = b as byte;

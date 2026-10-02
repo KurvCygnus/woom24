@@ -108,11 +108,11 @@
 //! | `G_SecretExitLevel` | `actions::secret_exit_level` | dtmc (whole-body) | same edge, with the map31-presence gate; shim + pin |
 //! | `G_ScreenShot` | `actions::screen_shot` | glue | render-side user action; nothing on the stream; shim + pin |
 //! | `G_ReadDemoTiccmd` | `demo::read_demo_ticcmd` | dtmc (whole-body; pure core extracted) | 4/5-byte layout; cursor math pinned by `dtmc::read_demo_ticcmd_bytes` vectors; shim + pin |
-//! | `G_WriteDemoTiccmd` | `demo::write_demo_ticcmd` | dtmc (whole-body) | write + rewind + read-back round-trip; the `demoend - 16` guard arms; the Boom tier writes the round-half-up turn byte (boom g_game.c:1762, F2-M3-T6); shim + pin |
-//! | `G_RecordDemo` | `demo::record_demo` | dtmc (whole-body) | `-maxdemo` parse + buffer alloc; explicit `-complevel boom` arms the Boom session tier + state before boot's `G_InitNew` (F2-M3-T6); shim + pin |
+//! | `G_WriteDemoTiccmd` | `demo::write_demo_ticcmd` | dtmc (whole-body) | write + rewind + read-back round-trip; the `demoend - 16` guard arms; the Boom and Mbf tiers write the round-half-up turn byte (boom g_game.c:1762 / mbf g_game.c:754, F2-M3-T6 / F2-M4-T6); shim + pin |
+//! | `G_RecordDemo` | `demo::record_demo` | dtmc (whole-body) | `-maxdemo` parse + buffer alloc; explicit `-complevel boom` / `-complevel mbf` arms the session tier + state before boot's `G_InitNew` (F2-M3-T6 / F2-M4-T6); shim + pin |
 //! | `G_VanillaVersionCode` | `demo::vanilla_version_code` | dtmc (wrapper over pure core) | thin wrapper over `dtmc::vanilla_version_code_for`; shim + pin |
 //! | `-- (private table)` | `dtmc::vanilla_version_code_for` | dtmc (extracted pure) | version-to-demo-code table; `exe_doom_1_2` arm is the `I_Error` divergence |
-//! | `G_BeginRecording` | `demo::begin_recording` | dtmc (whole-body) | 13-byte demo header; `-longtics` flips `lowres_turn`; the live Boom tier selects the 109-byte Boom header instead (F2-M3-T6); shim + pin |
+//! | `G_BeginRecording` | `demo::begin_recording` | dtmc (whole-body) | 13-byte demo header; `-longtics` flips `lowres_turn`; the live Boom tier selects the 109-byte Boom header instead (F2-M3-T6), the live Mbf tier the MBF header with the v203 options extension (F2-M4-T6); shim + pin |
 //! | `G_DeferedPlayDemo` | `demo::defered_play_demo` | dtmc (whole-body) | latches `defdemoname`; shim + pin |
 //! | `G_DoPlayDemo` | `demo::do_play_demo` | dtmc (whole-body) | header parse, version warning (printf, not I_Error), `precache` dance; shim + pin |
 //! | `G_TimeDemo` | `demo::time_demo` | dtmc (whole-body) | `singletics` benchmark entry; shim + pin |
