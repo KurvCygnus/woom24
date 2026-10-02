@@ -919,10 +919,14 @@ pub unsafe extern "C" fn action_look(actor: *mut mobj_t)
         }
 
         // A friend never falls through to a second scan (its clause-1
-        // look already ran); an enemy looks for players.
+        // look already ran) AND the ladder's clause 3 is TRUE for it:
+        // this is the return arm -- the friend stays in its look state
+        // with no target (`mbf p_enemy.c:1006-1008`). Waking it into
+        // seestate here would let it acquire a monster target the
+        // reference dog never seeks (the T4 review F4; reachable only
+        // when no live player exists). An enemy runs the clause-3 scan.
         if mbf_friends() && (*actor).flags & MF_FRIEND as c_int != 0
         {
-            woke = true;
             break 'wake;
         }
         if look_for_targets(actor, Boolean::FALSE).is_truthy() { woke = true; }

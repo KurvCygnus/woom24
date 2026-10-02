@@ -13,7 +13,8 @@ use crate::doom::g_game::{
     G_PlayerReborn,
 };
 use crate::doom::hu_stuff::HU_Start;
-use crate::doom::info::{self, *};use crate::doom::m_fixed::FRACBITS;
+use crate::doom::info::{self, *};
+use crate::doom::m_fixed::FRACBITS;
 use crate::doom::m_random::{P_Random_class, PrClass};
 use crate::doom::p_pspr::P_SetupPsprites;
 use crate::doom::p_setup::{deathmatch_p, deathmatchstarts, playerstarts};

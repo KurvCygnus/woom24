@@ -97,47 +97,51 @@ pub unsafe extern "C" fn action_pain_shoot_skull(actor: *mut mobj_t, angle: angl
     let y: fixed_t = (*actor).y + FixedMul(prestep as fixed_t, finesine[an as usize]);
     let z: fixed_t = ((*actor).z as c_int + 8 as c_int * FRACUNIT) as fixed_t;
 
-    if skull_wall()
+    let newmobj: *mut mobj_t = if skull_wall()
     {
         // Boom, compat=0: refuse the spawn when a blocking line sits
         // between the shooter and the spot (boom p_enemy.c:1323-1336).
         if crate::doom::p_map::check_sides(actor as *mut CffiMobj, x, y) != 0 { return; }
-        let newmobj: *mut mobj_t = P_SpawnMobj(x, y, z, MT_SKULL);
+        let m: *mut mobj_t = P_SpawnMobj(x, y, z, MT_SKULL);
         // Kill a spot outside the destination sector's floor/ceiling span
         // immediately (boom p_enemy.c:1339-1345).
-        let sec = (*(*newmobj).subsector).sector;
-        if (*newmobj).z > (*sec).ceilingheight - (*newmobj).height
-            || (*newmobj).z < (*sec).floorheight
+        let sec = (*(*m).subsector).sector;
+        if (*m).z > (*sec).ceilingheight - (*m).height || (*m).z < (*sec).floorheight
         {
-            P_DamageMobj(newmobj, actor, actor, 10000 as c_int);
+            P_DamageMobj(m, actor, actor, 10000 as c_int);
             return;
         }
-        // killough 7/20/98 - 8/29/98 (mbf p_enemy.c:1954-1958): PEs shoot
-        // lost souls with the same friendliness -- flag transfer, then
-        // the `P_UpdateThinker` re-thread. The expression reduces to
-        // `flags` below the MBF tier; the re-thread call is the MBF arm.
-        (*newmobj).flags =
-            ((*newmobj).flags & !MF_FRIEND) | ((*actor).flags & MF_FRIEND);
-        crate::doom::p_enemy::friends::mbf_rethread(newmobj);
-        (*newmobj).target = (*actor).target;
-        action_skull_attack(newmobj);
+        m
     }
     else
     {
-        let newmobj: *mut mobj_t = P_SpawnMobj(x, y, z, MT_SKULL);
-        // killough 7/20/98 - 8/29/98 (mbf p_enemy.c:1954-1958): the same
-        // friendliness transfer + re-thread ahead of the launch probe.
-        (*newmobj).flags =
-            ((*newmobj).flags & !MF_FRIEND) | ((*actor).flags & MF_FRIEND);
-        crate::doom::p_enemy::friends::mbf_rethread(newmobj);
-        if P_TryMove(newmobj as *mut CffiMobj, (*newmobj).x, (*newmobj).y) == 0
-        {
-            P_DamageMobj(newmobj, actor, actor, 10000 as c_int);
-            return;
-        }
-        (*newmobj).target = (*actor).target;
-        action_skull_attack(newmobj);
+        // Vanilla: spawn, then the `P_TryMove` fallback below (the
+        // SHARED tail both references run after this if/else).
+        P_SpawnMobj(x, y, z, MT_SKULL)
+    };
+
+    // killough 7/20/98 - 8/29/98 (mbf p_enemy.c:1954-1958): PEs shoot
+    // lost souls with the same friendliness -- flag transfer, then the
+    // `P_UpdateThinker` re-thread. The expression reduces to `flags`
+    // below the MBF tier; the re-thread call is the MBF arm.
+    (*newmobj).flags = ((*newmobj).flags & !MF_FRIEND) | ((*actor).flags & MF_FRIEND);
+    crate::doom::p_enemy::friends::mbf_rethread(newmobj);
+
+    // Check for movements (the SHARED tail, mbf p_enemy.c:1962-1967 /
+    // boom p_enemy.c:1354-1359): a blocked launch is damage-killed.
+    // ! The probe must run in BOTH arms -- it sits AFTER the
+    // ! comp_skull if/else in both references, so the Boom-byte-0 arm
+    // ! AND the MBF-default arm need it exactly like the vanilla
+    // ! fallback arm. The T4 shape ran it only in the fallback arm,
+    // ! leaving a wall/radius-blocked skull undamaged (no
+    // ! `pr_painchance` draw, no blood) -- the T4 review F3.
+    if P_TryMove(newmobj as *mut CffiMobj, (*newmobj).x, (*newmobj).y) == 0
+    {
+        P_DamageMobj(newmobj, actor, actor, 10000 as c_int);
+        return;
     }
+    (*newmobj).target = (*actor).target;
+    action_skull_attack(newmobj);
 }
 
 /// Pain Elemental attack: spawns a Lost Soul in the direction the actor is facing.

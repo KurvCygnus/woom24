@@ -1288,8 +1288,10 @@ pub static mut sprnames: [*mut c_char; 140] = [
     cstr(b"TLMP\0"),
     cstr(b"TLP2\0"),
     //* F2-M4-T4c: MBF's helper-dog sprite root (mbf info.c:79) --
-    //* appended past the C prefix.
-    cstr(b"DOGS "),
+    //* appended past the C prefix. NUL written as the escape like every
+    //* sibling (T4 review F5: the committed literal held a raw NUL byte,
+    //* a latent strlen-style footgun for C-mirror table consumers).
+    cstr(b"DOGS\0"),
     std::ptr::null_mut(),
 ];
 

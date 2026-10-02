@@ -68,11 +68,16 @@ use super::profiles::profile;
 //*
 //* T4 rewired the three rows whose consumer sites the friend/enemy
 //* work touches: `vile_ghost_fix` -> comp_vile, `pain_skulls` ->
-//* comp_pain, `skull_wall` -> comp_skull (each query now ORs the
-//* gate-C arm above). The remaining eight rows stay byte-keyed until
-//* their consumer sites gain the MBF arm (the p_spec/p_floor/p_doors
-//* set rides T5/later; `door_stuck`'s MBF arm is T5's `pr_opendoor`
-//* rewrite).
+//* comp_pain, `skull_wall` -> comp_skull. The shape is a TIER DISPATCH
+//* inside the query (T4 review F1): at a tier carrying the comp
+//* vector (`MbfCompVector`) the comp bit alone decides -- the earlier
+//* `gate_b(..) || (comp && ..)` OR shape was dead-armed at Mbf
+//* (gate_b is unconditionally true there: the profile carries the Boom
+//* feature and the MBF codec latches bug-compat false, so the
+//* comp arm could never decide). Any future row wired through this
+//* table (the eight byte-keyed ones: the p_spec/p_floor/p_doors set,
+//* plus `door_stuck`'s `pr_opendoor` rewrite) must use the same
+//* dispatch shape.
 
 /// Whether capability `f` is enabled at the live tier.
 pub fn enabled(f: Feature) -> bool { profile(crate::doom::compat::complevel::live_complevel()).contains(&f) }
@@ -166,20 +171,23 @@ pub fn height_inits() -> bool { gate_b(Feature::BoomHeightInits) }
 /// Boom, compat=0: the restored info dimensions. MBF: the same
 /// selection by comp flag -- `comp[comp_vile]` picks the vanilla probe
 /// (`mbf p_enemy.c:1617`; handoff row `vile_ghost_fix -> comp_vile (2)`),
-/// so comp=0 keeps the restore.
+/// so comp=0 keeps the restore. The tier dispatch is the T4 review F1
+/// shape: the comp vector's presence selects the MBF arm exclusively
+/// (gate_b is unconditionally true at Mbf -- an OR would dead-arm it).
 pub fn vile_ghost_fix() -> bool
 {
-    gate_b(Feature::BoomVileGhostFix) || (enabled(Feature::MbfCompVector) && !mbf_comp(COMP_VILE))
+    if enabled(Feature::MbfCompVector) { !mbf_comp(COMP_VILE) } else { gate_b(Feature::BoomVileGhostFix) }
 }
 
 /// Whether the Pain Elemental's 20-skull census applies. Vanilla: count
 /// and refuse past 20 (`boom p_enemy.c:1290-1308`). Boom, compat=0: no
 /// census, spawn unconditionally. MBF: the census runs when
 /// `comp[comp_pain]` is set (`mbf p_enemy.c:1901`; handoff row
-/// `pain_skulls -> comp_pain (3)`), so comp=0 skips it.
+/// `pain_skulls -> comp_pain (3)`), so comp=0 skips it. Same F1 tier
+/// dispatch as [`vile_ghost_fix`].
 pub fn pain_skulls() -> bool
 {
-    gate_b(Feature::BoomPainSkulls) || (enabled(Feature::MbfCompVector) && !mbf_comp(COMP_PAIN))
+    if enabled(Feature::MbfCompVector) { !mbf_comp(COMP_PAIN) } else { gate_b(Feature::BoomPainSkulls) }
 }
 
 /// Whether Lost Soul spawns check the shooter->spawn line and sector
@@ -187,10 +195,10 @@ pub fn pain_skulls() -> bool
 /// `Check_Sides` + the z-bounds kill (`boom p_enemy.c:1323-1345`). MBF:
 /// the same selection by `comp[comp_skull]` (`mbf p_enemy.c:1925`;
 /// handoff row `skull_wall -> comp_skull (4)`), so comp=0 keeps the
-/// checks.
+/// checks. Same F1 tier dispatch as [`vile_ghost_fix`].
 pub fn skull_wall() -> bool
 {
-    gate_b(Feature::BoomSkullWall) || (enabled(Feature::MbfCompVector) && !mbf_comp(COMP_SKULL))
+    if enabled(Feature::MbfCompVector) { !mbf_comp(COMP_SKULL) } else { gate_b(Feature::BoomSkullWall) }
 }
 
 /// Whether doors drop the second closing sound and drive tagged-sector
@@ -634,6 +642,54 @@ mod tests
         assert!(!things_fall_off_ledges(), "comp_falloff = 1 restores the vanilla arm");
         assert!(monster_pursuit(), "comp_pursuit = 0 is the MBF arm");
         assert!(monsters_stay_on_lifts(), "comp_staylift = 0 is the MBF arm");
+
+        //* The T4 review F1 dispatch: the three rewired gate-B rows are
+        //* comp-keyed EXCLUSIVELY at Mbf (gate_b never decides there --
+        //* the MBF codec latches bug-compat false). comp set = the
+        //* vanilla arm (false), the all-zero default row = the fix arm
+        //* (true) -- checked against this latch (bits clear) and the
+        //* re-latch below (bits set). The second latch also flips the
+        //* gate-C bits back to confirm the per-bit follow.
+        assert!(vile_ghost_fix(), "comp_vile = 0 keeps the restore arm");
+        assert!(pain_skulls(), "comp_pain = 0 skips the census");
+        assert!(skull_wall(), "comp_skull = 0 keeps the spawn checks");
+        let mut comp = [0u8; 32];
+        comp[COMP_VILE] = 1;
+        comp[COMP_PAIN] = 1;
+        comp[COMP_SKULL] = 1;
+        latch_mbf_demo_state(MbfDemoState
+        {
+            knobs: MbfKnobs
+            {
+                monster_infighting: 0,
+                dogs: 2,
+                distfriend: 0x1234,
+                monster_backing: 1,
+                monster_avoid_hazards: 1,
+                monster_friction: 1,
+                help_friends: 1,
+                dog_jumping: 1,
+                monkeys: 1,
+            },
+            comp,
+        });
+        assert!(!vile_ghost_fix(), "comp_vile = 1 restores the vanilla probe");
+        assert!(!pain_skulls(), "comp_pain = 1 runs the census");
+        assert!(!skull_wall(), "comp_skull = 1 falls back to the vanilla spawn");
+        latch_mbf_demo_state(MbfDemoState::default());
+        assert!(
+            vile_ghost_fix() && pain_skulls() && skull_wall(),
+            "the all-zero default row restores the fix arms"
+        );
+
+        //* And below the Mbf tier the dispatch falls back to gate_b: a
+        //* Boom demo, byte 1, keeps the three queries false (the
+        //* vanilla arm) -- `MbfCompVector`'s absence picks the Boom arm
+        //* regardless of what `mbf_comp` would answer.
+        clear_boom_demo_state();
+        set_live_complevel(Complevel::Boom);
+        latch_boom_demo_state(true, Default::default());
+        assert!(!vile_ghost_fix() && !pain_skulls() && !skull_wall(), "gate_b decides below Mbf");
 
         //* Playback end (the shared clear point) + a following Boom
         //* demo, byte 0: the Boom byte reaches only the gate-B queries;

@@ -122,32 +122,42 @@ pub(super) struct MbfMobjRecord
 }
 
 /// Sentinel head of one class thread (`thinkerclasscap[class]`, `mbf
-/// p_tick.c:54`); empty when both links point back here. The `cnext`/
-/// `cprev` fields hold either `*mut MbfMobjRecord` or (for the empty
-/// list) the cap itself, so they are typed as records and the cap is
-/// cast on use -- the reference does the same with `thinker_t` heads.
-pub(super) struct ThreadCap
+/// p_tick.c:54`). The cap IS a full record-shaped node -- exactly the
+/// reference's design, where `thinkerclasscap` is an array of
+/// `thinker_t` and the cap is dereferenced through the SAME type as the
+/// nodes, so the empty-thread append (`th->cprev->cnext = thinker` with
+/// `cprev` pointing back at the cap) lands in the cap's own link field.
+// ! The T4 shape (a 2-pointer `ThreadCap` header cast to `MbfMobjRecord`
+// ! on use) was layout-UNSAFE: header and record disagree on where
+// ! `cnext`/`cprev` live, so that first append stored PAST the 16-byte
+// ! header (corrupting the adjacent static) and left the field every
+// ! walker reads self-pointed -- the threads looked permanently empty.
+// ! Surfaced by the T5 front-move conformance test; the alias makes the
+// ! layout identity structural, so no cast site can regress it.
+pub(super) type ThreadCap = MbfMobjRecord;
+
+/// The pre-init cap state ([`mbf_init_thinkers`] self-points the links
+/// before any walker runs).
+const fn empty_cap() -> MbfMobjRecord
 {
-    pub cnext: *mut MbfMobjRecord,
-    pub cprev: *mut MbfMobjRecord,
+    MbfMobjRecord
+    {
+        mobj: ptr::null_mut(),
+        dropoffz: 0,
+        strafecount: 0,
+        pursuecount: 0,
+        lastenemy: ptr::null_mut(),
+        cnext: ptr::null_mut(),
+        cprev: ptr::null_mut(),
+    }
 }
 
-impl ThreadCap
+/// Reset `cap` to the empty self-pointing state (`P_InitThinkers`'
+/// class half, `mbf p_tick.c:64-65`).
+unsafe fn cap_reset(cap: *mut ThreadCap)
 {
-    /// The pre-init state; [`mbf_init_thinkers`] self-points the links
-    /// before any walker runs (the caps are unreachable until then).
-    const fn empty() -> Self
-    {
-        ThreadCap { cnext: ptr::null_mut(), cprev: ptr::null_mut() }
-    }
-
-    /// Reset to the empty self-pointing state (`P_InitThinkers`' class
-    /// half, `mbf p_tick.c:64-65`).
-    unsafe fn reset(cap: *mut ThreadCap)
-    {
-        (*cap).cnext = cap as *mut MbfMobjRecord;
-        (*cap).cprev = cap as *mut MbfMobjRecord;
-    }
+    (*cap).cnext = cap;
+    (*cap).cprev = cap;
 }
 
 //* The two class caps (`th_friends` / `th_enemies` of `mbf p_tick.h:48-53`;
@@ -155,8 +165,8 @@ impl ThreadCap
 //* membership). Rebuilt per level by [`mbf_init_thinkers`]; between
 //* levels their pointers dangle, which is harmless because every walker
 //* runs only with a live level.
-static mut FRIEND_CAP: ThreadCap = ThreadCap::empty();
-static mut ENEMY_CAP: ThreadCap = ThreadCap::empty();
+static mut FRIEND_CAP: ThreadCap = empty_cap();
+static mut ENEMY_CAP: ThreadCap = empty_cap();
 
 /// The mobj-address-keyed record index (point lookups only -- never
 /// iterated by sim code; see the determinism note).
@@ -236,7 +246,7 @@ unsafe fn thread_append(cap: *mut ThreadCap, record: *mut MbfMobjRecord)
 {
     let tail = (*cap).cprev;
     (*tail).cnext = record;
-    (*record).cnext = cap as *mut MbfMobjRecord;
+    (*record).cnext = cap;
     (*record).cprev = tail;
     (*cap).cprev = record;
 }
@@ -259,8 +269,8 @@ pub fn mbf_init_thinkers()
                 drop(Box::from_raw(record));
             }
         }
-        ThreadCap::reset(ptr::addr_of_mut!(FRIEND_CAP));
-        ThreadCap::reset(ptr::addr_of_mut!(ENEMY_CAP));
+        cap_reset(ptr::addr_of_mut!(FRIEND_CAP));
+        cap_reset(ptr::addr_of_mut!(ENEMY_CAP));
     }
 }
 
@@ -407,26 +417,43 @@ unsafe fn thread_move_to_end(mo: *mut mobj_t)
     }
 }
 
-/// Move `mo` to the FRONT of its class thread when its health drops
-/// under 50% ("This will slightly increase the chances that enemies
-/// will choose to 'finish it off', but its main purpose is to alert
-/// friends of danger", `mbf p_inter.c:861-873`).
+/// Move `mo` to the FRONT of the class thread its FRIEND flag selects
+/// when its health drops under 50% ("This will slightly increase the
+/// chances that enemies will choose to 'finish it off', but its main
+/// purpose is to alert friends of danger", `mbf p_inter.c:861-873`).
+///
+/// # Safety
+///
+/// `mo` must be a valid, non-null, tracked `mobj_t`.
 pub unsafe fn mbf_thread_move_to_front(mo: *mut mobj_t)
 {
     if let Some(record) = record_of(mo)
     {
-        thread_unlink(record);
-        let cap = thread_of(mo);
-        if !cap.is_null()
+        // ! The cap choice is the FRIEND flag's thread, NOT the
+        // ! `P_UpdateThinker` class: the reference splices ANY damaged
+        // ! shootable mobj -- the player mo and exploding barrels
+        // ! included, `th_misc` classes both -- out of its current
+        // ! list and into `target->flags & MF_FRIEND ? th_friends :
+        // ! th_enemies` (`mbf p_inter.c:869-872`, no killable gate).
+        // ! The mobj then STAYS threaded there until its next
+        // ! rethread/removal, so the AI census walks see it (their
+        // `--n < 0` rotation point shifts accordingly). Gating the
+        // ! choice on `thread_of`'s killable classification (the T4
+        // ! shape) silently no-ops the front-move for players and
+        // ! barrels -- the T4 review F2.
+        let cap = if (*mo).flags & MF_FRIEND != 0
         {
-            // (th->cnext = cap->cnext)->cprev = th;
-            // (th->cprev = cap)->cnext = th;      (mbf p_inter.c:871-872)
-            let second = (*cap).cnext;
-            (*record).cnext = second;
-            (*second).cprev = record;
-            (*record).cprev = cap as *mut MbfMobjRecord;
-            (*cap).cnext = record;
+            ptr::addr_of_mut!(FRIEND_CAP)
         }
+        else { ptr::addr_of_mut!(ENEMY_CAP) };
+        thread_unlink(record);
+        // (th->cnext = cap->cnext)->cprev = th;
+        // (th->cprev = cap)->cnext = th;      (mbf p_inter.c:871-872)
+        let second = (*cap).cnext;
+        (*record).cnext = second;
+        (*second).cprev = record;
+        (*record).cprev = cap;
+        (*cap).cnext = record;
     }
 }
 
@@ -542,7 +569,7 @@ pub unsafe fn look_for_monsters(actor: *mut mobj_t, allaround: bool) -> bool
     else { ptr::addr_of_mut!(FRIEND_CAP) };
 
     // Empty list? bail out early (`mbf p_enemy.c:878`).
-    if (*cap).cnext == cap as *mut MbfMobjRecord
+    if (*cap).cnext == cap
     {
         return false;
     }
@@ -590,7 +617,7 @@ pub unsafe fn look_for_monsters(actor: *mut mobj_t, allaround: bool) -> bool
     let mut n = (P_Random_class(PrClass::Friends) & 31) + 15;
 
     let mut th = (*cap).cnext;
-    while th != cap as *mut MbfMobjRecord
+    while th != cap
     {
         n -= 1;
         if n < 0
@@ -606,8 +633,8 @@ pub unsafe fn look_for_monsters(actor: *mut mobj_t, allaround: bool) -> bool
             (*last).cnext = first;
             let before = (*th).cprev;
             (*cap).cprev = before;
-            (*before).cnext = cap as *mut MbfMobjRecord;
-            (*th).cprev = cap as *mut MbfMobjRecord;
+            (*before).cnext = cap;
+            (*th).cprev = cap;
             (*cap).cnext = th;
             break;
         }
@@ -645,7 +672,7 @@ pub unsafe fn help_friend(actor: *mut mobj_t) -> bool
     else { ptr::addr_of_mut!(ENEMY_CAP) };
 
     let mut th = (*cap).cnext;
-    while th != cap as *mut MbfMobjRecord
+    while th != cap
     {
         let m = (*th).mobj;
         if (*m).health * 2 >= (*((*m).info as *mut MobjInfo)).spawnhealth
@@ -830,4 +857,82 @@ pub unsafe fn hit_friend(actor: *mut mobj_t) -> bool
     !linetarget.is_null()
         && (linetarget as *mut mobj_t) != target
         && (((*(linetarget as *mut mobj_t)).flags ^ (*actor).flags) & MF_FRIEND) == 0
+}
+
+#[cfg(test)]
+mod tests
+{
+    use super::*;
+    use crate::doom::compat::complevel::{set_live_complevel, Complevel};
+    use crate::doom::compat::demo::clear_boom_demo_state;
+    use crate::doom::violations::ENGINE_STATICS_TEST_LOCK;
+
+    /// The T4 review F2 fix: the under-50% front-move splices ANY
+    /// damaged shootable mobj into the FRIEND flag's class thread --
+    /// the player mo (MF_FRIEND, not a `P_UpdateThinker` killable)
+    /// lands at the front of `th_friends`, and a damaged barrel (no
+    /// flags at all, also a `th_misc` class) at the front of
+    /// `th_enemies` (`mbf p_inter.c:869-873` has no killable gate).
+    /// Both stay threaded until their next rethread/removal, so the
+    /// `P_LookForMonsters` census and `P_HelpFriend` walks then see
+    /// them. The earlier `thread_of`-gated shape no-oped both cases.
+    #[test]
+    fn front_move_splices_any_damaged_shootable_mobj()
+    {
+        let _g = ENGINE_STATICS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+
+        set_live_complevel(Complevel::Mbf);
+        mbf_init_thinkers();
+
+        unsafe
+        {
+            // A live enemy killable, so both threads start non-empty.
+            let enemy = Box::into_raw(Box::new(std::mem::zeroed::<mobj_t>()));
+            (*enemy).health = 10;
+            (*enemy).flags = MF_COUNTKILL;
+            (*enemy).mobjtype = MT_SKULL;
+            mbf_attach_mobj(enemy);
+            let enemy_record = record_of(enemy).unwrap();
+            let enemy_cap = ptr::addr_of_mut!(ENEMY_CAP);
+            assert!((*enemy_cap).cnext == enemy_record, "killable attaches to th_enemies");
+
+            // The player mo: MF_FRIEND (players are friends at 203)
+            // but no MF_COUNTKILL -- a th_misc class the T4 shape
+            // refused to thread.
+            let player = Box::into_raw(Box::new(std::mem::zeroed::<mobj_t>()));
+            (*player).health = 40;
+            (*player).flags = MF_FRIEND;
+            mbf_attach_mobj(player);
+            assert!(
+                !thread_linked(record_of(player).unwrap()),
+                "non-killable spawns unthreaded (th_misc)"
+            );
+
+            // Front-move on under-50% damage: the player mo lands at
+            // the FRONT of th_friends.
+            mbf_thread_move_to_front(player);
+            let friend_cap = ptr::addr_of_mut!(FRIEND_CAP);
+            let player_record = record_of(player).unwrap();
+            assert!((*friend_cap).cnext == player_record, "player mo spliced to th_friends front");
+            assert!(thread_linked(player_record));
+
+            // A damaged barrel: no FRIEND flag -- th_enemies' front,
+            // ahead of the live enemy that was there.
+            let barrel = Box::into_raw(Box::new(std::mem::zeroed::<mobj_t>()));
+            (*barrel).health = 10;
+            mbf_attach_mobj(barrel);
+            mbf_thread_move_to_front(barrel);
+            let barrel_record = record_of(barrel).unwrap();
+            assert!((*enemy_cap).cnext == barrel_record, "barrel spliced to th_enemies front");
+            assert!((*barrel_record).cnext == enemy_record, "the live enemy moved behind it");
+
+            // Cleanup: the shared init wipe frees every record.
+            mbf_detach_mobj(enemy);
+            mbf_detach_mobj(player);
+            mbf_detach_mobj(barrel);
+        }
+        mbf_init_thinkers();
+        set_live_complevel(Complevel::Vanilla);
+        clear_boom_demo_state();
+    }
 }
