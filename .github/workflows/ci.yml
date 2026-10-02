@@ -59,8 +59,15 @@ jobs:
       - name: Build + clippy
         run: set -o pipefail && cargo build --locked && cargo clippy --locked 2>&1 | tail -5
 
-      - name: Test
+      # The engine's unit tests touch shared statics across test modules
+      # (r_draw/argv/dosmem race families) -- the whole suite runs
+      # single-threaded (RUST_TEST_THREADS is libtest's default knob; the
+      # integration binaries have 1-9 tests each, so the serial cost is
+      # ~1 min). Maintainer-adjudicated 2026-10-02.
+      - name: Test (single-threaded)
         run: cargo test --locked
+        env:
+          RUST_TEST_THREADS: '1'
 
   wasm:
     runs-on: ubuntu-latest
