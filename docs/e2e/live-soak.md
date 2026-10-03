@@ -33,15 +33,33 @@ mkdir -p ~/.cache/woom24/soak
 jq -r '.entries[] | (.iwad, .demos[], .pwads[]) | select(.url != null) | "\(.url)\t\(.file)"' \
   room/tests/fixtures/soak/manifest.json |
 while IFS=$'\t' read -r url file; do
-  curl -fsSL --retry 3 -o ~/.cache/woom24/soak/"$file" "$url"
+  echo "fetching $url -> $file"
+  case "$url" in
+    *.zip)
+      tmp=$(mktemp -d)
+      curl -fsSL --retry 3 -o "$tmp/corpus.zip" "$url"
+      unzip -j -C "$tmp/corpus.zip" '*.lmp' -d "$tmp"
+      mv "$(find "$tmp" -maxdepth 1 -iname '*.lmp' | head -1)" ~/.cache/woom24/soak/"$file"
+      rm -rf "$tmp"
+      ;;
+    *)
+      curl -fsSL --retry 3 -o ~/.cache/woom24/soak/"$file" "$url"
+      ;;
+  esac
 done
 ```
 
 (`jq` ships with the GitHub runners and doubles as a manifest syntax check.
 Locally any JSON-tool-free alternative works too: the loop is only a
-url→file table.) Every cache entry carries its own `sha256` pin and the Rust
-side re-verifies every hash before an entry runs — a truncated or wrong
-upload fails loudly.
+url→file table. A `.zip` url — DSDA serves demos only as zips — is
+downloaded and unpacked, and its single `.lmp` lands under the manifest's
+`file` name, which may differ from the archive's inner name.) Every cache
+entry carries its own `sha256` pin and the Rust side re-verifies every hash
+before an entry runs — a truncated or wrong upload fails loudly.
+
+Files with source `"local"` carry no `url`: nobody fetches them (see the
+source-kind rules below); an entry whose local file is absent prints
+`SOAK SKIP` and passes.
 
 Then run the suite:
 
@@ -51,7 +69,7 @@ cargo test -p room --test live_soak --locked
 
 ## The selftest entry (offline pipeline proof)
 
-v1 ships exactly one entry, `boom-selftest`: kind `boom`, vendored
+The manifest always ships `boom-selftest` first: kind `boom`, vendored
 `doom1.wad`, demo source `selftest`. Its demo is NOT downloaded — when the
 cache file `boom-selftest.lmp` is absent, the test binary records it
 in-engine (the `demo_roundtrip` boom drive: `-complevel boom -record`, 300
@@ -64,6 +82,56 @@ The recorded bytes are pinned by hash: if the engine's Boom recording ever
 changes, the entry fails with both hashes printed. That is a finding —
 verify by hand (the `demo_roundtrip` goldens must stay green), then re-pin
 the manifest `sha256` and re-bless (below), disclosing both in the change.
+
+## The curated corpus (real public Boom/MBF demos)
+
+Five candidates were curated; **four are wired into the manifest**, each
+with its bless pin committed. Every demo's header bytes were verified to
+carry the Boom 2.02 (`202` + `Boom`) or MBF v2.03 (`203` + `MBF`) signature,
+so the real detection path routes them to the manifest's kind:
+
+| entry | kind | demo | what it is |
+|---|---|---|---|
+| `boom-lv01o560` | boom | `lv01o560.lmp` | MAP01 nomo 0:05.60, legionnaire79, DSDA-Doom 0.28.2 cl9, 2025 |
+| `boom-no313297` | boom | `no313297.lmp` | MAP31 nomo 0:32.97, InTraining, DSDA-Doom 0.24.2 cl9, 2022 |
+| `mbf-lv01-004` | mbf | `lv01-004.lmp` | MAP01 UV-speed TAS 0:04.97, Cameron Prosser, TASMBF, 2001 |
+| `mbf-bt19-031` | mbf | `bt19-031.lmp` | MAP19 nomo TAS 0:31.91, Sedlo, MBF, 2000 |
+
+A fifth candidate, Ling's MAP07 tyson demo (`d2m7uvfast.lmp`, PrBoom+
+2.5.1.4 cl9, 2014), is **withheld as a recorded finding**: playback panics
+at tic 5146/6256 in `r_segs/wall.rs:393` (`rw_toptexturemid +=
+(*sidedef).rowoffset` — non-wrapping add; vanilla C wraps). The soak schema
+has no xfail marking, so per the curation flow the entry moved to the
+maintainer report instead of the manifest; re-curate it once the wall
+texturing arithmetic is made wrapping.
+
+Demos arrive through the fetch loop (DSDA serves zips); the prboom+/dsda-doom
+metadata trailer after the end marker is engine-invisible by design (the
+drive never consumes the marker).
+
+All four run on **doom2.wad, source `local`** (pinned
+`10d67824b11025ddd9198e8cfc87ca335ee6e2d3e63af4180fa9b8a471893255`, the
+canonical v1.9 IWAD of 14,604,584 bytes): copyrighted, no legal download URL
+exists, so nobody fetches it. To replay the curated corpus locally, place
+your `doom2.wad` into the cache dir under that pin:
+
+```bash
+sha256sum doom2.wad   # must print the pinned hash (a wrong file fails loudly)
+cp doom2.wad ~/.cache/woom24/soak/doom2.wad
+```
+
+Without it the four entries print `SOAK SKIP` (CI included — the curated
+corpus is a maintainer-run oracle; the selftest keeps CI covered). A
+different IWAD build fails the hash pin loudly: these demos were recorded on
+1.9 and must be replayed on 1.9.
+
+Provenance terms: the demos are freely redistributable data (public DSDA
+archive submissions); each entry's manifest `provenance` names the DSDA
+distribution URL, the author, the run and the recording port. The
+hand-written DSDA `.txt` files for three of the Boom demos say
+"complevel 2"; the demo bytes (and DSDA's own DB labels) say Boom-format —
+the bytes are the authority, and the soak's detection assertion is exactly
+about the bytes.
 
 ## The BLESS flow
 
@@ -117,11 +185,22 @@ corpus contract):
 - `kind`: `boom` or `mbf` (additive later by schema version bump).
 - demo `file` must end in `.lmp`; entry `name` is ASCII `[A-Za-z0-9._-]`
   (it names the bless pin and the log lines).
-- `source: "cache"` requires `url` + `sha256`; `source: "selftest"` requires
-  `sha256` and takes no `url`; `source: "vendored"` resolves against the
-  repo root and takes no `url`.
+- `source: "cache"` requires `url` + `sha256`; a `.zip` url means the fetch
+  step unpacks the archive's single `.lmp` under `file` (DSDA's distribution
+  shape). `source: "selftest"` requires `sha256` and takes no `url`;
+  `source: "vendored"` resolves against the repo root and takes no `url`.
+- `source: "local"` requires `sha256` and takes no `url`: the maintainer
+  hand-places the file into the cache dir (a pinned copyrighted IWAD such as
+  `doom2.wad` has no legal download URL — never commit or upload it).
+  Entries needing an absent local file print `SOAK SKIP` and pass, so CI
+  runs the selftest while the curated corpus replays wherever the IWAD is
+  supplied.
 - `max_tics` caps each run; a demo shorter than the cap is driven to its own
-  length (the end-of-demo marker is never consumed).
+  length (the end-of-demo marker is never consumed). The tic count is read
+  with the engine-faithful walk: 4-byte tics from the header end to the
+  first `0x80` at a tic boundary — prboom+/dsda-doom append a metadata
+  block (PWAD/PORTNAME/CMDLINE records) after the marker on real cl9 demos,
+  and the engine never reads past it.
 - Keep the first 8 characters of the cache file names distinct across demos
   (the engine derives the lump name from the file path and truncates to
   8 chars).

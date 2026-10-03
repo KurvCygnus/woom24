@@ -15,6 +15,86 @@
       "pwads": [],
       "max_tics": 300,
       "provenance": "self-recorded Boom roundtrip demo (the demo_roundtrip boom drive, in-tree pipeline test)"
+    },
+    {
+      "name": "boom-lv01o560",
+      "kind": "boom",
+      "iwad": {
+        "source": "local",
+        "file": "doom2.wad",
+        "sha256": "10d67824b11025ddd9198e8cfc87ca335ee6e2d3e63af4180fa9b8a471893255"
+      },
+      "demos": [
+        {
+          "source": "cache",
+          "url": "https://dsdarchive.com/files/demos/doom2/102314/lv01o560.zip",
+          "file": "lv01o560.lmp",
+          "sha256": "c7de7638d4db59ec22a53067e692fd0fbc49308384c1b4a6def9012ca41c040a"
+        }
+      ],
+      "pwads": [],
+      "max_tics": 20000,
+      "provenance": "DSDA demo lv01o560 (dsdarchive.com/files/demos/doom2/102314/lv01o560.zip): legionnaire79's Doom2 MAP01 nomonsters run 0:05.60, recorded 2025-09-06 with DSDA-Doom 0.28.2 at Boom complevel 9; the header bytes carry the Boom 2.02 signature (202 'Boom'). Freely redistributable demo data (DSDA public archive)."
+    },
+    {
+      "name": "boom-no313297",
+      "kind": "boom",
+      "iwad": {
+        "source": "local",
+        "file": "doom2.wad",
+        "sha256": "10d67824b11025ddd9198e8cfc87ca335ee6e2d3e63af4180fa9b8a471893255"
+      },
+      "demos": [
+        {
+          "source": "cache",
+          "url": "https://dsdarchive.com/files/demos/doom2/70118/no313297.zip",
+          "file": "no313297.lmp",
+          "sha256": "aae0f481df4afbf1a54ee71a7318af7a56f83dc52a1dff9f6a974e0e2693ae01"
+        }
+      ],
+      "pwads": [],
+      "max_tics": 20000,
+      "provenance": "DSDA demo no313297 (dsdarchive.com/files/demos/doom2/70118/no313297.zip): InTraining's Doom2 MAP31 nomonsters run 0:32.97, recorded 2022-12-07 with DSDA-Doom 0.24.2 at Boom complevel 9; the header bytes carry the Boom 2.02 signature (202 'Boom'). Freely redistributable demo data (DSDA public archive)."
+    },
+    {
+      "name": "mbf-lv01-004",
+      "kind": "mbf",
+      "iwad": {
+        "source": "local",
+        "file": "doom2.wad",
+        "sha256": "10d67824b11025ddd9198e8cfc87ca335ee6e2d3e63af4180fa9b8a471893255"
+      },
+      "demos": [
+        {
+          "source": "cache",
+          "url": "https://dsdarchive.com/files/demos/doom2/27260/lv01x497.zip",
+          "file": "lv01-004.lmp",
+          "sha256": "b7fd2c1e3a2a425bdb6966ce5a5eb828756550c15055b014768986b20cfaf842"
+        }
+      ],
+      "pwads": [],
+      "max_tics": 20000,
+      "provenance": "DSDA demo lv01-004 (dsdarchive.com/files/demos/doom2/27260/lv01x497.zip): Cameron Prosser's Doom2 MAP01 UV-speed TAS 0:04.97, tool-assisted with TASMBF 2001 (MBF v2.03 format; the header bytes carry 203 'MBF'). Freely redistributable demo data (DSDA public archive)."
+    },
+    {
+      "name": "mbf-bt19-031",
+      "kind": "mbf",
+      "iwad": {
+        "source": "local",
+        "file": "doom2.wad",
+        "sha256": "10d67824b11025ddd9198e8cfc87ca335ee6e2d3e63af4180fa9b8a471893255"
+      },
+      "demos": [
+        {
+          "source": "cache",
+          "url": "https://dsdarchive.com/files/demos/doom2/32792/lv19xo031sedlo.zip",
+          "file": "bt19-031.lmp",
+          "sha256": "b45ba337c2780a48694f5a519e0a38ca7ad35aa6f9c9514190d3464099db4014"
+        }
+      ],
+      "pwads": [],
+      "max_tics": 20000,
+      "provenance": "DSDA demo bt19-031, distributed as lv19xo031sedlo.zip (dsdarchive.com/files/demos/doom2/32792/lv19xo031sedlo.zip): Sedlo's Doom2 MAP19 nomonsters TAS 0:31.91, MBF v2.03 format recorded 2000 (header bytes carry 203 'MBF'). Freely redistributable demo data (DSDA public archive)."
     }
   ]
 }

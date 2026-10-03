@@ -201,7 +201,11 @@ jobs:
       # Fetch every manifest-declared download into the cache dir. jq ships
       # with the runner (and doubles as a manifest syntax check); each cache
       # entry carries its own url + file + sha256, and the Rust side
-      # re-verifies every hash before an entry runs.
+      # re-verifies every hash before an entry runs. A `.zip` url (DSDA
+      # serves demos only as zips) is unpacked and its single `.lmp` lands
+      # under the manifest's `file` name. "local" files carry no url: nobody
+      # fetches them (no legal download exists); entries needing an absent
+      # file print SOAK SKIP and pass.
       - name: Fetch the soak corpus into the cache
         run: |
           mkdir -p ~/.cache/woom24/soak
@@ -209,7 +213,18 @@ jobs:
             room/tests/fixtures/soak/manifest.json |
           while IFS=$'\t' read -r url file; do
             echo "fetching $url -> $file"
-            curl -fsSL --retry 3 -o ~/.cache/woom24/soak/"$file" "$url"
+            case "$url" in
+              *.zip)
+                tmp=$(mktemp -d)
+                curl -fsSL --retry 3 -o "$tmp/corpus.zip" "$url"
+                unzip -j -C "$tmp/corpus.zip" '*.lmp' -d "$tmp"
+                mv "$(find "$tmp" -maxdepth 1 -iname '*.lmp' | head -1)" ~/.cache/woom24/soak/"$file"
+                rm -rf "$tmp"
+                ;;
+              *)
+                curl -fsSL --retry 3 -o ~/.cache/woom24/soak/"$file" "$url"
+                ;;
+            esac
           done
 
       # Entries whose files are still absent print SOAK SKIP and pass; the

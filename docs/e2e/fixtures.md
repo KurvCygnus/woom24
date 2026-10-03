@@ -14,12 +14,15 @@ regular git blobs (AGENTS.md, constraint 1).
   the host twin (`cargo test -p room --test scenario_harness`), and upstream
   room's `demo_playthrough` test.
 
-## `freedoom1.wad` / `freedoom2.wad` (Freedoom 0.13.0, M5 soak targets)
+## `freedoom1.wad` / `freedoom2.wad` (Freedoom 0.13.0, soak IWAD candidates)
 
 Vendored 2026-09-26 by Task 7 of the F9 e2e-infra plan (maintainer-approved
-2026-09-25) as storage-only fixtures for the M5 soak job: they are not
-consumed by any manifest or test yet; the M5 soak plan will reference them
-as `target_iwad`.
+2026-09-25) as storage-only soak-corpus fixtures. The 2026-10-03 curation
+pass found no real public Boom/MBF demos recorded on Freedoom (the DSDA has
+no Freedoom category; the /idgames demo tree carries none), so the landed
+curated entries run on the maintainer-supplied `doom2.wad` instead — the
+Freedoom WADs stay vendored as the designated free-IWAD targets for future
+entries.
 
 - Release: **Freedoom v0.13.0**, published 2024-01-29.
 - Release URL: <https://github.com/freedoom/freedoom/releases/tag/v0.13.0>
@@ -51,16 +54,26 @@ The live-corpus soak (`room/tests/live_soak.rs`) is manifest-driven:
 `room/tests/fixtures/soak/manifest.json` is the runtime provenance record —
 every entry carries a mandatory `provenance` string naming where its demo
 came from, and every downloaded file carries its own `sha256` pin (verified
-in Rust before an entry runs). Runbook and entry-curation flow:
+in Rust before an entry runs). Runbook, entry list and curation flow:
 `docs/e2e/live-soak.md`.
 
-- `boom-selftest` (v1, the only entry): demo source `selftest` — produced
-  by the test binary itself (in-engine Boom recording, the `demo_roundtrip`
-  boom drive) into the cache dir, byte-pinned by `sha256`
+- `boom-selftest`: demo source `selftest` — produced by the test binary
+  itself (in-engine Boom recording, the `demo_roundtrip` boom drive) into
+  the cache dir, byte-pinned by `sha256`
   (`ffea240f272b438a62d5090fc8cc08e7bdeb4a77a83b323301d79bf8eef2b849`).
   Fully offline against the vendored shareware IWAD.
-- The freedoom WADs above are the designated target IWADs for future
-  external corpus entries (shareware `doom1.wad` cannot take PWADs).
-- External demo entries are curated by the maintainer in later passes; each
-  lands with its manifest `provenance` line and, where the source needs more
-  than a URL + hash (license, archive integrity), a section in this file.
+- Curated corpus (2026-10-03 curation pass, four entries): real public
+  Boom/MBF demos from the DSDA public archive (dsdarchive.com), demos
+  auto-fetched and pinned per entry (`boom-lv01o560`, `boom-no313297`,
+  `mbf-lv01-004`, `mbf-bt19-031`; per-entry provenance lines live in the
+  manifest). They replay on **`doom2.wad`, source `"local"`** — the
+  maintainer's own copy of the canonical v1.9 IWAD, hand-placed into the
+  cache dir under its pin
+  (`10d67824b11025ddd9198e8cfc87ca335ee6e2d3e63af4180fa9b8a471893255`,
+  14,604,584 bytes). `doom2.wad` is a copyrighted id Software asset: it is
+  never committed, bundled or fetched; absent → the entries print
+  `SOAK SKIP` (CI included). The demos themselves are freely redistributable
+  data (DSDA public archive submissions).
+- A fifth curated candidate (Ling's MAP07 boom demo `d2m7uvfast.lmp`) is
+  withheld as a finding — see the curation report and the runbook's corpus
+  section.

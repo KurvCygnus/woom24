@@ -10,11 +10,14 @@
 //!   `WOOM24_SOAK_MANIFEST`) is the single source of truth: every entry names
 //!   its kind, IWAD, demo(s), PWADs, drive cap and provenance.
 //! * Files resolve "vendored" against the repo root (git-lfs tracked) and
-//!   "cache"/"selftest" against the cache dir (`~/.cache/woom24/soak/`,
-//!   override `WOOM24_SOAK_CACHE`). Downloads happen OUTSIDE the tests (CI
-//!   step / local curl loop -- the tests themselves never touch the
-//!   network); an absent file means the entry is SKIPPED with a printed
-//!   notice, never a failure.
+//!   "cache"/"local"/"selftest" against the cache dir (`~/.cache/woom24/soak/`,
+//!   override `WOOM24_SOAK_CACHE`). Downloads happen OUTSIDE the tests (the
+//!   CI fetch step / the local curl loop -- the tests themselves never touch
+//!   the network); an absent file means the entry is SKIPPED with a printed
+//!   notice, never a failure. "local" is the hand-supplied variant: a file
+//!   with no legal download URL (copyrighted IWADs like doom2.wad) that the
+//!   maintainer places into the cache dir under its pinned sha256 -- CI never
+//!   fetches it, so local-file entries are maintainer-run oracles.
 //! * SHA-256 pins are verified in Rust before any entry runs; a present
 //!   file with a wrong hash is a hard failure (stale cache or, for
 //!   selftest files, engine drift).
@@ -598,6 +601,12 @@ pub enum SoakSource
     Vendored,
     /// Downloaded into the cache dir by the OUTSIDE-the-tests fetch step.
     Cache,
+    /// Hand-supplied pinned file in the cache dir: no legal download URL
+    /// exists (copyrighted IWADs like doom2.wad), so nobody fetches it --
+    /// the maintainer places it under its sha256 pin and entries that need
+    /// it skip wherever it is absent (CI included). Verified like any pin
+    /// when present.
+    Local,
     /// Produced by the test binary itself (in-engine recording into the
     /// cache dir) -- the offline pipeline proof.
     Selftest,
@@ -608,14 +617,17 @@ pub enum SoakSource
 pub struct SoakFile
 {
     pub source: SoakSource,
-    /// Vendored: repo-root-relative path. Cache/selftest: file name inside
-    /// the cache dir. Demos must end in ".lmp" (the engine's `-playdemo`
-    /// file path demands the extension).
+    /// Vendored: repo-root-relative path. Cache/local/selftest: file name
+    /// inside the cache dir. Demos must end in ".lmp" (the engine's
+    /// `-playdemo` file path demands the extension).
     pub file: String,
     /// Cache files only: the URL the external fetch step downloads from.
+    /// A `.zip` URL means the fetch step downloads the archive and extracts
+    /// its single `.lmp` under `file` (DSDA serves demos only as zips).
     pub url: Option<String>,
-    /// Lowercase-hex SHA-256 pin; required for cache/selftest, optional for
-    /// vendored (the vendored WADs' provenance lives in docs/e2e/fixtures.md).
+    /// Lowercase-hex SHA-256 pin; required for cache/local/selftest,
+    /// optional for vendored (the vendored WADs' provenance lives in
+    /// docs/e2e/fixtures.md).
     pub sha256: Option<String>,
 }
 
@@ -671,8 +683,11 @@ fn parse_soak_file(v: &JValue, what: &str) -> Result<SoakFile, String>
     {
         "vendored" => SoakSource::Vendored,
         "cache" => SoakSource::Cache,
+        "local" => SoakSource::Local,
         "selftest" => SoakSource::Selftest,
-        other => return Err(format!("{what} \"source\" must be \"vendored\", \"cache\" or \"selftest\", got \"{other}\"")),
+        other => return Err(format!(
+            "{what} \"source\" must be \"vendored\", \"cache\", \"local\" or \"selftest\", got \"{other}\""
+        )),
     };
     let file = j_nonempty_string(jreq(obj, "file", what)?, &format!("{what} \"file\""))?;
     let url = match jget(obj, "url")
@@ -709,6 +724,19 @@ fn parse_soak_file(v: &JValue, what: &str) -> Result<SoakFile, String>
             if f.sha256.is_none()
             {
                 return Err(format!("{what}: a cache file requires \"sha256\""));
+            }
+        }
+        SoakSource::Local =>
+        {
+            if f.url.is_some()
+            {
+                return Err(format!(
+                    "{what}: \"url\" is forbidden on a local file (no legal download exists -- supply it by hand)"
+                ));
+            }
+            if f.sha256.is_none()
+            {
+                return Err(format!("{what}: a local file requires \"sha256\" (the hand-placed bytes are pinned)"));
             }
         }
         SoakSource::Selftest =>
@@ -839,7 +867,7 @@ pub fn resolve_soak_file(f: &SoakFile) -> Resolved
     let path = match f.source
     {
         SoakSource::Vendored => repo_root().join(&f.file),
-        SoakSource::Cache | SoakSource::Selftest => cache_dir().join(&f.file),
+        SoakSource::Cache | SoakSource::Local | SoakSource::Selftest => cache_dir().join(&f.file),
     };
     match path.canonicalize()
     {
@@ -852,6 +880,12 @@ pub fn resolve_soak_file(f: &SoakFile) -> Resolved
                     format!("vendored file {} not found ({e}) - is the git-lfs checkout present?", f.file),
                 SoakSource::Cache =>
                     format!("cache file {} absent ({e}) - run the fetch command (docs/e2e/live-soak.md)", f.file),
+                SoakSource::Local =>
+                    format!(
+                        "local file {} absent ({e}) - no legal download exists; supply it by hand \
+                         (docs/e2e/live-soak.md)",
+                        f.file
+                    ),
                 SoakSource::Selftest =>
                     format!("selftest cache file {} absent and could not be checked ({e})", f.file),
             };
@@ -897,22 +931,36 @@ pub const BOOM_HEADER_LEN: usize = 109;
 /// parse as `kind` (Boom/MBF: 109-byte header + 4-byte tics + one
 /// DEMOMARKER). A None here hard-fails the entry before any engine boot:
 /// the file was hash-verified, so an unparseable layout is a corpus error.
+///
+/// The scan is the ENGINE-FAITHFUL walk, not a whole-file arithmetic check:
+/// tics are read in 4-byte steps from the header end until the first `0x80`
+/// at a tic boundary (the reader checks that byte before each tic). This
+/// matters because prboom+/dsda-doom append an extended-metadata block
+/// (PWAD/FEATURES/PORTNAME/VERSION/CMDLINE records) AFTER the end marker --
+/// real cl9 corpus demos carry it, the engine never reads past the marker,
+/// and a whole-file remainder check would reject those files outright. The
+/// first-marker rule also means a multi-block movie demo counts its first
+/// level block only, which is exactly the block the capped drive plays.
 pub fn demo_tic_count(kind: SoakKind, bytes: &[u8]) -> Option<u64>
 {
     match kind
     {
         SoakKind::Boom | SoakKind::Mbf =>
         {
-            let body = bytes.len().checked_sub(BOOM_HEADER_LEN + 1)?;
-            if body < 4 || body % 4 != 0
+            let mut pos = BOOM_HEADER_LEN;
+            while pos < bytes.len() && bytes[pos] != DEMOMARKER
+            {
+                pos += 4;
+            }
+            // pos is past-or-at len (no marker at any tic boundary -- a
+            // truncated or ragged file, which the engine would starve on)
+            // or on the first tic-boundary marker (the engine's stop point,
+            // wherever the bytes after it continue).
+            if pos >= bytes.len() || pos == BOOM_HEADER_LEN
             {
                 return None;
             }
-            if *bytes.last()? != DEMOMARKER
-            {
-                return None;
-            }
-            Some((body / 4) as u64)
+            Some(((pos - BOOM_HEADER_LEN) / 4) as u64)
         }
     }
 }
@@ -1205,7 +1253,8 @@ mod tests
     {
         let m = parse_soak_manifest(&committed_manifest_text(), "manifest.json").unwrap();
         assert_eq!(m.version, 1);
-        assert_eq!(m.entries.len(), 1);
+        assert_eq!(m.entries.len(), 5);
+        // entries[0] stays the offline pipeline proof.
         let e = &m.entries[0];
         assert_eq!(e.name, "boom-selftest");
         assert_eq!(e.kind, SoakKind::Boom);
@@ -1218,6 +1267,23 @@ mod tests
         assert_eq!(e.pwads.len(), 0);
         assert_eq!(e.max_tics, 300);
         assert!(!e.provenance.is_empty());
+        // The curated corpus: two Boom + two MBF entries (the third Boom
+        // candidate, boom-d2m7uvfast, is withheld -- see the curation
+        // report), every one on the local pinned doom2.wad with a
+        // cache-pinned demo.
+        let boom = m.entries.iter().filter(|e| e.kind == SoakKind::Boom).count();
+        let mbf = m.entries.iter().filter(|e| e.kind == SoakKind::Mbf).count();
+        assert_eq!((boom, mbf), (3, 2));
+        for e in m.entries.iter().skip(1)
+        {
+            assert_eq!(e.iwad.source, SoakSource::Local, "curated entries run on the local pinned IWAD");
+            assert_eq!(e.iwad.file, "doom2.wad");
+            assert!(e.iwad.sha256.is_some());
+            assert_eq!(e.demos.len(), 1);
+            assert_eq!(e.demos[0].source, SoakSource::Cache);
+            assert!(e.demos[0].url.as_ref().unwrap().starts_with("https://dsdarchive.com/"));
+            assert!(e.max_tics <= 20000, "CI budget: low tens of thousands of tics");
+        }
     }
 
     /// Compact single-line manifest used as the flip base for the rejection
@@ -1325,6 +1391,67 @@ mod tests
         ragged.insert(ragged.len() - 1, 0);
         assert_eq!(demo_tic_count(SoakKind::Boom, &ragged), None);
         assert_eq!(demo_tic_count(SoakKind::Boom, &bytes[..40]), None);
+    }
+
+    /// prboom+/dsda-doom append an extended-metadata block after the end
+    /// marker (the real cl9 corpus shape -- DSDA demos); the engine stops at
+    /// the marker, so the count must too. A 0x80 byte inside the trailer
+    /// must not fool the walk.
+    #[test]
+    fn demo_tic_count_stops_at_the_engine_marker_before_a_trailer()
+    {
+        let mut bytes = vec![0u8; BOOM_HEADER_LEN];
+        bytes.extend_from_slice(&[0, 0, 0, 0]);
+        bytes.extend_from_slice(&[1, 2, 3, 4]);
+        bytes.extend_from_slice(&[1, 2, 3, 4]);
+        bytes.push(DEMOMARKER);
+        assert_eq!(demo_tic_count(SoakKind::Boom, &bytes), Some(3));
+
+        // Trailer: metadata records after the marker; one record's payload
+        // even contains an 0x80 byte at a non-tic-boundary offset.
+        bytes.extend_from_slice(b"PWAD\0\0\0\x03\x80ab");
+        bytes.extend_from_slice(b"CMDLINE\0");
+        assert_eq!(demo_tic_count(SoakKind::Boom, &bytes), Some(3));
+        assert_eq!(demo_tic_count(SoakKind::Mbf, &bytes), Some(3));
+    }
+
+    #[test]
+    fn local_files_forbid_url_and_demand_sha()
+    {
+        let sha = "a".repeat(64);
+        let base = r#"{
+            "version": 1,
+            "entries": [
+                {
+                    "name": "probe",
+                    "kind": "boom",
+                    "iwad": { "source": "local", "file": "doom2.wad", "sha256": "IWADSHA" },
+                    "demos": [ { "source": "selftest", "file": "probe.lmp", "sha256": "DEmosha" } ],
+                    "pwads": [],
+                    "max_tics": 10,
+                    "provenance": "probe"
+                }
+            ]
+        }"#
+        .replace("IWADSHA", &sha)
+        .replace("DEmosha", &sha);
+        assert!(parse_soak_manifest(&base, "probe").is_ok());
+
+        // url on a local file is forbidden (no legal download exists).
+        let err = parse_soak_manifest(
+            &base.replace(
+                "{ \"source\": \"local\", \"file\": \"doom2.wad\"",
+                "{ \"url\": \"https://x/y\", \"source\": \"local\", \"file\": \"doom2.wad\"",
+            ),
+            "probe",
+        )
+        .unwrap_err();
+        assert!(err.contains("forbidden on a local file"), "{err}");
+
+        // A missing sha is a hard error (the hand-placed bytes are pinned).
+        let no_sha = base.replace(&format!("\"doom2.wad\", \"sha256\": \"{sha}\""), "\"doom2.wad\"");
+        let err = parse_soak_manifest(&no_sha, "probe").unwrap_err();
+        assert!(err.contains("local file requires \"sha256\""), "{err}");
     }
 
     #[test]

@@ -90,8 +90,10 @@ cargo check -p room -p woom24-libc -p room-shell-web --target wasm32-unknown-unk
 - A jittered-clock determinism harness drives the frame/pump split at deliberately irregular
   cadences and compares full simulation state against the exact-cadence run.
 - The **live-corpus soak** (`cargo test -p room --test live_soak`) replays external Boom/MBF
-  demos through the real detection path; downloaded files are sha256-verified and cached
-  outside the tests, absent files skip gracefully. Runbook: `docs/e2e/live-soak.md`.
+  demos through the real detection path — including a curated set of real public DSDA demos
+  (replayed where the maintainer supplies the pinned `doom2.wad`; skipped elsewhere);
+  downloaded files are sha256-verified and cached outside the tests, absent files skip
+  gracefully. Runbook: `docs/e2e/live-soak.md`.
 - `c_tests/` contains the differential C-vs-Rust suites (LP64 platforms; see
   `docs/audit-c-long.md`).
 
