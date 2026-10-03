@@ -1,0 +1,467 @@
+//! The typed DeHacked mutation IR: one `DehMutation` variant per classic
+//! patch section, payload fields typed per the reference parsers'
+//! interpretation, plus the raw captures that keep forward compatibility
+//! lossless (unknown sections and unmodeled keys inside known sections are
+//! preserved, never silently dropped).
+//!
+//! ## Shape decision (F3-A spec, decision 1)
+//!
+//! Strongly-typed per-section enum: `super::parser` produces this IR, the
+//! F3-A applier matches variants and writes the engine's seeded statics,
+//! and the applier does zero string interpretation. DSDHacked-readiness is
+//! structural: mbf21/ID24 sections land as NEW variants, their keys as NEW
+//! payload fields, both additively. `DehMutation::Unknown` and
+//! `DehField` (unknown keys) carry anything the vanilla-first IR does not
+//! model yet, so a newer patch round-trips without data loss.
+//!
+//! ## Reference authority
+//!
+//! Section and key sets follow the woof reference parser's accepted set
+//! (`reference/woof/src/deh_*.c`), cross-checked against boom
+//! (`reference/boom/src/d_deh.c:929-943` block table) and the
+//! chocolate-doom vanilla checklist; `super::mod` carries the full
+//! file:line citation table. Indexes (`DehThing::index`,
+//! `DehFrame::index`, ...) are stored **file-verbatim**; the vanilla
+//! thing-numbering offset ("dehacked files are indexed from 1",
+//! `deh_thing.c:233-234`) and range validation belong to the applier.
+
+/// A parse-time problem with its source position. Warnings mirror the
+/// reference parser's `DEH_Warning` (keep parsing, keep the data);
+/// errors mark structural breakage (`DEH_Error`, e.g. a truncated
+/// `[TEXT]` run) where the IR can no longer be faithful.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct DehDiagnostic
+{
+    pub severity: DehSeverity,
+    pub line: u32,
+    pub column: u32,
+    pub message: String,
+}
+
+/// Severity of a [`DehDiagnostic`].
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum DehSeverity
+{
+    /// The reference warns and continues (`DEH_Warning`); the IR captures
+    /// whatever could be salvaged.
+    Warning,
+    /// The reference aborts the patch (`DEH_Error` -> `I_Error`); the IR
+    /// keeps the partial data and the caller decides.
+    Error,
+}
+
+/// A `key = value` line that the vanilla-first IR does not model: raw
+/// capture, reported, never dropped.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct DehField
+{
+    pub line: u32,
+    pub key: String,
+    pub value: String,
+}
+
+/// One raw body line of an unknown/unsupported section.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct DehRawLine
+{
+    pub number: u32,
+    pub text: String,
+}
+
+/// The `Patch File for DeHackEd vN.N` header line (`deh_main.c:40-45`).
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct DehHeader
+{
+    pub line: u32,
+    /// The exact signature line as written.
+    pub signature: String,
+    /// Which of the two known signatures matched, if either.
+    pub version: Option<DehVersion>,
+}
+
+/// The known DeHackEd patch-format signatures (`deh_main.c:40-45`).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum DehVersion
+{
+    V23,
+    V30,
+}
+
+/// `Ammo <n>` block: ammo pool sizes (`deh_ammo.c:94-105`, keys per boom
+/// `d_deh.c:1089-1093`).
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct DehAmmo
+{
+    pub line: u32,
+    /// The `Ammo <n>` index, file-verbatim.
+    pub index: u32,
+    pub max_ammo: Option<i32>,
+    pub per_ammo: Option<i32>,
+    pub unknown_keys: Vec<DehField>,
+}
+
+/// `Cheat <0>` block: cheat sequence replacements
+/// (`deh_cheat.c:48-92`). Values are strings; sequence-length capping and
+/// the name lookup against the engine cheat table happen applier-side.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct DehCheat
+{
+    pub line: u32,
+    /// `(cheat name, sequence)` pairs in file order.
+    pub sequences: Vec<(String, String)>,
+}
+
+/// `Frame <n>` block: one `state_t` mutation
+/// (`deh_frame.c:72-95` key set; boom `d_deh.c:1038-1048`).
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct DehFrame
+{
+    pub line: u32,
+    /// The `Frame <n>` index, file-verbatim (0-based state index).
+    pub index: u32,
+    pub sprite_number: Option<i32>,
+    pub sprite_subnumber: Option<i32>,
+    pub duration: Option<i32>,
+    pub next_frame: Option<i32>,
+    /// `Codep frame`: the action-pointer index. Vanilla patches carry it
+    /// here and in `Pointer` blocks; resolution against the pointer table
+    /// is applier-side.
+    pub codep_frame: Option<i32>,
+    /// `Unknown 1` / `Unknown 2` (`misc1` / `misc2`).
+    pub unknown1: Option<i32>,
+    pub unknown2: Option<i32>,
+    pub unknown_keys: Vec<DehField>,
+}
+
+/// `Misc` block: the gameplay globals
+/// (`deh_misc.c:129-166` key table).
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct DehMisc
+{
+    pub line: u32,
+    pub initial_health: Option<i32>,
+    pub initial_bullets: Option<i32>,
+    pub max_health: Option<i32>,
+    pub max_armor: Option<i32>,
+    pub green_armor_class: Option<i32>,
+    pub blue_armor_class: Option<i32>,
+    pub max_soulsphere: Option<i32>,
+    pub soulsphere_health: Option<i32>,
+    pub megasphere_health: Option<i32>,
+    pub god_mode_health: Option<i32>,
+    pub idfa_armor: Option<i32>,
+    pub idfa_armor_class: Option<i32>,
+    pub idkfa_armor: Option<i32>,
+    pub idkfa_armor_class: Option<i32>,
+    pub bfg_cells_per_shot: Option<i32>,
+    /// `Monsters Infight`: the RAW patch value (202 = off, 221 = on).
+    /// The reference maps the two magic values at parse time
+    /// (`deh_misc.c:184-201`); the mapping is semantic, so the IR stores
+    /// the raw integer and the applier decodes it.
+    pub monsters_infight: Option<i32>,
+    pub unknown_keys: Vec<DehField>,
+}
+
+/// `Pointer <n> (Frame <m>)` block: action-pointer swap
+/// (`deh_pointer.c:29-51` header, `:71-91` body).
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct DehPointer
+{
+    pub line: u32,
+    /// The `Pointer <n>` ordinal, file-verbatim (informational).
+    pub index: u32,
+    /// The `(Frame <m>)` target state index.
+    pub frame: u32,
+    /// `Codep frame`: the index into the original action-pointer table.
+    pub codep_frame: Option<i32>,
+    pub unknown_keys: Vec<DehField>,
+}
+
+/// `Sound <n>` block: `sfxinfo_t` fields the reference supports
+/// (`deh_sound.c:37-49`).
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct DehSound
+{
+    pub line: u32,
+    /// The `Sound <n>` index, file-verbatim.
+    pub index: u32,
+    /// `Zero/One` (`singularity`).
+    pub zero_one: Option<i32>,
+    /// `Value` (`priority`).
+    pub value: Option<i32>,
+    /// `Link` (Woof extension, `deh_sound.c:48`).
+    pub link: Option<i32>,
+    /// The known-unsupported keys (`Offset`, `Zero 1`..`Zero 4`,
+    /// `Neg. One 1`/`Neg. One 2`, boom `d_deh.c:1059-1070`) and anything
+    /// else.
+    pub unknown_keys: Vec<DehField>,
+}
+
+/// `Text <from_len> <to_len>` block: the counted string-replacement run
+/// (`deh_text.c:124-171`).
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct DehText
+{
+    pub line: u32,
+    /// The `from` run's declared character count.
+    pub from_len: u32,
+    /// The `to` run's declared character count.
+    pub to_len: u32,
+    /// The replacement source. Counted-run semantics: exactly `from_len`
+    /// normalized characters (CRLF = one LF), spanning line boundaries --
+    /// the classic convention counts the `from` string's trailing newline
+    /// in `from_len`.
+    pub from: String,
+    /// The replacement target, `to_len` normalized characters.
+    pub to: String,
+    /// True when the input ended inside a run (partial capture; an Error
+    /// diagnostic accompanies the mutation).
+    pub truncated: bool,
+}
+
+/// `Thing <n> (name)` block: one `mobjinfo_t` mutation
+/// (`deh_thing.c:109-175` key set; boom `d_deh.c:956-983`).
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct DehThing
+{
+    pub line: u32,
+    /// The `Thing <n>` index, file-verbatim -- patches number things from
+    /// 1; the applier applies the offset.
+    pub index: u32,
+    /// `ID #` (`doomednum`).
+    pub id: Option<i32>,
+    /// `Initial frame` (`spawnstate`).
+    pub initial_frame: Option<i32>,
+    /// `Hit points` (`spawnhealth`).
+    pub hit_points: Option<i32>,
+    /// `First moving frame` (`seestate`).
+    pub first_moving_frame: Option<i32>,
+    /// `Alert sound` (`seesound`).
+    pub alert_sound: Option<i32>,
+    /// `Reaction time` (`reactiontime`).
+    pub reaction_time: Option<i32>,
+    /// `Attack sound` (`attacksound`).
+    pub attack_sound: Option<i32>,
+    /// `Injury frame` (`painstate`).
+    pub injury_frame: Option<i32>,
+    /// `Pain chance` (`painchance`).
+    pub pain_chance: Option<i32>,
+    /// `Pain sound` (`painsound`).
+    pub pain_sound: Option<i32>,
+    /// `Close attack frame` (`meleestate`).
+    pub close_attack_frame: Option<i32>,
+    /// `Far attack frame` (`missilestate`).
+    pub far_attack_frame: Option<i32>,
+    /// `Death frame` (`deathstate`).
+    pub death_frame: Option<i32>,
+    /// `Exploding frame` (`xdeathstate`).
+    pub exploding_frame: Option<i32>,
+    /// `Death sound` (`deathsound`).
+    pub death_sound: Option<i32>,
+    /// `Speed`.
+    pub speed: Option<i32>,
+    /// `Width` (`radius`).
+    pub width: Option<i32>,
+    /// `Height`.
+    pub height: Option<i32>,
+    /// `Mass`.
+    pub mass: Option<i32>,
+    /// `Missile damage` (`damage`).
+    pub missile_damage: Option<i32>,
+    /// `Action sound` (`activesound`).
+    pub action_sound: Option<i32>,
+    /// `Bits` (`flags`); flag mnemonics decode applier-side.
+    pub bits: Option<i32>,
+    /// `Respawn frame` (`raisestate`).
+    pub respawn_frame: Option<i32>,
+    pub unknown_keys: Vec<DehField>,
+}
+
+/// `Weapon <n>` block: one `weaponinfo_t` mutation
+/// (`deh_weapon.c:39-62`; boom `d_deh.c:1099-1107`).
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct DehWeapon
+{
+    pub line: u32,
+    /// The `Weapon <n>` index, file-verbatim.
+    pub index: u32,
+    /// `Ammo type`.
+    pub ammo_type: Option<i32>,
+    /// `Deselect frame` (`upstate`).
+    pub deselect_frame: Option<i32>,
+    /// `Select frame` (`downstate`).
+    pub select_frame: Option<i32>,
+    /// `Bobbing frame` (`readystate`).
+    pub bobbing_frame: Option<i32>,
+    /// `Shooting frame` (`atkstate`).
+    pub shooting_frame: Option<i32>,
+    /// `Firing frame` (`flashstate`).
+    pub firing_frame: Option<i32>,
+    pub unknown_keys: Vec<DehField>,
+}
+
+/// `[CODEPTR]` BEX section: `FRAME <n> = <mnemonic>` entries
+/// (`deh_bex_pointers.c:351-392`). Mnemonic validity is checked
+/// applier-side against the action-pointer name table.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct DehBexCodepointers
+{
+    pub line: u32,
+    pub entries: Vec<DehCodepointerEntry>,
+}
+
+/// One `FRAME <n> = <mnemonic>` line.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct DehCodepointerEntry
+{
+    pub line: u32,
+    pub frame: i32,
+    /// The mnemonic as written (`"(NULL)"` and `"NULL"` included).
+    pub mnemonic: String,
+}
+
+/// `INCLUDE` / `INCLUDE NOTEXT <file>` BEX directive
+/// (`deh_bex_includes.c:48-52`). File resolution and the lump/nesting
+/// restrictions are applier-side (T4); the IR records the directive.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct DehBexInclude
+{
+    pub line: u32,
+    /// The `NOTEXT` modifier: skip `[TEXT]` blocks in the included file
+    /// (`deh_text.c:121-122`).
+    pub notext: bool,
+    pub file: String,
+}
+
+/// `[STRINGS]` BEX section: `<mnemonic> = <value>` entries
+/// (`deh_bex_strings.c:557-582`); the only section with the lexer's
+/// extended (backslash) mode.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct DehBexStrings
+{
+    pub line: u32,
+    pub entries: Vec<DehStringEntry>,
+}
+
+/// One `[STRINGS]` assignment.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct DehStringEntry
+{
+    pub line: u32,
+    pub key: String,
+    pub value: String,
+}
+
+/// `[PARS]` BEX section: `par <episode> <map> <partime>` /
+/// `par <map> <partime>` lines (`deh_bex_partimes.c:57-94`).
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct DehBexPars
+{
+    pub line: u32,
+    pub entries: Vec<DehParEntry>,
+}
+
+/// One `par` line. Range validation (episode 1..=6, map bounds) is
+/// applier-side, mirroring the reference's post-parse checks.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct DehParEntry
+{
+    pub line: u32,
+    /// `Some` for the episode form (`par E M T`), `None` for the
+    /// commercial-map form (`par M T`).
+    pub episode: Option<i32>,
+    pub map: i32,
+    pub partime: i32,
+}
+
+/// A section the vanilla-first IR does not model -- either fully unknown
+/// (forward compatibility: mbf21/ID24 patches capture raw) or known but
+/// unsupported (`Sprite`, boom `d_deh.c:1900-1929`). Never silently
+/// dropped; the parser emits a Warning naming it.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct DehUnknown
+{
+    /// The section-header line.
+    pub line: u32,
+    /// The section's leading token as written (e.g. `[UNKNOWN-FUTURE]`).
+    pub name: String,
+    /// The body lines up to (not including) the terminating blank line.
+    pub body: Vec<DehRawLine>,
+}
+
+/// One parsed mutation: one patch section (plus the header line).
+///
+/// DSDHacked-ready per the F3-A spec decision 2: mbf21/ID24 sections
+/// extend this enum additively as new variants; new keys extend the
+/// payload structs (with unknown keys meanwhile landing in each payload's
+/// `unknown_keys` capture).
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum DehMutation
+{
+    Header(DehHeader),
+    Ammo(DehAmmo),
+    Cheat(DehCheat),
+    Frame(DehFrame),
+    Misc(DehMisc),
+    Pointer(DehPointer),
+    Sound(DehSound),
+    Text(DehText),
+    Thing(DehThing),
+    Weapon(DehWeapon),
+    BexCodepointers(DehBexCodepointers),
+    BexInclude(DehBexInclude),
+    BexStrings(DehBexStrings),
+    BexPars(DehBexPars),
+    Unknown(DehUnknown),
+}
+
+impl DehMutation
+{
+    /// The source line the mutation's section starts on.
+    pub fn line(&self) -> u32
+    {
+        match self
+        {
+            DehMutation::Header(m) => m.line,
+            DehMutation::Ammo(m) => m.line,
+            DehMutation::Cheat(m) => m.line,
+            DehMutation::Frame(m) => m.line,
+            DehMutation::Misc(m) => m.line,
+            DehMutation::Pointer(m) => m.line,
+            DehMutation::Sound(m) => m.line,
+            DehMutation::Text(m) => m.line,
+            DehMutation::Thing(m) => m.line,
+            DehMutation::Weapon(m) => m.line,
+            DehMutation::BexCodepointers(m) => m.line,
+            DehMutation::BexInclude(m) => m.line,
+            DehMutation::BexStrings(m) => m.line,
+            DehMutation::BexPars(m) => m.line,
+            DehMutation::Unknown(m) => m.line,
+        }
+    }
+}
+
+/// The parse result for one patch file: the mutation stream in file order
+/// plus every diagnostic. `source` names the payload for later
+/// diagnostics (`-deh <file>` may load several).
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct DehDocument
+{
+    pub source: String,
+    pub mutations: Vec<DehMutation>,
+    pub diagnostics: Vec<DehDiagnostic>,
+}
+
+impl DehDocument
+{
+    /// True when no Error-severity diagnostic was emitted (Warnings
+    /// mirror the reference's continue-on-warning behavior and are not
+    /// fatal).
+    pub fn is_ok(&self) -> bool
+    {
+        !self
+            .diagnostics
+            .iter()
+            .any(|d| d.severity == DehSeverity::Error)
+    }
+}
