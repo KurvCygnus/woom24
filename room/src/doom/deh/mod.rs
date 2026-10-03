@@ -15,13 +15,18 @@
 //!   diagnostic type.
 //! - `parser` -- the section parser: signature check, section dispatch,
 //!   per-section key tables, and the line-numbered diagnostics.
+//! - `apply` -- the applier: matches `DehMutation` variants and writes
+//!   the engine's seeded statics (`states`/`mobjinfo`/`weaponinfo`/
+//!   `S_sfx`/ammo and par tables/cheat sequences/misc globals), plus the
+//!   `-deh <file>` loader (multi-file, post-IWAD, INCLUDE + NOTEXT).
 //! - `texttable` -- the runtime string table behind the tree's
 //!   `deh_string()` / `DEH_String()` seams: patches install replacements
 //!   keyed by the built-in literal, and without a table the seams stay
-//!   byte-identical to identity. The F3-A applier is the only writer.
+//!   byte-identical to identity. The applier is the only writer.
 //!
-//! The applier (`apply`, wiring `-deh` into boot) is the remaining task of
-//! F3-A; nothing here touches the engine's other seeded statics yet.
+//! The applier is wired into boot (`d_main` calls
+//! `apply::load_from_command_line` right after the IWAD/PWAD load);
+//! without `-deh` on the command line nothing in this module runs.
 //!
 //! ## Format authority (section + key tables)
 //!
@@ -53,11 +58,13 @@
 //! Structural rules (comment/blank/assignment, signature, line routing)
 //! live in `parser`'s module docs with their `deh_main.c` citations.
 
+pub mod apply;
 pub mod ir;
 pub mod lexer;
 pub mod parser;
 pub mod texttable;
 
+pub use apply::{apply_document, load_file, load_from_command_line};
 pub use ir::{DehDiagnostic, DehDocument, DehMutation, DehSeverity};
 pub use lexer::{DehLine, Lexer};
 pub use parser::parse_document;

@@ -400,6 +400,7 @@ impl<'a> Parser<'a>
             missile_damage: None,
             action_sound: None,
             bits: None,
+            bits_mnemonics: None,
             respawn_frame: None,
             unknown_keys: Vec::new()
         }
@@ -946,7 +947,20 @@ impl<'a> Parser<'a>
         }
         else if key.eq_ignore_ascii_case("Bits")
         {
-            m.bits = Some(self.int_field(line, key, value));
+            // Numeric values land in `bits`; a non-numeric value is the
+            // boom `+`-separated mnemonic list (`d_deh.c:1560-1590`), kept
+            // raw for the applier's decoder (atoi on it yields 0, so the
+            // plain-int slot would silently lose the data).
+            let (parsed, well_formed) = atoi(value);
+            if well_formed
+            {
+                m.bits = Some(parsed);
+            }
+            else
+            {
+                self.warn_at(line, &format!("non-integer value '{value}' for '{key}'"));
+                m.bits_mnemonics = Some(value.to_string());
+            }
         }
         else if key.eq_ignore_ascii_case("Respawn frame")
         {

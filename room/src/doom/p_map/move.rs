@@ -36,10 +36,10 @@ use crate::doom::p_spec::P_CrossSpecialLine;
 use crate::doom::r_main::{validcount, R_PointInSubsector};
 
 use super::consts::{
-    DEH_DEFAULT_SPECIES_INFIGHTING, MAXRADIUS, MAXSPECIALCROSS_ORIGINAL, MF_DROPOFF, MF_FLOAT,
-    MF_MISSILE, MF_NOCLIP, MF_PICKUP, MF_SHOOTABLE, MF_SKULLFLY, MF_SOLID, MF_SPECIAL,
-    MF_TELEPORT, MT_BRUISER, MT_KNIGHT, MT_PLAYER,
+    MAXRADIUS, MAXSPECIALCROSS_ORIGINAL, MF_DROPOFF, MF_FLOAT, MF_MISSILE, MF_NOCLIP, MF_PICKUP,
+    MF_SHOOTABLE, MF_SKULLFLY, MF_SOLID, MF_SPECIAL, MF_TELEPORT, MT_BRUISER, MT_KNIGHT, MT_PLAYER,
 };
+use super::state::deh_species_infighting;
 use super::spechit::spechit_overrun;
 use super::state::{
     blockline, ceilingline, felldown, floorline, floatok, numspechit, spechit, tmbbox, tmceilingz,
@@ -333,7 +333,7 @@ pub unsafe extern "C" fn pit_check_line(ld: *mut line_t) -> c_uint
 /// the F9 goldens (p_inter Deterministic-Aspects pattern) -- the
 /// `(P_Random() % 8) + 1` pairs must stay at exactly these two arms in
 /// exactly this order. The knight/bruiser species pass-through and the
-/// `DEH_DEFAULT_SPECIES_INFIGHTING` gate decide missile blocking,
+/// `deh_species_infighting` gate decide missile blocking,
 /// which is collision-visible per tic.
 ///
 /// ## On Calling
@@ -393,7 +393,7 @@ pub unsafe extern "C" fn pit_check_thing(thing: *mut mobj_t) -> c_uint
                 || (target_type == MT_BRUISER && thing_type == MT_KNIGHT)
             {
                 if std::ptr::eq(thing, target) { return 1; }
-                if thing_type != MT_PLAYER && DEH_DEFAULT_SPECIES_INFIGHTING == 0 { return 0; }
+                if thing_type != MT_PLAYER && deh_species_infighting == 0 { return 0; }
             }
         }
         if thing.flags & MF_SHOOTABLE == 0 { return (thing.flags & MF_SOLID == 0) as c_uint; }

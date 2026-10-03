@@ -58,6 +58,32 @@ const fn cheat(seq: &[u8], params: c_int) -> cheatseq_t {
 #[no_mangle]
 pub static mut cheat_mus: cheatseq_t = cheat(b"idmus", 2);
 
+// ---------------------------------------------------------------------------
+// Runtime DEHacked-tunable globals.
+//
+// Same class as `p_inter/state.rs`'s `deh_*` pickups: the reference's
+// `deh_misc.c` god-mode / IDFA / IDKFA globals, seeded to the vanilla
+// values the handler literals below used to carry, written by the
+// DeHacked loader (`doom::deh::apply`) and read by `responder` -- the
+// exact consumption sites woof `deh_misc.c:80-103` names
+// (`ST_Responder`).
+// ---------------------------------------------------------------------------
+
+/// Runtime health set by the `iddqd` god-mode cheat.
+pub static mut deh_god_mode_health: c_int = 100;
+
+/// Runtime armor points set by the `idfa` cheat.
+pub static mut deh_idfa_armor: c_int = 200;
+
+/// Runtime armor class set by the `idfa` cheat.
+pub static mut deh_idfa_armor_class: c_int = 2;
+
+/// Runtime armor points set by the `idkfa` cheat.
+pub static mut deh_idkfa_armor: c_int = 200;
+
+/// Runtime armor class set by the `idkfa` cheat.
+pub static mut deh_idkfa_armor_class: c_int = 2;
+
 /// Cheat sequence for toggling god mode (`iddqd`).
 ///
 /// Exported for C linkage.
@@ -167,16 +193,16 @@ pub unsafe extern "C" fn responder(ev: *mut event_t) -> c_int {
                 (*plyr).cheats ^= 2; // CF_GODMODE
                 if (*plyr).cheats & 2 != 0 {
                     if !(*plyr).mo.is_null() {
-                        (*((*plyr).mo as *mut mobj_t)).health = 100;
+                        (*((*plyr).mo as *mut mobj_t)).health = deh_god_mode_health;
                     }
-                    (*plyr).health = 100; // deh_god_mode_health
+                    (*plyr).health = deh_god_mode_health;
                     (*plyr).message = DEH_String(STSTR_DQDON);
                 } else {
                     (*plyr).message = DEH_String(STSTR_DQDOFF);
                 }
             } else if cht_CheckCheat(&raw mut cheat_ammonokey, ev.data2 as c_char) != 0 {
-                (*plyr).armorpoints = 200; // deh_idfa_armor
-                (*plyr).armortype = 2; // deh_idfa_armor_class
+                (*plyr).armorpoints = deh_idfa_armor;
+                (*plyr).armortype = deh_idfa_armor_class;
                 for i in 0..NUMWEAPONS {
                     (*plyr).weaponowned[i] = 1;
                 }
@@ -185,8 +211,8 @@ pub unsafe extern "C" fn responder(ev: *mut event_t) -> c_int {
                 }
                 (*plyr).message = DEH_String(STSTR_FAADDED);
             } else if cht_CheckCheat(&raw mut cheat_ammo, ev.data2 as c_char) != 0 {
-                (*plyr).armorpoints = 200; // deh_idkfa_armor
-                (*plyr).armortype = 2; // deh_idkfa_armor_class
+                (*plyr).armorpoints = deh_idkfa_armor;
+                (*plyr).armortype = deh_idkfa_armor_class;
                 for i in 0..NUMWEAPONS {
                     (*plyr).weaponowned[i] = 1;
                 }

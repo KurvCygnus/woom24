@@ -31,11 +31,13 @@ use crate::doom::s_sound::S_StartSound;
 use crate::doom::sounds::Sfx;
 
 use super::consts::{
-    boolean, fixed_t, ga_loadlevel, am_clip, wp_fist, wp_pistol, DEH_INITIAL_BULLETS,
-    DEH_INITIAL_HEALTH, MT_TFOG, PST_LIVE,
+    boolean, fixed_t, ga_loadlevel, am_clip, wp_fist, wp_pistol, MT_TFOG, PST_LIVE,
 };
 use super::dtmc::teleport_fog_offset;
-use super::state::{bodyque, bodyqueslot, consoleplayer, deathmatch, gameaction, netgame, players};
+use super::state::{
+    bodyque, bodyqueslot, consoleplayer, deathmatch, deh_initial_bullets, deh_initial_health,
+    gameaction, netgame, players,
+};
 
 // ---------------------------------------------------------------------------
 // Intra-module aliases: same-file callers keep the upstream names the
@@ -103,7 +105,7 @@ pub unsafe extern "C" fn player_finish_level(player: c_int)
 
 /// Reset a player slot after death, preserving frags and kill/item/secret
 /// counters; everything else is zeroed and re-seeded with the vanilla
-/// starting inventory (fist + pistol, 50 bullets, `DEH_INITIAL_HEALTH`).
+/// starting inventory (fist + pistol, 50 bullets, `deh_initial_health`).
 ///
 /// The `usedown`/`attackdown` latches are set so the player cannot
 /// immediately fire or activate switches on the first tic after respawn.
@@ -131,12 +133,12 @@ pub unsafe extern "C" fn player_reborn(player: c_int)
     players[idx].usedown = 1;
     players[idx].attackdown = 1;
     players[idx].playerstate = PST_LIVE;
-    players[idx].health = DEH_INITIAL_HEALTH;
+    players[idx].health = deh_initial_health;
     players[idx].readyweapon = wp_pistol;
     players[idx].pendingweapon = wp_pistol;
     players[idx].weaponowned[wp_fist as usize] = 1;
     players[idx].weaponowned[wp_pistol as usize] = 1;
-    players[idx].ammo[am_clip] = DEH_INITIAL_BULLETS;
+    players[idx].ammo[am_clip] = deh_initial_bullets;
 
     for i in 0..4
     {

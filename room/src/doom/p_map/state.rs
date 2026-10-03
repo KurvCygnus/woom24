@@ -6,13 +6,15 @@
 //! `TeleptMobj` alias is the shared vocabulary for the cross-module
 //! `p_inter` / `p_mobj` calls that expect `p_telept`'s local `mobj_t`.
 
+#![allow(non_upper_case_globals)]
+
 use std::ffi::c_int;
 use std::ptr;
 
 use crate::doom::c_ffi::{line_t, mobj_t};
 use crate::doom::m_fixed::fixed_t;
 
-use super::consts::MAXSPECIALCROSS;
+use super::consts::{DEH_DEFAULT_SPECIES_INFIGHTING, MAXSPECIALCROSS};
 
 /// Type alias used when calling functions in `p_telept` that expect its own
 /// local `mobj_t` definition (all `#[repr(C)]` layouts are identical).
@@ -152,3 +154,17 @@ pub(crate) static mut SPECHIT_LIVE_BASE: *mut *mut line_t = ptr::null_mut();
 
 /// Live capacity of the tic's table (0 = the vanilla fallback).
 pub(crate) static mut SPECHIT_LIVE_CAP: usize = 0;
+
+// ---------------------------------------------------------------------------
+// Runtime DEHacked-tunable global.
+//
+// Same class as `p_inter/state.rs`'s `deh_*` pickups: the reference's
+// species-infighting switch (woof `deh_misc.c:110-117`), seeded to the
+// vanilla off value, written by the DeHacked loader (`doom::deh::apply`)
+// and read by `pit_check_thing`'s same-species missile gate -- the
+// consumption site the reference names (`PIT_CheckThing`, `p_map.c`).
+// ---------------------------------------------------------------------------
+
+/// When 0, monsters of the same species cannot hurt each other with
+/// projectiles; a `Misc` patch's `Monsters Infight = 221` sets it to 1.
+pub static mut deh_species_infighting: c_int = DEH_DEFAULT_SPECIES_INFIGHTING;

@@ -25,10 +25,15 @@
 //! ## Pointer lifetime
 //!
 //! A returned replacement pointer addresses a `CString` owned by the table
-//! and stays valid for the process lifetime in engine paths: entries are
-//! only ever inserted or overwritten, never removed. [`clear`] (which
-//! frees them) exists for test isolation and is never called by the
-//! engine.
+//! and stays valid for the process lifetime in engine paths, PROVIDED
+//! installs stay boot-time: entries are only ever inserted or overwritten,
+//! never removed -- but an OVERWRITE drops the old `CString` (the
+//! reference has the identical hazard, woof `deh_strings.c:170` frees the
+//! superseded `to_text`), so pointers handed out before that overwrite
+//! dangle. The `-deh` loader applies patches strictly during boot, before
+//! any long-lived pointer is returned, so the engine never hits the
+//! hazard. [`clear`] (which frees them) exists for test isolation and is
+//! never called by the engine.
 
 use std::borrow::Borrow;
 use std::collections::HashMap;

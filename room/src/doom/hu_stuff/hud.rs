@@ -135,7 +135,13 @@ pub extern "C" fn start() {
             s = mapnames[(super::gamemap - 1) as usize];
         }
 
-        // dehacked substitution is identity in this build
+        // ! Seam-bypass site (T3 review M1, logged for F3-C): the C
+        // wrapped `mapnames[...]` in `DEH_STRING` here, but this port
+        // renders the bytes directly -- a `[TEXT]`/`[STRINGS]` patch
+        // targeting the map title installs a dead entry, exactly like
+        // the `st_lib` widgets and `chat.rs` macro bypasses. The string
+        // table itself is live since F3-A T4; closing this gap (routing
+        // the pointer through `DEH_String`) is an F3-C decision.
         while *s != 0 {
             HUlib_addCharToTextLine(&raw mut w_title, *s);
             s = s.add(1);

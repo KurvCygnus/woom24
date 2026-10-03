@@ -1125,6 +1125,111 @@ extern "C" {
     fn A_BrainExplode();
 }
 
+// ---------------------------------------------------------------------------
+// The DeHacked action-pointer name table (F3-A applier seam).
+// ---------------------------------------------------------------------------
+
+/// Resolves a BEX `[CODEPTR]` mnemonic to its action function.
+///
+/// This is the boom `deh_bexptrs[]` table (`d_deh.c:1200-1310`): one entry
+/// per action function declared in the `extern "C"` block above, so the
+/// table and the `states` initialiser can never drift apart. Lookup is
+/// case-insensitive (the reference compares with `strcasecmp`) and accepts
+/// both spellings the ports use: boom's full `A_*` names and woof's short
+/// forms (`deh_bex_pointers.c:44-163`) -- the short form is the full name
+/// minus the `A_` prefix, so one table serves both. `(NULL)`, `NULL` and
+/// `A_NULL` are the no-action forms and are handled by the caller
+/// (`doom::deh::apply`); unknown mnemonics return `None` and are warned
+/// there, exactly the reference's `Invalid mnemonic` path.
+pub(crate) fn deh_action_by_name(name: &str) -> Option<unsafe extern "C" fn()>
+{
+    // `A_*` full name first, then the short form: `A_BFGsound` and
+    // `BFGsound` are the same entry (boom `d_deh.c:1221`; woof
+    // `deh_bex_pointers.c:64`).
+    const TABLE: &[(&str, unsafe extern "C" fn())] =
+    &[
+        ("Light0", A_Light0),
+        ("WeaponReady", A_WeaponReady),
+        ("Lower", A_Lower),
+        ("Raise", A_Raise),
+        ("Punch", A_Punch),
+        ("ReFire", A_ReFire),
+        ("FirePistol", A_FirePistol),
+        ("Light1", A_Light1),
+        ("FireShotgun", A_FireShotgun),
+        ("Light2", A_Light2),
+        ("FireShotgun2", A_FireShotgun2),
+        ("CheckReload", A_CheckReload),
+        ("OpenShotgun2", A_OpenShotgun2),
+        ("LoadShotgun2", A_LoadShotgun2),
+        ("CloseShotgun2", A_CloseShotgun2),
+        ("FireCGun", A_FireCGun),
+        ("GunFlash", A_GunFlash),
+        ("FireMissile", A_FireMissile),
+        ("Saw", A_Saw),
+        ("FirePlasma", A_FirePlasma),
+        ("BFGsound", A_BFGsound),
+        ("FireBFG", A_FireBFG),
+        ("BFGSpray", A_BFGSpray),
+        ("Explode", A_Explode),
+        ("Pain", A_Pain),
+        ("PlayerScream", A_PlayerScream),
+        ("Fall", A_Fall),
+        ("XScream", A_XScream),
+        ("Look", A_Look),
+        ("Chase", A_Chase),
+        ("FaceTarget", A_FaceTarget),
+        ("PosAttack", A_PosAttack),
+        ("Scream", A_Scream),
+        ("SPosAttack", A_SPosAttack),
+        ("VileChase", A_VileChase),
+        ("VileStart", A_VileStart),
+        ("VileTarget", A_VileTarget),
+        ("VileAttack", A_VileAttack),
+        ("StartFire", A_StartFire),
+        ("Fire", A_Fire),
+        ("FireCrackle", A_FireCrackle),
+        ("Tracer", A_Tracer),
+        ("SkelWhoosh", A_SkelWhoosh),
+        ("SkelFist", A_SkelFist),
+        ("SkelMissile", A_SkelMissile),
+        ("FatRaise", A_FatRaise),
+        ("FatAttack1", A_FatAttack1),
+        ("FatAttack2", A_FatAttack2),
+        ("FatAttack3", A_FatAttack3),
+        ("BossDeath", A_BossDeath),
+        ("CPosAttack", A_CPosAttack),
+        ("CPosRefire", A_CPosRefire),
+        ("TroopAttack", A_TroopAttack),
+        ("SargAttack", A_SargAttack),
+        ("HeadAttack", A_HeadAttack),
+        ("BruisAttack", A_BruisAttack),
+        ("SkullAttack", A_SkullAttack),
+        ("Metal", A_Metal),
+        ("SpidRefire", A_SpidRefire),
+        ("BabyMetal", A_BabyMetal),
+        ("BspiAttack", A_BspiAttack),
+        ("Hoof", A_Hoof),
+        ("CyberAttack", A_CyberAttack),
+        ("PainAttack", A_PainAttack),
+        ("PainDie", A_PainDie),
+        ("KeenDie", A_KeenDie),
+        ("BrainPain", A_BrainPain),
+        ("BrainScream", A_BrainScream),
+        ("BrainDie", A_BrainDie),
+        ("BrainAwake", A_BrainAwake),
+        ("BrainSpit", A_BrainSpit),
+        ("SpawnSound", A_SpawnSound),
+        ("SpawnFly", A_SpawnFly),
+        ("BrainExplode", A_BrainExplode),
+    ];
+
+    let stripped = name.strip_prefix("A_").unwrap_or(name);
+    TABLE.iter().
+        find(|(table_name, _)| table_name.eq_ignore_ascii_case(stripped)).
+        map(|(_, action)| *action)
+}
+
 /// Four-character sprite root tags, one per [`SPR_*`](SPR_TROO) index,
 /// terminated by a `NULL` sentinel.
 ///

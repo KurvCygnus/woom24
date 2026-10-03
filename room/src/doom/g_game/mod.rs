@@ -247,3 +247,7 @@ pub use state::{
     turbodetected, usergame, vanilla_demo_limit, vanilla_savegame_limit, viewactive, wminfo,
     angleturn, forwardmove, pars, sendpause, sendsave, sidemove,
 };
+
+//* DeHacked-tunable misc globals (F3-A T4): consumed by `spawn`'s reborn
+//* path and written by `doom::deh::apply`.
+pub use state::{deh_initial_bullets, deh_initial_health};

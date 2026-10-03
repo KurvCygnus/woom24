@@ -68,7 +68,11 @@ const NUMWEAPONS: usize = 9;
 /// Order: wp_fist, wp_pistol, wp_shotgun, wp_chaingun, wp_missile,
 ///        wp_plasma, wp_bfg, wp_chainsaw, wp_supershotgun.
 #[no_mangle]
-pub static weaponinfo: [weaponinfo_t; NUMWEAPONS] = [
+// `static mut` since F3-A T4: the C table is non-const and the
+// DeHacked applier rewrites entries in place (`deh_weapon.c` mutates
+// `weaponinfo`); every engine reader is game-thread `unsafe fn` code,
+// so the reads need no further wrapping.
+pub static mut weaponinfo: [weaponinfo_t; NUMWEAPONS] = [
     // fist
     weaponinfo_t
     {
@@ -168,22 +172,37 @@ mod tests
 
     /// Verify the weapon table has exactly nine entries.
     #[test]
-    fn test_weaponinfo_length() { assert_eq!(weaponinfo.len(), 9); }
+    fn test_weaponinfo_length()
+    {
+        // SAFETY: the `.len()` probe would take a shared reference to the
+        // mutable static, so copy the table out first (`addr_of!.read()`).
+        assert_eq!(unsafe { std::ptr::addr_of!(weaponinfo).read() }.len(), 9);
+    }
 
     /// Verify the fist entry uses no ammo and has the correct ready state.
     #[test]
     fn test_fist_entry()
     {
-        assert_eq!(weaponinfo[0].ammo, am_noammo);
-        assert_eq!(weaponinfo[0].readystate, S_PUNCH);
+        // SAFETY: read-only field loads on the table under test; the
+        // `addr_of!.read()` shape avoids a shared reference to the
+        // mutable static (`static_mut_refs`).
+        unsafe
+        {
+            assert_eq!(std::ptr::addr_of!(weaponinfo[0].ammo).read(), am_noammo);
+            assert_eq!(std::ptr::addr_of!(weaponinfo[0].readystate).read(), S_PUNCH);
+        }
     }
 
     /// Verify the super-shotgun entry uses shells and has the correct flash state.
     #[test]
     fn test_super_shotgun_entry()
     {
-        assert_eq!(weaponinfo[8].ammo, am_shell);
-        assert_eq!(weaponinfo[8].flashstate, S_DSGUNFLASH1);
+        // SAFETY: as above.
+        unsafe
+        {
+            assert_eq!(std::ptr::addr_of!(weaponinfo[8].ammo).read(), am_shell);
+            assert_eq!(std::ptr::addr_of!(weaponinfo[8].flashstate).read(), S_DSGUNFLASH1);
+        }
     }
 
     /// Verify `weaponinfo_t` is 24 bytes (six `c_int` fields, 4 bytes each).

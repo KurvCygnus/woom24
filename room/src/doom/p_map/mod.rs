@@ -10,9 +10,11 @@
 //!   `MAXSPECIALCROSS_ORIGINAL`), blockmap query expansion
 //!   (`MAXRADIUS`), Use reach (`USERANGE`), the `MF_*` / `MT_*` flag and
 //!   type values, `S_GIBS`, the `ST_*` slope classes, and
-//!   `DEH_DEFAULT_SPECIES_INFIGHTING`
+//!   `DEH_DEFAULT_SPECIES_INFIGHTING` (the seed of
+//!   `state.rs`'s runtime `deh_species_infighting`)
 //! - `state.rs` -- the movement scratchpad statics (`tmbbox` ...
-//!   `numspechit`) plus the `TeleptMobj` alias for the cross-module
+//!   `numspechit`), the runtime `deh_species_infighting` DeHacked
+//!   global, plus the `TeleptMobj` alias for the cross-module
 //!   `p_inter` / `p_mobj` calls
 //! - `move.rs` (module `move_` -- `move` is a Rust keyword) -- the
 //!   movement/collision core: `pit_stomp_thing`, `teleport_move`,
@@ -105,7 +107,7 @@
 //! | `Check_Sides` (Boom-only port, F2-M3-T3) | `move_::check_sides` | dtmc (whole-body) | the Lost-Soul spawn trajectory probe: `tmbbox` repurposed as the trajectory box, `validcount++` same-lune-once guard; file-private statics `pe_x`/`pe_y`/`ls_x`/`ls_y` (Boom keeps them `static`, no C symbols); no `#[no_mangle]` -- Boom-private; upstream `p_map.c:484-520` |
 //! | `PIT_CrossLine` (Boom-only port, F2-M3-T3) | `move_::pit_cross_line` | dtmc (whole-body) | one-sided/impassable/monster-blocking lines on the trajectory bbox block when the endpoints sit on opposite sides; file-private (Boom `static`), called only through `check_sides`; upstream `p_map.c:264-276` |
 //! | 31 `#[no_mangle]` statics (`tmbbox` ... `usething`, `crushchange`, `nofit`) | `state` / `slide` / `attack` / `use_lines` / `radius` / `sector` | data | upstream names + `#[no_mangle]` retained; every freeze-zone/c_tests root path held by the `path-stability re-export` blocks below |
-//! | `MAXSPECIALCROSS` / `MAXSPECIALCROSS_ORIGINAL` / `MAXRADIUS` / `USERANGE` / `MF_*` / `MT_*` / `S_GIBS` / `ST_*` / `DEH_DEFAULT_SPECIES_INFIGHTING` | `consts` | data | `MAXSPECIALCROSS` stays `pub(crate)` via the root re-export (`compat::limits::max_specialcross` reads it by full path post-conversion); the rest are `pub(super)` |
+//! | `MAXSPECIALCROSS` / `MAXSPECIALCROSS_ORIGINAL` / `MAXRADIUS` / `USERANGE` / `MF_*` / `MT_*` / `S_GIBS` / `ST_*` / `DEH_DEFAULT_SPECIES_INFIGHTING` (+ the runtime `deh_species_infighting` global in `state`) | `consts` | data | `MAXSPECIALCROSS` stays `pub(crate)` via the root re-export (`compat::limits::max_specialcross` reads it by full path post-conversion); the rest are `pub(super)` |
 //! | `type TeleptMobj` | `state` | data | alias for `p_telept::mobj_t`; load-bearing for the `p_inter` / `p_mobj` calls -- carried verbatim, do not "simplify" the casts |
 //!
 //! ## Deterministic Aspects

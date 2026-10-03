@@ -29,9 +29,9 @@ use crate::doom::sounds::Sfx;
 use crate::doom::tables::{finesine, FINEANGLES, FINEMASK};
 
 use super::state::{
-    am_cell, am_clip, am_misl, am_noammo, am_shell, swingx, swingy, wp_bfg, wp_chainsaw,
-    wp_chaingun, wp_fist, wp_missile, wp_nochange, wp_pistol, wp_plasma, wp_shotgun,
-    wp_supershotgun, DEH_DEFAULT_BFG_CELLS_PER_SHOT,
+    am_cell, am_clip, am_misl, am_noammo, am_shell, deh_bfg_cells_per_shot, swingx, swingy,
+    wp_bfg, wp_chainsaw, wp_chaingun, wp_fist, wp_missile, wp_nochange, wp_pistol, wp_plasma,
+    wp_shotgun, wp_supershotgun,
 };
 
 /// Transition a psprite slot to a new state, running action functions until a
@@ -140,7 +140,7 @@ pub unsafe extern "C" fn P_CheckAmmo(player: *mut PlayerT) -> c_int
 
     let count: c_int = if (*player).readyweapon == wp_bfg
     {
-        DEH_DEFAULT_BFG_CELLS_PER_SHOT
+        deh_bfg_cells_per_shot
     }
     else if(*player).readyweapon == wp_supershotgun { 2 }
     else { 1 };

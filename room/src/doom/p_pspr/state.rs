@@ -72,6 +72,12 @@ pub(super) const MISSILERANGE: c_int = 32 * 64 * FRACUNIT;
 /// Default number of cells consumed per BFG shot (Dehacked-patchable in C; hardcoded here).
 pub(super) const DEH_DEFAULT_BFG_CELLS_PER_SHOT: c_int = 40;
 
+/// Runtime DEHacked-tunable: cells consumed per BFG shot, seeded from
+/// [`DEH_DEFAULT_BFG_CELLS_PER_SHOT`], written by the DeHacked loader
+/// (`doom::deh::apply`) and read at the reference's consumption sites --
+/// `P_CheckAmmo` and `A_FireBFG` (woof `deh_misc.c:105-108`).
+pub static mut deh_bfg_cells_per_shot: c_int = DEH_DEFAULT_BFG_CELLS_PER_SHOT;
+
 //* The three statics below are trample targets of the intercepts-array
 //* overrun emulation (`p_maputl.rs` `InterceptsMemoryOverrun`:
 //* `bulletslope` is write slot 10, `swingx` / `swingy` are the skipped

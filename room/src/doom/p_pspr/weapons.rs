@@ -35,8 +35,7 @@ use super::actions::DecreaseAmmo;
 use super::engine::P_SetPsprite;
 use super::dtmc;
 use super::state::{
-    bulletslope, pw_strength, MELEERANGE, MISSILERANGE, ANG180, ANG90,
-    DEH_DEFAULT_BFG_CELLS_PER_SHOT,
+    bulletslope, deh_bfg_cells_per_shot, pw_strength, MELEERANGE, MISSILERANGE, ANG180, ANG90,
 };
 
 
@@ -141,7 +140,7 @@ pub unsafe extern "C" fn A_FireMissile(player: *mut PlayerT, _psp: *mut PspdefT)
     P_SpawnPlayerMissile(mo, MT_ROCKET);
 }
 
-/// Weapon action: consume `DEH_DEFAULT_BFG_CELLS_PER_SHOT` cells and spawn
+/// Weapon action: consume `deh_bfg_cells_per_shot` cells and spawn
 /// an `MT_BFG` projectile.
 ///
 /// # Safety
@@ -155,7 +154,7 @@ pub unsafe extern "C" fn A_FireBFG(player: *mut PlayerT, _psp: *mut PspdefT)
     DecreaseAmmo(
         player,
         weaponinfo[(*player).readyweapon as usize].ammo,
-        DEH_DEFAULT_BFG_CELLS_PER_SHOT,
+        deh_bfg_cells_per_shot,
     );
     P_SpawnPlayerMissile(mo, MT_BFG);
 }

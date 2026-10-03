@@ -32,7 +32,10 @@ use crate::doom::m_menu::menuactive;
 use crate::doom::p_telept::mobj_t;
 use crate::doom::wi_stuff::{wbplayerstruct_t, wbstartstruct_t};
 
-use super::consts::{boolean, byte, fixed_t, ga_nothing, skill_t, GS_DEMOSCREEN};
+use super::consts::{
+    boolean, byte, fixed_t, ga_nothing, skill_t, DEH_INITIAL_BULLETS, DEH_INITIAL_HEALTH,
+    GS_DEMOSCREEN,
+};
 
 // ---------------------------------------------------------------------------
 // Public globals — #[no_mangle] so other Rust modules can access them via
@@ -434,6 +437,25 @@ pub static mut cpars: [c_int; 32] = [
     30, 90, 120, 120, 90, 150, 120, 120, 270, 90, 210, 150, 150, 150, 210, 150, 420, 150, 210, 150,
     240, 150, 180, 150, 150, 300, 330, 420, 300, 180, 120, 30,
 ];
+
+// ---------------------------------------------------------------------------
+// Runtime DEHacked-tunable globals.
+//
+// Same class as `p_inter/state.rs`'s `deh_*` pickups: mirror the
+// reference's `deh_misc.c` globals, seeded from the module's vanilla
+// constants, written by the DeHacked loader (`doom::deh::apply`) and
+// read by the consumers the C reads them at (`G_PlayerReborn`,
+// `g_game.c` via woof `deh_misc.c:29-37`).
+// ---------------------------------------------------------------------------
+
+/// Runtime starting health of a freshly (re)born player. Seeded from
+/// [`super::consts::DEH_INITIAL_HEALTH`]; the reborn path must read this
+/// global, not the constant, so a `Misc` patch takes effect.
+pub static mut deh_initial_health: c_int = DEH_INITIAL_HEALTH;
+
+/// Runtime starting bullet count of a freshly (re)born player. Seeded
+/// from [`super::consts::DEH_INITIAL_BULLETS`]; see `deh_initial_health`.
+pub static mut deh_initial_bullets: c_int = DEH_INITIAL_BULLETS;
 
 /// Circular queue of `BODYQUESIZE=32` recent player corpses; the oldest is
 /// removed when the queue wraps (see `G_CheckSpot`).

@@ -341,6 +341,13 @@ pub extern "C" fn doom_main() {
         // Load PWAD files
         modifiedgame = W_ParseCommandLine();
 
+        //* F3-A: -deh patches load here, post-IWAD/PWAD (boom's ordering
+        // position, per the execution plan): lump-dependent state exists,
+        // and every table the applier writes (incl. the string table the
+        // R_Init lump reads consult) is seeded before any consumer runs.
+        // No `-deh` on the command line -> zero writes, byte-identical.
+        crate::doom::deh::apply::load_from_command_line();
+
         // Check for -playdemo / -timedemo
         let p = M_CheckParmWithArgs(c"-playdemo".as_ptr().cast_mut(), 1);
         let mut _is_timedemo = false;

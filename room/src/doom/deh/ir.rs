@@ -279,8 +279,13 @@ pub struct DehThing
     pub missile_damage: Option<i32>,
     /// `Action sound` (`activesound`).
     pub action_sound: Option<i32>,
-    /// `Bits` (`flags`); flag mnemonics decode applier-side.
+    /// `Bits` (`flags`) as a plain integer, when the value was numeric.
     pub bits: Option<i32>,
+    /// `Bits` as written when the value was NOT numeric: boom decodes the
+    /// `+`-separated flag-mnemonic list at apply time (`d_deh.c:1560-1590`,
+    /// the `value==0` arm), so the raw string is carried here for the
+    /// applier's decoder.
+    pub bits_mnemonics: Option<String>,
     /// `Respawn frame` (`raisestate`).
     pub respawn_frame: Option<i32>,
     pub unknown_keys: Vec<DehField>
