@@ -17,7 +17,7 @@
 //! | Section | Writes |
 //! |---|---|
 //! | `Frame` | `info::states` (`sprite`, `frame`, `tics`, `nextstate`, `misc1`, `misc2`) |
-//! | `Pointer` / `[CODEPTR]` | `info::states[..].action` -- Pointer copies from the pristine vanilla table (boom `deh_codeptr[]`, `d_deh.c:1314`); `[CODEPTR]` resolves mnemonics through `info::deh_action_by_name` |
+//! | `Pointer` / `[CODEPTR]` | `info::states[..].action` -- Pointer copies from the per-file pristine table (boom `deh_codeptr[]`, refreshed at the top of every file, `d_deh.c:1360-1361`); `[CODEPTR]` resolves mnemonics through `info::deh_action_by_name` |
 //! | `Thing` | `info::mobjinfo` (23 keys, `Bits` incl. the boom mnemonic decode) |
 //! | `Weapon` | `d_items::weaponinfo` |
 //! | `Ammo` | `p_inter::{maxammo, clipammo}` |
@@ -69,27 +69,36 @@ use crate::i_error;
 /// A state action pointer (`state_t::action`'s type).
 type ActionFn = unsafe extern "C" fn();
 
-/// The pristine vanilla action-pointer table -- boom's `deh_codeptr[]`
-/// (`d_deh.c:1314`, filled at startup from `states`). The `-deh` loader
-/// runs at boot before anything can mutate the table, so a snapshot
-/// taken on first use is exactly boom's startup copy; `Pointer` blocks
-/// copy `original_states[codep].action` from it (woof
-/// `deh_pointer.c:83-86`).
-static ORIGINAL_ACTIONS: Mutex<Option<Box<[Option<ActionFn>; NUMSTATES]>>> = Mutex::new(None);
+/// The per-file pristine action-pointer table -- boom's `deh_codeptr[]`
+/// (`d_deh.c:1314`). Boom re-copies `states[].action` into it at the top
+/// of EVERY `ProcessDehFile` (`d_deh.c:1360-1361`, each INCLUDE'd file
+/// re-entering that function), and [`apply_document`] performs the same
+/// per-document refresh before its arms run: a classic `Pointer` block
+/// copies the file-start action even when an earlier `[CODEPTR]`/Pointer
+/// arm of the same document -- or an earlier `-deh` file -- already
+/// rewrote that state. (Woof instead reads a never-mutated compile-time
+/// table, `reference/woof/src/info.c:110`; boom's refresh is the
+/// semantics we follow.) `Pointer` blocks copy `original[codep].action`
+/// from here (woof `deh_pointer.c:83-86`).
+static ORIGINAL_ACTIONS: Mutex<[Option<ActionFn>; NUMSTATES]> = Mutex::new([None; NUMSTATES]);
 
 /// Locks the snapshot table, absorbing a poison guard (same posture as
 /// `texttable`: a panic in some other holder must not escalate into
 /// every later patch application failing).
-fn original_actions() -> MutexGuard<'static, Option<Box<[Option<ActionFn>; NUMSTATES]>>>
+fn original_actions() -> MutexGuard<'static, [Option<ActionFn>; NUMSTATES]>
 {
     ORIGINAL_ACTIONS.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Test isolation for the lazy snapshot (engine paths never clear it).
-#[cfg(test)]
-fn clear_original_actions()
+/// Boom's per-file refresh (`d_deh.c:1360-1361`): copies the CURRENT
+/// `states[].action` table over the snapshot.
+fn snapshot_original_actions()
 {
-    *original_actions() = None;
+    let mut table = original_actions();
+    // SAFETY: `from_fn` covers exactly the 0..NUMSTATES slots, each a
+    // Copy place-read of one `states` entry; actions are only ever
+    // written from this single-threaded boot-path applier.
+    *table = std::array::from_fn(|i| unsafe { states[i].action });
 }
 
 // ---------------------------------------------------------------------------
@@ -250,6 +259,13 @@ pub fn apply_document(
     include: &mut dyn FnMut(&str, bool) -> bool
 )
 {
+    // Boom refreshes the action-pointer snapshot at the top of every
+    // `ProcessDehFile` (`d_deh.c:1360-1361`) -- per file, INCLUDE'd
+    // files included -- so this is a per-document step, never a
+    // boot-once copy: this document's own earlier arms must not leak
+    // into a later classic Pointer read-back.
+    snapshot_original_actions();
+
     for m in &doc.mutations
     {
         match m
@@ -298,6 +314,8 @@ fn apply_frame(m: &DehFrame)
         warn(m.line, "Codep frame is refused in a Frame section (boom d_deh.c:1653)");
     }
 
+    // SAFETY: `index` passed the `NUMSTATES` bounds check above, so
+    // every write below lands in a live `states` slot.
     unsafe
     {
         if let Some(value) = m.sprite_number { states[index].sprite = value; }
@@ -309,9 +327,9 @@ fn apply_frame(m: &DehFrame)
     }
 }
 
-/// `Pointer n (Frame f)` -> `states[f].action = original_states[codep].action`
+/// `Pointer n (Frame f)` -> `states[f].action = original[codep].action`
 /// (woof `deh_pointer.c:71-91`): the classic `Codep frame` value is a
-/// STATE index into the pristine vanilla table, not a mnemonic.
+/// STATE index into the per-file pristine table, not a mnemonic.
 fn apply_pointer(m: &DehPointer)
 {
     let frame = m.frame as usize;
@@ -333,13 +351,9 @@ fn apply_pointer(m: &DehPointer)
         return;
     }
 
-    let action =
-    {
-        let mut guard = original_actions();
-        let table =
-            guard.get_or_insert_with(|| Box::new(std::array::from_fn(|i| unsafe { states[i].action })));
-        table[codep as usize]
-    };
+    let action = original_actions()[codep as usize];
+    // SAFETY: both indexes passed the `NUMSTATES` bounds checks above;
+    // this moves one stored fn pointer between two live `states` slots.
     unsafe { states[frame].action = action; }
 }
 
@@ -393,6 +407,9 @@ fn apply_thing(m: &DehThing)
         return;
     }
 
+    // SAFETY: `index` passed the `NUMMOBJTYPES` bounds check above, so
+    // the raw pointer and every write below target the live
+    // `mobjinfo[index]` slot.
     let thing = unsafe { std::ptr::addr_of_mut!(mobjinfo[index]) };
     unsafe
     {
@@ -504,6 +521,9 @@ fn apply_weapon(m: &DehWeapon)
         return;
     }
 
+    // SAFETY: the index passed the `NUMWEAPONS` bounds check above, so
+    // the raw pointer and every write below target the live
+    // `weaponinfo` slot.
     let weapon = unsafe { std::ptr::addr_of_mut!(weaponinfo[m.index as usize]) };
     unsafe
     {
@@ -526,6 +546,8 @@ fn apply_ammo(m: &DehAmmo)
     }
 
     let index = m.index as usize;
+    // SAFETY: the index passed the `NUMAMMO` bounds check above, so
+    // both table writes are in-bounds.
     unsafe
     {
         if let Some(value) = m.max_ammo { maxammo[index] = value; }
@@ -539,6 +561,9 @@ fn apply_ammo(m: &DehAmmo)
 /// woof `deh_misc.c:184-201`), everything else lands verbatim.
 fn apply_misc(m: &DehMisc)
 {
+    // SAFETY: plain integer writes into the engine's `deh_*` statics
+    // (the `Monsters Infight` arms below write the species flag the
+    // same way) -- no dereference, no bounds question.
     unsafe
     {
         if let Some(value) = m.initial_health { deh_initial_health = value; }
@@ -577,6 +602,9 @@ fn cheat_target(name: &str) -> Option<*mut cheatseq_t>
 {
     let matches = |other: &str| name.eq_ignore_ascii_case(other);
 
+    // SAFETY: each arm takes the address of one of the engine's
+    // `cheatseq_t` statics -- no dereference here; the returned pointers
+    // feed `write_cheat_sequence`'s contract.
     unsafe
     {
         if matches("Change music") { Some(std::ptr::addr_of_mut!(cheat_mus)) }
@@ -653,11 +681,12 @@ unsafe fn write_cheat_sequence(target: *mut cheatseq_t, sequence: &[u8])
 }
 
 /// `Sound n` -> `S_sfx[n]`. `Value` is the priority. `Zero/One`
-/// (singularity) is known-unsupported here: our `SfxInfo` carries no
-/// such slot (the vendor `sfxinfo_t` lineage dropped it), woof's
-/// `DEH_UNSUPPORTED_MAPPING` posture -- warned, captured in the IR, not
-/// applied. `Link` takes woof's id shape with its bounds check
-/// (`deh_sound.c:71-76`) instead of boom's raw pointer write; the
+/// (singularity) is known-unsupported here -- not because woof refuses
+/// the key (it MAPS it, onto its `singularity` slot, `deh_sound.c:39`),
+/// but because our `SfxInfo` lineage dropped that field entirely: there
+/// is no slot to write, so the key warns, stays captured in the IR, and
+/// is not applied. `Link` takes woof's id shape with its bounds check
+/// (`deh_sound.c:93-100`) instead of boom's raw pointer write; the
 /// reference's boot-order note stands: `S_InitSfxLinks` runs after the
 /// `-deh` load and re-wires the chaingun link, exactly as upstream's
 /// init order does.
@@ -670,6 +699,9 @@ fn apply_sound(m: &DehSound)
     }
 
     let index = m.index as usize;
+    // SAFETY: `index` passed the `NUMSFX` bounds check above, and the
+    // `Link` branch bounds-checks its own value before taking the
+    // address, so both `S_sfx` accesses are in-bounds.
     unsafe
     {
         if m.zero_one.is_some()
@@ -795,6 +827,9 @@ fn apply_bex_pars(m: &DehBexPars)
             {
                 if (1..=3).contains(&episode) && (1..=9).contains(&entry.map)
                 {
+                    // SAFETY: the range checks pin the indexes to the
+                    // `pars` shape (E1-E3 x M1-M9) and, in the `None`
+                    // arm below, `cpars` (MAP01-32 -> 0..32).
                     unsafe { pars[episode as usize][entry.map as usize] = entry.partime; }
                 }
                 else
@@ -806,6 +841,8 @@ fn apply_bex_pars(m: &DehBexPars)
             {
                 if (1..=32).contains(&entry.map)
                 {
+                    // SAFETY: the range check pins MAP01-32 to the
+                    // 0..32 `cpars` slots.
                     unsafe { cpars[entry.map as usize - 1] = entry.partime; }
                 }
                 else
@@ -864,8 +901,9 @@ mod tests
     {
         fn drop(&mut self)
         {
+            // The snapshot table needs no reset: every `apply_document`
+            // refreshes it from `states` before its arms run.
             texttable::clear();
-            clear_original_actions();
             for undo in self.undos.drain(..) { undo(); }
         }
     }
@@ -999,6 +1037,57 @@ mod tests
         apply(&doc);
 
         assert!(same_action(unsafe { states[6].action }, before));
+        drop(rig);
+    }
+
+    #[test]
+    fn pointer_reads_file_start_actions_after_an_earlier_arm_mutation()
+    {
+        // M1 (boom d_deh.c:1360-1361): the snapshot refreshes per
+        // document BEFORE any arm runs, so a [CODEPTR] earlier in the
+        // same document cannot leak into a later classic Pointer
+        // read-back (the old lazy once-only snapshot copied the mutated
+        // action here).
+        let pristine_ten = unsafe { states[10].action };
+        let rig = Rig::take().
+            save(|| unsafe { (states[6].action, states[10].action) },
+            |v| unsafe
+            {
+                states[6].action = v.0;
+                states[10].action = v.1;
+            }
+        );
+
+        let doc = parse("[CODEPTR]\nFRAME 10 = A_Chase\n\nPointer 1 (Frame 6)\nCodep frame = 10\n");
+        apply(&doc);
+
+        assert!(same_action(state(6).action, pristine_ten));
+        drop(rig);
+    }
+
+    #[test]
+    fn later_documents_refresh_the_snapshot_like_booms_per_file_loop()
+    {
+        // M1 (multi-file): boom's refresh runs for every file, so a
+        // second document's Pointer reads the FIRST document's writes
+        // (a boot-once snapshot would keep the pre-patch action).
+        let rig = Rig::take().
+            save(|| unsafe { (states[6].action, states[10].action) },
+            |v| unsafe
+            {
+                states[6].action = v.0;
+                states[10].action = v.1;
+            }
+        );
+
+        let chase = deh_action_by_name("A_Chase").unwrap();
+        let first = parse("[CODEPTR]\nFRAME 10 = A_Chase\n");
+        apply(&first);
+
+        let second = parse("Pointer 1 (Frame 6)\nCodep frame = 10\n");
+        apply(&second);
+
+        assert!(same_action(state(6).action, Some(chase)));
         drop(rig);
     }
 
@@ -1167,6 +1256,40 @@ mod tests
         let doc = parse("Cheat 0\nNot a cheat = abc\n");
         apply(&doc);
         assert_eq!(unsafe { cheat_god.sequence_len }, 3);
+        drop(rig);
+    }
+
+    #[test]
+    fn cheat_ff_padding_applies_the_truncated_sequence()
+    {
+        // M2 (boom d_deh.c:2060-2067, woof deh_cheat.c:68): the 0xff
+        // padding of a machine-saved classic patch truncates the sequence
+        // (boom rewrites each 0xff to NUL, woof stops copying) -- the
+        // truncated apply, not the over-long skip.
+        let rig = Rig::take().
+            save(
+                || unsafe { (cheat_god.sequence, cheat_god.sequence_len) },
+                |v| unsafe
+                {
+                    cheat_god.sequence = v.0;
+                    cheat_god.sequence_len = v.1;
+                }
+            );
+
+        let mut patch = b"Patch File for DeHackEd v3.0\n\nCheat 0\nGod mode = iddqd".to_vec();
+        patch.extend(std::iter::repeat_n(0xff, 20));
+        patch.extend_from_slice(b"\n");
+
+        let doc = parse_document("test.deh", &patch);
+        assert!(doc.is_ok(), "diagnostics: {:?}", doc.diagnostics);
+        apply(&doc);
+
+        let god = unsafe { std::ptr::addr_of!(cheat_god).read() };
+        assert_eq!(god.sequence[0], b'i' as c_char);
+        assert_eq!(god.sequence[4], b'd' as c_char);
+        assert_eq!(god.sequence_len, 5);
+        // The buffer tail is zeroed past the truncated sequence.
+        assert_eq!(god.sequence[5], 0);
         drop(rig);
     }
 

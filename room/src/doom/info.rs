@@ -1221,7 +1221,7 @@ pub(crate) fn deh_action_by_name(name: &str) -> Option<unsafe extern "C" fn()>
         ("BrainSpit", A_BrainSpit),
         ("SpawnSound", A_SpawnSound),
         ("SpawnFly", A_SpawnFly),
-        ("BrainExplode", A_BrainExplode),
+        ("BrainExplode", A_BrainExplode)
     ];
 
     let stripped = name.strip_prefix("A_").unwrap_or(name);

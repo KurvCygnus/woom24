@@ -20,7 +20,9 @@
 //!   dropped (documented in `boom docs/boomdeh.txt:355-360`).
 //! - Non-UTF-8 input cannot panic: line and run text is converted with
 //!   `String::from_utf8_lossy` (real patches are ASCII; foreign bytes
-//!   become U+FFFD in the IR, never a trap).
+//!   become U+FFFD in the IR, never a trap). The cheat-value 0xff
+//!   padding truncates on exactly that replacement char -- the byte
+//!   itself is not byte-preserving here (`parser::cheat_line`).
 
 /// One physical line of the patch, post-normalization.
 #[derive(Clone, PartialEq, Eq, Debug)]

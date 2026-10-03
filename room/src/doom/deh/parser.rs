@@ -659,6 +659,19 @@ impl<'a> Parser<'a>
 
     /// `Cheat` keys (`deh_cheat.c:48-92`): any assignment line is a
     /// `(cheat name, sequence)` pair; the name table is applier-side.
+    ///
+    /// The 0xff padding truncates HERE, before the length diagnostic:
+    /// machine-saved classic patches extend every cheat value to the
+    /// original cheat's length with 0xff bytes, and both references stop
+    /// the sequence at the first one (boom rewrites each 0xff to NUL and
+    /// strdups the resulting C string, `d_deh.c:2060-2067`; woof breaks
+    /// the copy, `deh_cheat.c:68`). The lexer is lossy
+    /// (`from_utf8_lossy`), so a 0xff byte is observable only as U+FFFD
+    /// -- cutting at the first replacement char lands the truncated
+    /// sequence the references apply, instead of a 3-byte expansion that
+    /// trips the over-long diagnostic and silently drops the cheat.
+    /// (Documented edge: any invalid byte truncates, where boom would
+    /// keep its raw byte -- real sequences are ASCII.)
     fn cheat_line(&mut self, m: &mut DehCheat, line: &DehLine, text: &str)
     {
         let Some((name, sequence)) = split_assignment(text)
@@ -666,6 +679,12 @@ impl<'a> Parser<'a>
         {
             self.warn_at(line, "failed to parse assignment");
             return;
+        };
+
+        let sequence = match sequence.find('\u{FFFD}')
+        {
+            Some(cut) => &sequence[..cut],
+            None => sequence
         };
 
         if sequence.len() > MAX_CHEAT_LEN
@@ -1834,6 +1853,35 @@ par 1 1 30
             other => panic!("expected frame, got {other:?}")
         }
         assert!(doc.diagnostics.is_empty());
+    }
+
+    #[test]
+    fn cheat_ff_padding_truncates_before_the_length_check()
+    {
+        // M2 (boom d_deh.c:2060-2067, woof deh_cheat.c:68): classic
+        // machine-saved patches pad cheat values to the original cheat's
+        // length with 0xff, and the references stop the sequence there.
+        // The lossy lexer expands each 0xff to a 3-byte U+FFFD -- without
+        // the parser-side cut this fixture parsed to 65 bytes and tripped
+        // the over-long Error.
+        let mut patch = b"Cheat 0\nGod mode = iddqd".to_vec();
+        patch.extend(std::iter::repeat_n(0xff, 20));
+        patch.extend_from_slice(b"\n");
+
+        let doc = parse_document("test.deh", &patch);
+        assert!(doc.is_ok(), "diagnostics: {:?}", doc.diagnostics);
+
+        match doc.mutations.first().unwrap()
+        {
+            DehMutation::Cheat(c) =>
+            {
+                assert_eq!(
+                    c.sequences,
+                    vec![("God mode".to_string(), "iddqd".to_string())]
+                );
+            }
+            other => panic!("expected cheat, got {other:?}")
+        }
     }
 
     #[test]
