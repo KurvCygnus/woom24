@@ -184,11 +184,17 @@ pub unsafe extern "C" fn hit_slide_line(ld: *mut line_t)
     let mut lineangle = R_PointToAngle2(0, 0, ld.dx, ld.dy);
     if side == 1 { lineangle = lineangle.wrapping_add(ANG180); }
     let mut moveangle = R_PointToAngle2(0, 0, tmxmove, tmymove);
-    // killough 3/2/98 (mbf p_map.c:1083-1086): the `moveangle += 10`
-    // rounding-error guard is a `!demo_compatibility` arm -- a
-    // Boom-era live delta this tree does NOT carry (a Boom-fidelity
-    // gap, ledgered at F2-M4-T5; landing it would move the Boom-tier
-    // finetable indices and is its own review).
+    // killough 3/2/98 (boom p_map.c:1048-1052, mbf p_map.c:1083-1086):
+    // "prevents sudden path reversal due to rounding error" -- the
+    // upstream gate is `!demo_compatibility`, live for every Boom-format
+    // demo (F2-M4-T5's ledgered delta, landed F3-B). The +10 can cross a
+    // fineangle bin, so the Boom tier's diagonal-wall projection differs
+    // from vanilla's here by construction; the vanilla tier keeps the
+    // raw angle (goldens pin it).
+    if crate::doom::compat::queries::slide_round_guard()
+    {
+        moveangle = moveangle.wrapping_add(10);
+    }
     let mut deltaangle = moveangle.wrapping_sub(lineangle);
     let mut movelen = P_AproxDistance(tmxmove, tmymove);
 
@@ -377,5 +383,117 @@ pub unsafe extern "C" fn slide_move(mo: *mut mobj_t)
         (*mo).momy = tmymove;
         if try_move(mo, (*mo).x + tmxmove, (*mo).y + tmymove) == 0 { continue 'retry; }
         return;
+    }
+}
+
+#[cfg(test)]
+mod tests
+{
+    use crate::doom::c_ffi::{line_t, mobj_t, vertex_t};
+    use crate::doom::compat::complevel::{set_live_complevel, Complevel};
+    use crate::doom::compat::demo::{clear_boom_demo_state, latch_boom_demo_state, BoomOptions};
+    use crate::doom::m_fixed::{fixed_t, FixedMul, FRACUNIT};
+    use crate::doom::p_maputl::P_AproxDistance;
+    use crate::doom::r_main::R_PointToAngle2;
+    use crate::doom::tables::{finecosine, finesine, ANGLETOFINESHIFT};
+    use crate::doom::violations::ENGINE_STATICS_TEST_LOCK;
+
+    use super::{hit_slide_line, slidemo, tmxmove, tmymove};
+
+    /// The F3-B slide-rounding guard (killough 3/2/98, `boom p_map.c:1048-1052`):
+    /// the diagonal-wall projection adds 10 to the move angle at the Boom
+    /// tier and up (`slide_round_guard`), and never at Vanilla. The fixture
+    /// pins the guard's OBSERVABILITY, not just its presence: the
+    /// momentum/wall direction pair below is chosen so the vanilla
+    /// `deltaangle` lands exactly one BAM below a fine-angle bin boundary
+    /// (`deltaangle & 0x7FFFF == 0x7FFFF`, reachable per the tantoangle
+    /// difference scan -- task-3 report), so the +10 shifts
+    /// `finecosine[deltaangle >> ANGLETOFINESHIFT]` by one bin and the two
+    /// tiers' projected momenta differ. Both outputs are additionally
+    /// checked against the reference projection computed in-test from the
+    /// same finetables (the dtmc differential shape), which pins the exact
+    /// index arithmetic, not merely "some difference".
+    #[test]
+    fn slide_round_guard_moves_the_boom_projection()
+    {
+        let _g = ENGINE_STATICS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+
+        unsafe
+        {
+            // Wall through the origin, shallow upward slope: SlopeDiv
+            // (10944<<3)/(65536>>8) = 342 -> lineangle = tantoangle[342].
+            let mut v1: Box<vertex_t> = Box::new(std::mem::zeroed());
+            let mut v2: Box<vertex_t> = Box::new(std::mem::zeroed());
+            let mut line: Box<line_t> = Box::new(std::mem::zeroed());
+            v1.x = 0;
+            v1.y = 0;
+            v2.x = 0x10000;
+            v2.y = 10944;
+            line.v1 = &mut *v1;
+            line.v2 = &mut *v2;
+            line.dx = 0x10000;
+            line.dy = 10944;
+            line.slopetype = 2; // ST_POSITIVE: a diagonal wall (the guarded arm).
+
+            // Momentum direction: SlopeDiv (1696<<3)/(65536>>8) = 53 ->
+            // moveangle = tantoangle[53]. The (342, 53) delta is the
+            // near-wrap pair.
+            let mut mo: Box<mobj_t> = Box::new(std::mem::zeroed());
+            mo.x = 0;
+            mo.y = -FRACUNIT; // front side (side 0): no ANG180 flip.
+            mo.z = 0;
+            mo.floorz = 0;
+
+            let ld = &mut *line;
+            let mut run = |out: &mut (fixed_t, fixed_t)|
+            {
+                tmxmove = 0x10000;
+                tmymove = 1696;
+                slidemo = &mut *mo;
+                hit_slide_line(ld as *mut line_t);
+                *out = (tmxmove, tmymove);
+            };
+
+            // Vanilla: the raw projection.
+            set_live_complevel(Complevel::Vanilla);
+            clear_boom_demo_state();
+            let mut vanilla_out = (0, 0);
+            run(&mut vanilla_out);
+
+            // Boom (fixes byte 0): the guarded projection.
+            set_live_complevel(Complevel::Boom);
+            latch_boom_demo_state(false, BoomOptions::default());
+            let mut boom_out = (0, 0);
+            run(&mut boom_out);
+
+            // Restore the session defaults before any assert can panic.
+            set_live_complevel(Complevel::Vanilla);
+            clear_boom_demo_state();
+
+            // The reference projections from the same finetables.
+            let lineangle = R_PointToAngle2(0, 0, line.dx, line.dy);
+            let moveangle = R_PointToAngle2(0, 0, 0x10000, 1696);
+            let movelen = P_AproxDistance(0x10000, 1696);
+            let project = |guard: bool| -> (fixed_t, fixed_t)
+            {
+                let a = if guard { moveangle.wrapping_add(10) } else { moveangle };
+                let mut deltaangle = a.wrapping_sub(lineangle);
+                if deltaangle > crate::doom::tables::ANG180 { deltaangle = deltaangle.wrapping_add(crate::doom::tables::ANG180); }
+                let li = (lineangle >> ANGLETOFINESHIFT) as usize;
+                let di = (deltaangle >> ANGLETOFINESHIFT) as usize;
+                let newlen = FixedMul(movelen, *finecosine.0.add(di));
+                (FixedMul(newlen, *finecosine.0.add(li)), FixedMul(newlen, finesine[li]))
+            };
+
+            // The fixture is a genuine crossing pair: within 10 BAM of the
+            // bin boundary, so the guard shifts the cosine index.
+            assert!(
+                (moveangle.wrapping_sub(lineangle) & 0x7FFFF) >= 0x80000 - 10,
+                "fixture must sit on a fine-angle bin boundary"
+            );
+            assert_eq!(vanilla_out, project(false), "vanilla keeps the raw angle");
+            assert_eq!(boom_out, project(true), "boom applies the +10 guard");
+            assert_ne!(vanilla_out, boom_out, "the guard is observable on this pair");
+        }
     }
 }

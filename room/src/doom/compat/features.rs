@@ -63,6 +63,17 @@ pub enum Feature
     /// `ML_PASSUSE` (0x0200) instead of stopping on the first special
     /// (`boom p_map.c:1384-1388`).
     BoomPassUse,
+    /// [BoomEngine] `P_HitSlideLine`'s diagonal-wall projection adds 10 to
+    /// the move angle before computing `deltaangle`, killough 3/2/98 --
+    /// "prevents sudden path reversal due to rounding error"
+    /// (`boom p_map.c:1048-1052`, `mbf p_map.c:1083-1086`). The upstream
+    /// gate is `!demo_compatibility`: live for every Boom-format demo
+    /// (the flag is forced false there, `boom g_game.c:1993`), off at the
+    /// vanilla tier. The increment can cross a `finecosine` bin boundary,
+    /// so a Boom demo whose player slides along a DIAGONAL wall replays a
+    /// different projected momentum -- the F2-M4-T5 ledgered Boom-era
+    /// delta, landed F3-B (task 3).
+    BoomSlideRound,
     /// [G] `twoSided`/`getNextSector` answer true two-sidedness (real
     /// sidedefs / backsector identity) instead of the `ML_TWOSIDED` flag
     /// (`boom p_spec.c:226-263`). Every surrounding sweep inherits the
@@ -261,6 +272,7 @@ pub const ALL: &[Feature] =
         Feature::BoomBlockmapSkip,
         Feature::BoomSkyHit,
         Feature::BoomPassUse,
+        Feature::BoomSlideRound,
         Feature::BoomTrueTwoSided,
         Feature::BoomHeightInits,
         Feature::BoomVileGhostFix,

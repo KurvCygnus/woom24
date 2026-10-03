@@ -159,6 +159,14 @@ pub fn sky_hack() -> bool { enabled(Feature::BoomSkyHit) }
 /// `boom p_map.c:1384-1388`.
 pub fn pass_use() -> bool { enabled(Feature::BoomPassUse) }
 
+/// Whether the diagonal-wall slide projection applies killough 3/2/98's
+/// `moveangle += 10` rounding guard (`boom p_map.c:1048-1052`, `mbf
+/// p_map.c:1083-1086`). Vanilla: the raw angle (the frozen vanilla
+/// indexing). Boom: the guarded angle -- the upstream gate is
+/// `!demo_compatibility`, live for every Boom-format demo (F2-M4-T5's
+/// ledgered delta, landed F3-B).
+pub fn slide_round_guard() -> bool { enabled(Feature::BoomSlideRound) }
+
 /// Whether two-sidedness is answered from real sidedefs/backsectors.
 /// Vanilla: the `ML_TWOSIDED` flag. Boom, compat=0: true two-sidedness
 /// (`boom p_spec.c:226-263`).
@@ -472,6 +480,7 @@ mod tests
                 ("blockmap_skip", blockmap_skip),
                 ("sky_hack", sky_hack),
                 ("pass_use", pass_use),
+                ("slide_round_guard", slide_round_guard),
                 ("floor_clamp", floor_clamp),
                 ("stair_crush_init", stair_crush_init),
                 ("sector_active", sector_active),
@@ -561,8 +570,9 @@ mod tests
         assert_eq!(friend_distance(), 0, "friend_distance at Boom");
         assert_eq!(infighting_style(), InfightStyle::Vanilla, "no knob below MBF");
 
-        // Every T3 capability is represented by exactly one query above.
-        assert_eq!(plain.len() + gate_b.len(), 21);
+        // Every T3 capability is represented by exactly one query above
+        // (F3-B: slide_round_guard joined the plain set, 21 -> 22).
+        assert_eq!(plain.len() + gate_b.len(), 22);
         for cap in ALL
         {
             assert!(
@@ -574,6 +584,9 @@ mod tests
                         | Feature::BoomBlockmapSkip
                         | Feature::BoomSkyHit
                         | Feature::BoomPassUse
+                        // F3-B: `slide_round_guard` is in the plain list
+                        // above (the T5-ledgered slide delta landed).
+                        | Feature::BoomSlideRound
                         | Feature::BoomTrueTwoSided
                         | Feature::BoomHeightInits
                         | Feature::BoomVileGhostFix

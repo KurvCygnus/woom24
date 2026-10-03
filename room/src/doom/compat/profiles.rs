@@ -26,6 +26,9 @@ pub fn profile(c: Complevel) -> &'static [Feature]
                 Feature::BoomBlockmapSkip,
                 Feature::BoomSkyHit,
                 Feature::BoomPassUse,
+                //* F3-B (task 3): the killough 3/2/98 slide-rounding guard
+                //* (`boom p_map.c:1048-1052`) -- the T5-ledgered live delta.
+                Feature::BoomSlideRound,
                 Feature::BoomTrueTwoSided,
                 Feature::BoomHeightInits,
                 Feature::BoomVileGhostFix,
@@ -67,6 +70,7 @@ pub fn profile(c: Complevel) -> &'static [Feature]
                 Feature::BoomBlockmapSkip,
                 Feature::BoomSkyHit,
                 Feature::BoomPassUse,
+                Feature::BoomSlideRound,
                 Feature::BoomTrueTwoSided,
                 Feature::BoomHeightInits,
                 Feature::BoomVileGhostFix,
