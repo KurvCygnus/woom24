@@ -1,6 +1,6 @@
 //! The gameplay event responder (`responder`, upstream `G_Responder`)
-//! plus the `deh_string` identity seam shared by the `actions` / `ticker`
-//! / `savegentry` callers.
+//! plus the `deh_string` seam (the DeHacked string-table read) shared by
+//! the `actions` / `ticker` / `savegentry` callers.
 //!
 //! `G_Responder`'s latches (key states, mouse/joystick axes, the
 //! weapon-cycle direction) feed `build_ticcmd`, and the demo-window
@@ -16,6 +16,7 @@ use std::ffi::{c_char, c_int, c_uint};
 use crate::doom::am_map::AM_Responder;
 use crate::doom::d_event::event_t;
 use crate::doom::d_player::MAXPLAYERS;
+use crate::doom::deh::texttable;
 use crate::doom::f_finale::F_Responder;
 use crate::doom::hu_stuff::HU_Responder;
 use crate::doom::m_controls::{key_nextweapon, key_pause, key_prevweapon, key_spy};
@@ -33,23 +34,25 @@ use super::ticcmd::{
 };
 
 // ---------------------------------------------------------------------------
-// DEH_String identity (no dehacked support)
+// DEH_String seam (DeHacked string-table read)
 // ---------------------------------------------------------------------------
 
 /// Stand-in for the Dehacked string-substitution macro from `deh_str.h`.
 ///
-/// This port does not implement Dehacked patches, so the lookup is the
-/// identity function. Kept as a wrapper to make the original C call sites
-/// translate cleanly and to leave a single seam where Dehacked support could
-/// later be added. Shared by the sky-texture names (`actions`), the
-/// screen-shot / game-saved messages (`ticker` / `savegentry`).
+/// The lookup consults the DeHacked string table (`doom::deh::texttable`):
+/// an exact hit returns the installed replacement, everything else --
+/// including the default patch-free boot -- returns the identity. Kept as a
+/// wrapper to make the original C call sites translate cleanly and to leave
+/// a single seam for patch application. Shared by the sky-texture names
+/// (`actions`), the screen-shot / game-saved messages (`ticker` /
+/// `savegentry`).
 ///
 /// # Safety
 /// Caller must ensure `s` is a valid NUL-terminated C string for the
 /// lifetime of the returned pointer.
 #[doc(alias = "DEH_String")]
 #[inline]
-pub(super) unsafe fn deh_string(s: *const c_char) -> *const c_char { s }
+pub(super) unsafe fn deh_string(s: *const c_char) -> *const c_char { texttable::lookup(s) }
 
 // ---------------------------------------------------------------------------
 // G_Responder

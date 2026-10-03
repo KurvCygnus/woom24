@@ -18,8 +18,9 @@
 //! - `AnimStateTable` wraps `UnsafeCell` to give interior mutability to
 //!   the state arrays, which must be `Sync` for use as module-level
 //!   statics.
-//! - `DEH_String` and `SHORT` are identity shims (Dehacked and
-//!   endianness conversion are not yet active in this port).
+//! - `SHORT` is an identity shim (endianness conversion is a no-op on this
+//!   little-endian port); `DEH_String` reads the Dehacked string table
+//!   (`doom::deh::texttable`), identity without a loaded patch.
 //!
 //! ## Submodule Responsibility
 //!
@@ -142,6 +143,8 @@
 
 use std::ffi::c_char;
 
+use crate::doom::deh::texttable;
+
 pub mod anim;
 pub mod dtmc;
 pub mod drawutil;
@@ -156,16 +159,18 @@ pub mod types;
 pub(crate) use tables::{EPSD0_NANIM, EPSD1_NANIM, EPSD2_NANIM};
 pub use types::{wbplayerstruct_t, wbstartstruct_t};
 
-/// Pass-through shim for Dehacked string replacement (not yet active in this port).
+/// DeHackEd string-table lookup (`doom::deh::texttable`): an exact hit
+/// returns the installed replacement, everything else -- including the
+/// default patch-free boot -- returns the argument unchanged.
 ///
 /// # Safety
 ///
-/// Caller must ensure `s` is either null or a valid C-string pointer; this
-/// implementation does not dereference it and simply returns the pointer
-/// unchanged.
+/// Caller must ensure `s` is either null or a valid NUL-terminated C-string
+/// pointer (dereferenced only when a patch table is installed; a returned
+/// replacement stays valid for the process lifetime).
 #[inline(always)]
 pub(super) unsafe fn DEH_String(s: *mut c_char) -> *mut c_char {
-    s
+    texttable::lookup(s.cast_const()).cast_mut()
 }
 
 /// Identity endian-swap shim; this port runs on little-endian hosts matching the WAD format.

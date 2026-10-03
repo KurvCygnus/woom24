@@ -9,6 +9,7 @@ use std::ptr;
 
 use crate::i_error;
 use crate::doom::crt::c_printf;
+use crate::doom::deh::texttable;
 use crate::doom::i_system::I_ConsoleStdout;
 use crate::doom::m_fixed::FRACBITS;
 use crate::doom::m_misc::M_StringCopy;
@@ -29,17 +30,16 @@ use super::globals::{
 };
 use super::types::{mappatch_t, maptexture_t, patch_t, texpatch_t, texture_t};
 
-/// Pass-through for DeHackEd string substitution (not implemented in this port).
-///
-/// In the upstream Chocolate Doom source `DEH_String` allows patch files to
-/// override lump names at runtime.  This port does not support DeHackEd, so
-/// the function returns its argument unchanged.
+/// DeHackEd string-table read: `DEH_String` in the upstream Chocolate Doom
+/// source allows patch files to override lump names at runtime; this port
+/// resolves patches through `doom::deh::texttable`, identity without a
+/// loaded patch.
 ///
 /// # Safety
 ///
 /// `s` must be a valid, null-terminated C string for the lifetime of the call.
 #[doc(alias = "DEH_String")]
-unsafe fn deh_string(s: *const c_char) -> *const c_char { s }
+unsafe fn deh_string(s: *const c_char) -> *const c_char { texttable::lookup(s) }
 
 /// Build the hash table for O(1) texture name lookup.
 ///

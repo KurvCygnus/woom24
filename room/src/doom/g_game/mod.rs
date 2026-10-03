@@ -131,7 +131,7 @@
 //! | `-- (private core)` | `dtmc::teleport_fog_offset` | dtmc (extracted pure) | the chocolate case table; `None` is the caller's `I_Error` arm; vectors in `dtmc` |
 //! | `G_DeathMatchSpawnPlayer` | `spawn::deathmatch_spawn_player` | dtmc (whole-body) | `P_Random() % selections` draw at the loop head -- draw count and order are the demo surface; shim + pin |
 //! | `G_DoReborn` | `spawn::do_reborn` | dtmc (whole-body) | single-player defers `ga_loadlevel`; netgame spawn ladder; shim + pin |
-//! | (private) `DEH_String` (stub) | `responder::deh_string` | glue | identity seam; shared by `actions` / `ticker` / `savegentry`; alias `DEH_String` |
+//! | (private) `DEH_String` (stub) | `responder::deh_string` | glue | table-backed seam (`doom::deh::texttable`, identity without a patch); shared by `actions` / `ticker` / `savegentry`; alias `DEH_String` |
 //! | (private) `logical_gamemission` (macro mirror) | `ticcmd::logical_gamemission` | glue | TNT/Plutonia collapse onto `doom2` |
 //! | (private) `mousebutton` / `joybutton` | `ticcmd::mouse_button` / `ticcmd::joy_button` | glue | `-1`-sentinel negative-index model (docs/vanilla-workarounds.md "not a bug emulation"); alias `mousebutton` / `joybutton` |
 //! | (private) `WeaponSelectable` / `G_NextWeapon` | `ticcmd::weapon_selectable` / `ticcmd::next_weapon_slot` | dtmc | decide the `BT_CHANGE` payload bytes; alias only (private pre-move) |

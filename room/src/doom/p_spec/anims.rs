@@ -13,6 +13,7 @@ use std::ffi::{c_char, c_int};
 use std::ptr;
 
 use crate::i_error;
+use crate::doom::deh::texttable;
 use crate::doom::r_data::{R_CheckTextureNumForName, R_FlatNumForName, R_TextureNumForName};
 use crate::doom::w_wad::W_CheckNumForName;
 
@@ -137,25 +138,22 @@ pub static mut anims: [anim_t; MAXANIMS] = [anim_t {
 pub static mut lastanim: *mut anim_t = ptr::null_mut();
 
 // ---------------------------------------------------------------------------
-// DEH_String shim — identity when dehacked is disabled.
+// DEH_String shim — the DeHacked string-table read.
 // ---------------------------------------------------------------------------
 
-/// Returns `s` unchanged; a no-op shim for the Dehacked string-replacement
-/// hook that exists in the full Chocolate Doom build.
-///
-/// In the C source, `DEH_String` may redirect a hard-coded string to a
-/// Dehacked patch string.  Because this port does not support Dehacked, the
-/// shim simply returns its argument so that all call sites compile without
-/// conditional compilation guards.
+/// Looks `s` up in the DeHacked string table
+/// (`doom::deh::texttable`): an exact hit returns the installed
+/// replacement, everything else -- including the default patch-free boot --
+/// returns `s` unchanged.
 ///
 /// # Safety
 ///
 /// `s` must be a valid, non-null pointer to a NUL-terminated C string for the
-/// duration of the call (the pointer is returned unchanged and must remain valid
-/// for however long the caller uses it).
+/// duration of the call (a returned replacement stays valid for the process
+/// lifetime; see `texttable`).
 #[doc(alias = "DEH_String")]
 #[inline(always)]
-unsafe fn deh_string(s: *mut c_char) -> *mut c_char { s }
+unsafe fn deh_string(s: *mut c_char) -> *mut c_char { texttable::lookup(s.cast_const()).cast_mut() }
 
 // ---------------------------------------------------------------------------
 // init_pic_anims

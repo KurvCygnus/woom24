@@ -136,6 +136,8 @@
 
 use std::ffi::c_char;
 
+use crate::doom::deh::texttable;
+
 pub mod anchor;
 pub mod consts;
 pub mod lifecycle;
@@ -148,20 +150,19 @@ pub mod view;
 pub use consts::{AM_NUMMARKPOINTS, F_PANINC, INITSCALEMTOF, M_ZOOMIN, M_ZOOMOUT};
 pub use state::{automapactive, cheat_amap};
 
-/// Pass-through stub for DEH_String when dehacked patching is disabled.
-///
-/// In a dehacked build this would look up the string in a replacement table;
-/// here it simply returns its argument unchanged.
+/// DeHackEd string-table lookup: an exact hit returns the installed
+/// replacement, everything else (including the default patch-free boot)
+/// returns its argument unchanged. Table lives in `doom::deh::texttable`.
 /// C origin: `DEH_String` macro/function pattern used throughout Chocolate Doom.
 ///
 /// # Safety
 ///
-/// Caller must ensure `s` is either null or a valid C-string pointer; this
-/// implementation does not dereference it and simply returns the pointer
-/// unchanged.
+/// Caller must ensure `s` is either null or a valid NUL-terminated C-string
+/// pointer (dereferenced only when a patch table is installed; a returned
+/// replacement stays valid for the process lifetime).
 #[inline(always)]
 pub(super) unsafe fn DEH_String(s: *mut c_char) -> *mut c_char {
-    s
+    texttable::lookup(s.cast_const()).cast_mut()
 }
 
 //* upstream-name shim: the five exported entry points + the linker

@@ -10,6 +10,7 @@
 use std::ffi::c_char;
 use std::os::raw::c_int;
 
+use crate::doom::deh::texttable;
 use crate::doom::m_fixed::{fixed_t, FRACUNIT};
 use crate::doom::p_lights::{line_t, sector_t};
 use crate::doom::p_tick::thinker_t;
@@ -81,13 +82,11 @@ const PD_YELLOWK: *mut c_char = c"You need a yellow key to open this door".
     as_ptr().
     cast_mut();
 
-/// Passes `s` through unchanged.
-///
-/// When DEHacked support is compiled in this function would look up a patched
-/// string replacement. Here it is a no-op identity shim because
-/// `FEATURE_DEHACKED` is not defined.
+/// DeHackEd string-table lookup (`doom::deh::texttable`): an exact hit
+/// returns the installed replacement, everything else -- including the
+/// default patch-free boot -- passes `s` through unchanged.
 #[inline(always)]
-pub(super) unsafe fn DEH_String(s: *mut c_char) -> *mut c_char { s }
+pub(super) unsafe fn DEH_String(s: *mut c_char) -> *mut c_char { texttable::lookup(s.cast_const()).cast_mut() }
 
 #[inline(always)]
 pub(super) unsafe fn locked_object_message(special: c_int) -> *mut c_char

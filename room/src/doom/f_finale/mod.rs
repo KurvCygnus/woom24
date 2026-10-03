@@ -107,6 +107,7 @@ use std::ffi::{c_char, c_int, c_uint};
 use std::ptr;
 
 use crate::doom::d_mode;
+use crate::doom::deh::texttable;
 use crate::doom::doomstat::gamemission;
 
 pub mod anchor;
@@ -138,10 +139,11 @@ pub(super) unsafe fn logical_gamemission() -> c_int {
     }
 }
 
-/// DEH_String is identity in this build.
+/// DeHackEd string-table lookup (`doom::deh::texttable`); identity without
+/// a loaded patch.
 #[inline(always)]
 pub(super) unsafe fn DEH_String(s: *mut c_char) -> *mut c_char {
-    s
+    texttable::lookup(s.cast_const()).cast_mut()
 }
 
 // ---------------------------------------------------------------------------

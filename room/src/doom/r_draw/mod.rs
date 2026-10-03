@@ -81,7 +81,7 @@
 //! | `R_VideoErase` | `backscreen::video_erase` | glue | background-buffer erase blit; extern-declared TWICE (`c_ffi.rs:248` and `hu_lib.rs:156`) -- pin mandatory |
 //! | `R_DrawViewBorder` | `backscreen::draw_view_border` | glue | per-frame border restore ladder; extern-declared `c_ffi.rs:251`; shim + pin |
 //! | `background_buffer_bytes` (house) | `backscreen::background_buffer_bytes` | data | test accessor, already house-named; no pin (test-only); root re-export keeps `tests/video_raster.rs`'s full path resolving |
-//! | private `DEH_String` shim | `backscreen::deh_string` | glue | identity shim used only by `fill_back_screen`; `#[doc(alias = "DEH_String")]` only (private) |
+//! | private `DEH_String` shim | `backscreen::deh_string` | glue | table-backed shim (`doom::deh::texttable`) used only by `fill_back_screen`; `#[doc(alias = "DEH_String")]` only (private) |
 //! | 31 `#[no_mangle]` statics (`viewimage`..`dscount`) | `state` | data | upstream names + `#[no_mangle]` retained; every root path held by the re-export block below (`tests/video_raster.rs`, `c_ffi`'s re-export block, `r_main`/`r_segs`/`r_plane`/`r_things`/`r_bsp`, `hu_lib`'s extern statics, `d_main/display`) |
 //! | private `background_buffer`/`background_buffer_size` | `backscreen` | data | stay beside their only writers (`fill_back_screen`/`video_erase`/`background_buffer_bytes`); tests reach the buffer via `super::` |
 //!

@@ -21,8 +21,9 @@
 //! Notable Rust-vs-C differences:
 //! * `handle_player_quit` takes a player index (`usize`) instead of a
 //!   `player_t *` pointer; pointer arithmetic is replaced by array indexing.
-//! * `deh_string` is a no-op inline stub (DeHackEd support is not implemented);
-//!   the C original calls into `deh_main.c`.
+//! * `deh_string` reads the DeHackEd string table (`doom::deh::texttable`),
+//!   identity until a `-deh` patch installs replacements; the C original calls
+//!   into `deh_main.c`.
 //! * The `DEH_printf` diagnostic prints present in `D_CheckNetGame` in C are
 //!   omitted in this port.
 //! * `deh_sha1sum` in `init_connect_data` is left zeroed (the C original called
@@ -84,7 +85,7 @@
 //! | `LoadGameSettings` (d_net.c:108) | `net_glue::load_game_settings` | glue | alias only; boot-time copy of settings into doomstat globals |
 //! | `SaveGameSettings` (d_net.c:139) | `net_glue::save_game_settings` | glue | alias only; boot-time inverse copy; the `lowres_turn = -record && !-longtics` derivation influences demo turn resolution downstream, but the value reaches the sim via g_game's `G_BuildTiccmd`, not here |
 //! | `InitConnectData` (d_net.c:159) | `net_glue::init_connect_data` | glue | alias only; boot-time connect-data population (checksum, Freedoom probe, drone flags) |
-//! | `DEH_String` (deh_main.h stub) | `net_glue::deh_string` | data | alias only; identity stub, `#[inline(always)]`; private pre-move |
+//! | `DEH_String` (deh_main.h stub) | `net_glue::deh_string` | data | alias only; table-backed seam (`doom::deh::texttable`, identity without a patch), `#[inline(always)]`; private pre-move |
 //! | `D_ConnectNetGame` (d_net.c:215) | `net_glue::connect_net_game` | glue | shim + `#[export_name = "D_ConnectNetGame"]` pin (has `#[no_mangle]` pre-move -- wasm export-table member; `d_main.rs:1818` boots through it) |
 //! | `D_CheckNetGame` (d_net.c:240) | `net_glue::check_net_game` | glue | shim + `#[export_name = "D_CheckNetGame"]` pin; `d_main.rs:1901` |
 //! | (data) `netcmds` (static) | module root (this file) | data | name + `#[no_mangle]` kept verbatim; latched per tic by `run_tic`, consumed by `G_Ticker` (`g_game/ticker.rs`) |

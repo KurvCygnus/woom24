@@ -1,24 +1,35 @@
 //! The C-string helpers shared by `display`, `sequencing`, `identify`
-//! and `boot`: the `DEH_String` identity seam (upstream
-//! `FEATURE_DEHACKED` is undefined, so the function returns its
-//! argument unchanged) and the case-insensitive comparison/formatting
-//! wrappers over the libc string functions.
+//! and `boot`: the `DEH_String` seam (upstream `FEATURE_DEHACKED` gated
+//! it; here the string table in `doom::deh::texttable` backs it, identity
+//! until a `-deh` patch installs replacements) and the case-insensitive
+//! comparison/formatting wrappers over the libc string functions.
 
 use std::ffi::c_char;
 
 use crate::doom::crt::{strcasecmp, strncasecmp};
+use crate::doom::deh::texttable;
 
 extern "C" {
     /// Returns the length of the null-terminated C string `s`, excluding the null terminator.
     fn strlen(s: *const c_char) -> usize;
 }
 
-/// Return the string as-is.  In the original C code this could be replaced
-/// by dehacked patches, but since FEATURE_DEHACKED is not defined we
-/// simply return the original pointer.
+/// Return the DeHacked replacement for `s` when the string table holds one
+/// for this exact string; `s` itself otherwise (no table / no entry, which
+/// is the default patch-free boot).  In the original C code this could be
+/// replaced by dehacked patches, but since FEATURE_DEHACKED is not defined
+/// the seam used to return the original pointer; it now reads the runtime
+/// table, whose default state preserves that behavior byte for byte.
 #[inline]
 #[doc(alias = "DEH_String")]
-pub(super) fn deh_string(s: *const c_char) -> *const c_char { s }
+pub(super) fn deh_string(s: *const c_char) -> *const c_char
+{
+    if s.is_null() { return s; }
+    // SAFETY: `s` is non-null here, and every call site in this module
+    // passes a valid NUL-terminated C string (string literals or the
+    // compile-time banner literals; audited across identify/display/boot).
+    unsafe { texttable::lookup(s) }
+}
 
 /// Return `true` if the C string `s` ends with `suffix` (case-insensitive).
 /// Returns `false` for null pointers.

@@ -101,7 +101,7 @@
 //! | `R_PrecacheLevel` | `precache::precache_level` | glue | no-op during demo playback -- pure cache warming, zero frame/state effect on the golden path; the `acp1 == P_MobjThinker` pointer-compare thinker walk moves verbatim; shim + pin |
 //! | `R_Data_Link_Anchor` (house) | `anchor::R_Data_Link_Anchor` | house | anchor EXISTS (unlike `r_sky`) -> name + `#[no_mangle]` carried, body re-pointed at the renamed fns through the root shims |
 //! | `SHORT` / `LONG` (C macros, i_swap) | `column_cache::{le_i16, le_i32}` | data | private -> `pub(super)` (shared with `init`); doc aliases only; p_setup `le_i16` precedent |
-//! | `DEH_String` | `init::deh_string` | glue | identity; private before and after; same house name as `g_game/responder::deh_string` |
+//! | `DEH_String` | `init::deh_string` | glue | table-backed seam (`doom::deh::texttable`); private before and after; same house name as `g_game/responder::deh_string` |
 //! | 20 `#[no_mangle]` statics (`firstflat`..`spritememory`) | `globals` | data | upstream names + `#[no_mangle]` retained; every root path held by the re-export block below (`c_tests/r_data_c.rs` reads seven of them through it; `p_spec` writes the two translation tables) |
 //! | 7 private statics (`textures`..`texturecomposite`) | `column_cache` | data | `pub(super)` beside their readers/writers (`init` fills, `column_cache`/`lookup`/`dtmc` read) |
 //! | `mappatch_t`, `maptexture_t`, `texpatch_t`, `texture_t`, `patch_t`, `post_t`/`column_t`, `spriteframe_t`, `spritedef_t` | `types` | data | carried verbatim; visibility tightened to `pub(super)` -- the old `pub` `patch_t`/`post_t`/`column_t` had zero external consumers; the `v_video`/`r_things` copies stay deliberate mirrors |

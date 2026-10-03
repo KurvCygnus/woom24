@@ -11,7 +11,7 @@
 //!   compile-time layout checks, the `VDOORSPEED` / `VDOORWAIT`
 //!   movement constants, the `vld_*` door-type / `result_*`
 //!   return-value / keycard-index constants, the `PD_*` DeHacked
-//!   message pointers, the `DEH_String` identity shim, and the two
+//!   message pointers, the `DEH_String` table-backed shim, and the two
 //!   `locked_*_message` helpers, plus the layout-pinning and
 //!   message-map tests
 //! - `thinker.rs` -- `T_VerticalDoor`, the per-tic door thinker

@@ -34,7 +34,8 @@
 //! - `sequencing.rs` -- `page_ticker`, `page_drawer`, `advance_demo`,
 //!   `do_advance_demo`, `start_title`
 //! - `bind.rs` -- `bind_variables`
-//! - `compat.rs` -- `deh_string` (identity seam), `ends_with_ci`,
+//! - `compat.rs` -- `deh_string` (table-backed seam, identity without a
+//!   patch), `ends_with_ci`,
 //!   `eq_ci`, `ne_ci_n`, `to_lossy_string`
 //! - `dtmc.rs` -- the extracted demo-synchronization pure core
 //!   (`attract_sequence_count`) and its baseline vectors
@@ -124,7 +125,7 @@
 //! | `D_DoomMain` | `boot::doom_main` | glue | one-shot boot orchestration; the init ORDER (Z_Init -> parm scan -> compat argv latch (F2-M1) -> M_LoadDefaults -> D_FindIWAD -> W_AddFile -> identify -> subsystems -> `-playdemo`/`-timedemo` early returns) is hash-bearing and moved verbatim; shim + pin `D_DoomMain` -- LOAD-BEARING (extern-declared `doomgeneric.rs:189`, called `doomgeneric.rs:285`; the vendored C `vendor/doomgeneric/doomgeneric.c:25` names the same symbol but is not compiled) |
 //! | (private) `D_GrabMouseCallback` | `display::grab_mouse_callback` | glue | address-taken via `doom_loop`'s inner `grab_cb` -> `I_SetGrabMouseCallback`; never linker-resolved -- no pin; alias only |
 //! | (private) `D_Endoom` | `boot::endoom` | glue | `I_AtExit`-registered in `doom_main`; no pin; alias only |
-//! | (private) `DEH_String` | `compat::deh_string` | glue | identity seam (`FEATURE_DEHACKED` undefined); alias `DEH_String` |
+//! | (private) `DEH_String` | `compat::deh_string` | glue | table-backed seam (`doom::deh::texttable`; identity without a patch, the former `FEATURE_DEHACKED`-undefined behavior); alias `DEH_String` |
 //! | (private) `c_str_ends_with` / `c_str_eq` / `c_str_ne_n` / `c_str_to_str` | `compat::ends_with_ci` / `compat::eq_ci` / `compat::ne_ci_n` / `compat::to_lossy_string` | glue | case-insensitive C-string helpers; alias only (private pre-move) |
 //! | (private) `GetGameName` | `identify::get_game_name` | glue | DEH-banner name formatting into the zone heap; alias `GetGameName` |
 //! | (private) `SetMissionForPackName` | `identify::set_mission_for_pack_name` | glue | `-pack` override with `i_error` edge; alias `SetMissionForPackName` |

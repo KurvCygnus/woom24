@@ -15,9 +15,13 @@
 //!   diagnostic type.
 //! - `parser` -- the section parser: signature check, section dispatch,
 //!   per-section key tables, and the line-numbered diagnostics.
+//! - `texttable` -- the runtime string table behind the tree's
+//!   `deh_string()` / `DEH_String()` seams: patches install replacements
+//!   keyed by the built-in literal, and without a table the seams stay
+//!   byte-identical to identity. The F3-A applier is the only writer.
 //!
-//! Nothing here touches engine statics yet; `-deh` integration and the
-//! applier are later tasks of F3-A.
+//! The applier (`apply`, wiring `-deh` into boot) is the remaining task of
+//! F3-A; nothing here touches the engine's other seeded statics yet.
 //!
 //! ## Format authority (section + key tables)
 //!
@@ -52,6 +56,7 @@
 pub mod ir;
 pub mod lexer;
 pub mod parser;
+pub mod texttable;
 
 pub use ir::{DehDiagnostic, DehDocument, DehMutation, DehSeverity};
 pub use lexer::{DehLine, Lexer};

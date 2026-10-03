@@ -128,7 +128,8 @@ pub struct st_binicon_t {
 #[export_name = "STlib_init"]
 pub extern "C" fn init_widget_library() {
     unsafe {
-        // DEH_String("STTMINUS") is identity — just pass the string.
+        // The C original routes "STTMINUS" through DEH_String; this call
+        // site passes the literal directly (same observable without a patch).
         sttminus = W_CacheLumpName(c"STTMINUS".as_ptr(), PU_STATIC) as *mut patch_t;
     }
 }

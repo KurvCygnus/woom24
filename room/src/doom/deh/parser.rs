@@ -33,9 +33,10 @@
 //!   patches are visible without changing what the applier would write.
 //! - A truncated `[TEXT]` run keeps the reference's silent-apply outcome
 //!   (woof/chocolate pad the short read with `0xFF` bytes via
-//!   `DEH_GetChar` -> -1, boom short-reads until `feof`, `d_deh.c:2201`)
-//!   but emits a Warning: additive visibility, never the rejection no
-//!   reference performs.
+//!   `DEH_GetChar` -> -1, boom short-reads until `feof`, `d_deh.c:2201`;
+//!   the landed capture is boom-shaped -- the clean short read) but emits
+//!   a Warning: additive visibility, never the rejection no reference
+//!   performs.
 //! - Index upper bounds (`NUMMOBJTYPES`, `NUMAMMO`, `NUMWEAPONS`,
 //!   `NUMSTATES`) are engine knowledge, validated applier-side; the
 //!   parser rejects only negative indexes, like the reference's shared
@@ -541,7 +542,8 @@ impl<'a> Parser<'a>
         {
             // Every in-tree reference applies the truncated replacement
             // silently (woof/chocolate pad the short read with 0xFF, boom
-            // short-reads until feof): the Warning is data-preserving
+            // short-reads until feof -- ours is boom-shaped, see
+            // `DehText::truncated`): the Warning is data-preserving
             // visibility, matching the malformed-int precedent above.
             self.warn_at(line, "truncated Text section: input ended inside the counted run");
         }
@@ -1231,8 +1233,10 @@ fn atoi(value: &str) -> (i32, bool)
 /// a `0x`/`0X` prefix switches to hex, a leading `0` makes the rest
 /// octal, anything else is decimal. A prefix that runs out of valid
 /// digits just ends the number (`"09"` scans as 0, `"0x"` scans as 0),
-/// exactly like `strtol`; overflow clamps at the `i32` bounds where C is
-/// UB.
+/// exactly like `strtol`; overflow clamps at the `i32` bounds like
+/// `atoi` below -- deterministic where C is UB, and `"-2147483648"`
+/// (defined C on LP64) round-trips to `i32::MIN` exactly because the
+/// sign applies before the single signed clamp.
 fn sscanf_int(token: Option<&str>) -> Option<i32>
 {
     let token = token?;
@@ -1263,6 +1267,9 @@ fn sscanf_int(token: Option<&str>) -> Option<i32>
         return None;
     }
 
+    // The magnitude accumulates saturating and UNCLAMPED; the sign and the
+    // one signed clamp come after, mirroring `atoi` so the INT_MIN edge
+    // lands exactly instead of saturating the magnitude before negation.
     let mut acc: i64 = 0;
     let mut i = digits_start;
 
@@ -1272,14 +1279,15 @@ fn sscanf_int(token: Option<&str>) -> Option<i32>
         {
             Some(digit) =>
             {
-                acc = (acc * i64::from(radix) + i64::from(digit)).clamp(i32::MIN as i64, i32::MAX as i64);
+                acc = acc.saturating_mul(i64::from(radix)).saturating_add(i64::from(digit));
             }
             None => break
         }
         i += 1;
     }
 
-    Some(if negative { -acc } else { acc } as i32)
+    let signed = if negative { -acc } else { acc };
+    Some(signed.clamp(i32::MIN as i64, i32::MAX as i64) as i32)
 }
 
 /// `DEH_ParseAssignment` (`deh_main.c:214-233`): split on the FIRST `=`,
@@ -1786,6 +1794,11 @@ par 1 1 30
         assert_eq!(sscanf_int(Some("")), None);
         // Still a prefix parse: the scan ends at the first non-digit.
         assert_eq!(sscanf_int(Some("34)")), Some(34));
+        // G4: the INT_MIN edge is a signed clamp after magnitude
+        // accumulation, exactly like `atoi` (defined C on LP64).
+        assert_eq!(sscanf_int(Some("-2147483648")), Some(i32::MIN));
+        assert_eq!(sscanf_int(Some("-9999999999")), Some(i32::MIN));
+        assert_eq!(sscanf_int(Some("9999999999")), Some(i32::MAX));
     }
 
     #[test]

@@ -8,6 +8,8 @@
 use std::ffi::c_char;
 use std::os::raw::c_int;
 
+use crate::doom::deh::texttable;
+
 /// Bonus-count increment added to `player.bonuscount` on most pickups,
 /// causing a brief gold screen-flash. Matches `BONUSADD` in `p_inter.c`.
 pub(super) const BONUSADD: c_int = 6;
@@ -258,16 +260,14 @@ pub(super) const GOTSHOTGUN: *mut c_char = c"You got the shotgun!".as_ptr().cast
 pub(super) const GOTSHOTGUN2: *mut c_char = c"You got the super shotgun!".as_ptr().cast_mut();
 
 // ---------------------------------------------------------------------------
-// DEH_String shim — identity when dehacked is disabled.
+// DEH_String shim — the DeHacked string-table read.
 // ---------------------------------------------------------------------------
 
-/// Passes `s` through unchanged.
-///
-/// When DEHacked support is compiled in this function would look up a
-/// patched string replacement. Here it is a no-op identity shim because
-/// `FEATURE_DEHACKED` is not defined.
+/// DeHackEd string-table lookup (`doom::deh::texttable`): an exact hit
+/// returns the installed replacement, everything else -- including the
+/// default patch-free boot -- passes `s` through unchanged.
 #[inline(always)]
-pub(super) unsafe fn DEH_String(s: *mut c_char) -> *mut c_char { s }
+pub(super) unsafe fn DEH_String(s: *mut c_char) -> *mut c_char { texttable::lookup(s.cast_const()).cast_mut() }
 
 #[cfg(test)]
 mod tests

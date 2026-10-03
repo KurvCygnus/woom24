@@ -218,10 +218,13 @@ pub struct DehText
     pub from: String,
     /// The replacement target, `to_len` normalized characters.
     pub to: String,
-    /// True when the input ended inside a run. The short read keeps the
-    /// reference's observable outcome (woof/chocolate pad with `0xFF`
-    /// bytes, boom short-reads until `feof`) -- never a rejection; a
-    /// Warning diagnostic accompanies the mutation.
+    /// True when the input ended inside a run. The capture is the
+    /// boom-shaped clean short read -- read until EOF, NUL-terminated, no
+    /// padding (`d_deh.c:2201`); woof and chocolate instead pad the short
+    /// tail with `0xFF` bytes, which is named but not ours (practically
+    /// equivalent: a replacement containing `0xFF` can never match a real
+    /// game string). Never a rejection; a Warning diagnostic accompanies
+    /// the mutation.
     pub truncated: bool
 }
 

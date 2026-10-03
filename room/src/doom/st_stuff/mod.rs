@@ -9,8 +9,8 @@
 //! Notable Rust-vs-C differences:
 //! - Cheat-sequence tables are built at compile time with `const fn` helpers
 //!   instead of being initialised by `ST_Start`.
-//! - `DEH_String` is an identity shim; Dehacked string replacement is not yet
-//!   wired up.
+//! - `DEH_String` reads the Dehacked string table (`doom::deh::texttable`),
+//!   identity until a `-deh` patch installs replacements.
 //! - `logical_gamemission` is duplicated here (it also lives in `st_stuff.c`
 //!   as a macro) to keep the file self-contained.
 //!
@@ -116,6 +116,7 @@ use std::ffi::c_int;
 use std::ptr;
 
 use crate::doom::d_player::{PlayerT, NUMAMMO, NUMCARDS, NUMWEAPONS};
+use crate::doom::deh::texttable;
 use crate::doom::st_lib::{st_binicon_t, st_multicon_t, st_number_t, st_percent_t};
 use crate::doom::v_video::patch_t;
 
@@ -129,20 +130,20 @@ pub mod lifecycle;
 pub mod palette;
 pub mod ticker;
 
-/// Pass-through shim for Dehacked string replacement.
-///
-/// In the C codebase, `DEH_String` may substitute a string that was patched by
-/// a `.deh` file. This port does not yet support Dehacked, so the function
-/// returns its argument unchanged.
+/// DeHackEd string-table lookup: in the C codebase, `DEH_String` may
+/// substitute a string that was patched by a `.deh` file. This port reads
+/// `doom::deh::texttable` -- an exact hit returns the installed
+/// replacement, everything else (including the default patch-free boot)
+/// returns the argument unchanged.
 ///
 /// # Safety
 ///
-/// Caller must ensure `s` is either null or a valid C-string pointer; this
-/// implementation does not dereference it and simply returns the pointer
-/// unchanged.
+/// Caller must ensure `s` is either null or a valid NUL-terminated C-string
+/// pointer (dereferenced only when a patch table is installed; a returned
+/// replacement stays valid for the process lifetime).
 #[inline(always)]
 pub(super) unsafe fn DEH_String(s: *mut std::ffi::c_char) -> *mut std::ffi::c_char {
-    s
+    texttable::lookup(s.cast_const()).cast_mut()
 }
 
 /// Return the canonical game mission, collapsing Chex Quest and HacX aliases.

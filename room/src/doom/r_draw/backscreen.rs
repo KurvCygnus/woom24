@@ -8,6 +8,7 @@ use std::ptr;
 
 use crate::doom::c_ffi::SBARHEIGHT;
 use crate::doom::d_mode::commercial;
+use crate::doom::deh::texttable;
 use crate::doom::doomstat::gamemode;
 use crate::doom::i_video::{SCREENHEIGHT, SCREENWIDTH};
 use crate::doom::v_video::{patch_t, V_DrawPatch, V_MarkRect, V_RestoreBuffer, V_UseBuffer};
@@ -87,20 +88,18 @@ pub extern "C" fn init_buffer(width: c_int, height: c_int) {
 }
 
 // ---------------------------------------------------------------------------
-// DEH_String shim — identity in this build
+// DEH_String shim — the DeHacked string-table read
 // ---------------------------------------------------------------------------
 
-/// Identity shim for the DeHackEd string-replacement function.
-///
-/// In the original C codebase `DEH_String` allows patch files to substitute string constants
-/// at runtime. This Rust build does not support DeHackEd patches, so the function simply
-/// returns its argument unchanged.
+/// Reads `s` from the DeHacked string table (`doom::deh::texttable`): an
+/// exact hit returns the installed replacement, everything else -- including
+/// the default patch-free boot -- returns the argument unchanged.
 ///
 /// # Safety
 /// `s` must be a valid, non-null pointer to a NUL-terminated C string for the duration of
 /// any downstream C FFI call that receives the returned pointer.
 #[doc(alias = "DEH_String")]
-unsafe fn deh_string(s: *const c_char) -> *const c_char { s }
+unsafe fn deh_string(s: *const c_char) -> *const c_char { texttable::lookup(s) }
 
 /// Fills the background buffer with a tiled flat texture and draws the beveled viewport border.
 ///

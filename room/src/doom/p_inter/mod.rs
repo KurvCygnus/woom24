@@ -10,7 +10,7 @@
 //! - `consts.rs` -- the numeric constants (`BONUSADD`, skill/power/
 //!   weapon/ammo/card indices, power durations), the `GOT*` pickup
 //!   message pointers, the `DEH_DEFAULT_*` fallbacks, and the
-//!   `DEH_String` identity shim
+//!   `DEH_String` table-backed shim
 //! - `state.rs` -- the `maxammo` / `clipammo` ammo tables and the
 //!   seven runtime `deh_*` statics (all `#[no_mangle]`), plus their
 //!   default-value tests

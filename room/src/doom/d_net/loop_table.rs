@@ -28,7 +28,8 @@ use super::protocol_types::LoopInterfaceT;
 /// demo via `G_CheckDemoStatus`.
 ///
 /// The message template [`EXIT_MSG`] is DeHackEd-patchable in the original C
-/// via `DEH_String`; the Rust `deh_string` stub is a no-op, so the message is
+/// via `DEH_String`; the Rust `deh_string` reads the DeHacked string table,
+/// which stays empty without a `-deh` patch, so the message is
 /// always the default string. The player number is encoded by incrementing
 /// `exitmsg[7]` (the `'1'` digit in `"Player 1 left the game"`).
 ///

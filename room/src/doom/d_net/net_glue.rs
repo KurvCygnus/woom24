@@ -1,7 +1,7 @@
 //! Boot-time settings exchange: `init_connect_data`,
 //! `save_game_settings`, `load_game_settings`, the
 //! `connect_net_game` / `check_net_game` boot entry points, the
-//! `deh_string` no-op stub, and the `EXIT_MSG` message template.
+//! `deh_string` table-backed seam, and the `EXIT_MSG` message template.
 //!
 //! Split out of pre-graduation `d_net.rs` (F10 wave C2); the bodies
 //! moved verbatim (Allman reformat only) -- see the module root for the
@@ -11,6 +11,7 @@ use std::ffi::c_char;
 use std::os::raw::c_int;
 
 use crate::doom::d_player::{consoleplayer, MAXPLAYERS};
+use crate::doom::deh::texttable;
 
 use super::{
     autostart, deathmatch, fastparm, gamemode, gamemission, gameversion, lowres_turn,
@@ -148,15 +149,17 @@ unsafe fn init_connect_data(connect_data: *mut NetConnectDataT)
 /// `"Player 1 left the game"` passed to `DEH_String` in `d_net.c`.
 pub(super) static EXIT_MSG: [u8; 23] = *b"Player 1 left the game\0";
 
-/// No-op DeHackEd string lookup stub.
+/// DeHackEd string lookup over the runtime string table.
 ///
 /// In the original engine `DEH_String` looked up a string in the DeHackEd
 /// patch database and returned the replacement if one was loaded. This port
-/// does not implement DeHackEd, so the input pointer is returned unchanged.
+/// reads `doom::deh::texttable`: an exact hit returns the installed
+/// replacement, everything else (including the default patch-free boot)
+/// returns the input pointer unchanged.
 /// Corresponds to `DEH_String` from `deh_main.h`.
 #[doc(alias = "DEH_String")]
 #[inline(always)]
-pub(super) unsafe fn deh_string(s: *const c_char) -> *const c_char { s }
+pub(super) unsafe fn deh_string(s: *const c_char) -> *const c_char { texttable::lookup(s) }
 
 /// Initialise the network connection and determine whether a net game is active.
 ///

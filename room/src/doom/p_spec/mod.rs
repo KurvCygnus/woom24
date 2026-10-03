@@ -13,7 +13,7 @@
 //!   `plat_*` / `stair_*` movement-type codes, and `pw_ironfeet`
 //! - `anims.rs` -- the animation data home (`anim_t`/`animdef_t`
 //!   layout-pinned types, the `ANIMDEFS` table, the `anims`/`lastanim`
-//!   statics), the identity `deh_string` hook, and `init_pic_anims`
+//!   statics), the `deh_string` table-backed hook, and `init_pic_anims`
 //! - `geometry.rs` -- the pure map-query family: `get_side`,
 //!   `get_sector`, `two_sided`, `get_next_sector`,
 //!   `lowest_floor_surrounding`, `highest_floor_surrounding`,
@@ -101,7 +101,7 @@
 //! | `P_SpawnSpecials` | `spawn::spawn_specials` | glue | map-load marshalling: deathmatch timer init, sector-special thinker sweep (order demo-relevant but not separable), special-48 registry, registry clears; shim + pin; upstream `p_spec.c:1374` |
 //! | `P_Spec_Link_Anchor` | `anchor::spec_link_anchor` | glue | keep-alive anchor taking all 18 addresses; zero callers in this port (absent from the `doomgeneric.rs` anchor list) -- kept dead-but-exported for symbol-set stability, retire with the freeze zone; shim + pin |
 //! | `DonutOverrun` (private `unsafe fn`) | `donut::donut_overrun` | glue | entry-3 core: first-call `-donut` parse + cached (0, 0x16) Win98 defaults; never a C symbol -- doc alias only (spechit_overrun precedent); upstream `p_spec.c:1178` |
-//! | `DEH_String` (private inline) | `anims::deh_string` | glue | identity shim for the chocolate Dehacked hook; never a C symbol -- doc alias only |
+//! | `DEH_String` (private inline) | `anims::deh_string` | glue | table-backed shim (`doom::deh::texttable`) for the chocolate Dehacked hook; never a C symbol -- doc alias only |
 //! | -- (new extraction; no named C counterpart) | `dtmc::anim_frame_pic` | dtmc (extracted) | the `base + ((leveltime / speed + i) % numpics)` phase formula from `P_UpdateSpecials`; integer division/modulo order load-bearing; baseline vectors landed pre-move (commit `3841018`) |
 //! | `anims` / `lastanim` (`#[no_mangle]` statics) | `anims` | data | upstream names + `#[no_mangle]` retained; no module-root path consumers, so no path-stability re-export (data-tier renaming comes with freeze-zone retirement) |
 //! | `numlinespecials` / `linespeciallist` / `levelTimer` / `levelTimeCount` (`#[no_mangle]` statics) | `ticker` | data | upstream names + `#[no_mangle]` retained; `levelTimer`/`levelTimeCount` written by `spawn`, read by `ticker` (one data home); no root path consumers |
