@@ -31,7 +31,7 @@
 //!
 //! | Section | Header form | Keys (reference) |
 //! |---|---|---|
-//! | Thing | `Thing <n> (name)`, 1-based in file | 23 vanilla keys + `Bits`/`Respawn frame` -- woof `deh_thing.c:109-175`, boom `d_deh.c:956-983`; index offset `deh_thing.c:233-234` |
+//! | Thing | `Thing <n> (name)`, 1-based in file | 21 vanilla keys + `Bits`/`Respawn frame` (23 total) -- woof `deh_thing.c:109-175`, boom `d_deh.c:956-983`; index offset `deh_thing.c:233-234` |
 //! | Frame | `Frame <n>` | `Sprite number`, `Sprite subnumber`, `Duration`, `Next frame`, `Codep frame`, `Unknown 1`, `Unknown 2` -- woof `deh_frame.c:72-95`, boom `d_deh.c:1038-1048` |
 //! | Pointer | `Pointer <n> (Frame <m>)` | `Codep frame` -- woof `deh_pointer.c:29-91` |
 //! | Sound | `Sound <n>` | `Zero/One`, `Value` (+ woof `Link`); `Offset`, `Zero 1..4`, `Neg. One 1..2` unsupported -- woof `deh_sound.c:37-49`, boom `d_deh.c:1059-1070` |

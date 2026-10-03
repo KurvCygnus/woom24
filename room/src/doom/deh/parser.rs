@@ -31,6 +31,11 @@
 //! - Integer values keep the reference's `atoi` tolerance (prefix parse,
 //!   0 on garbage) but a malformed value ALSO emits a Warning, so bad
 //!   patches are visible without changing what the applier would write.
+//! - A truncated `[TEXT]` run keeps the reference's silent-apply outcome
+//!   (woof/chocolate pad the short read with `0xFF` bytes via
+//!   `DEH_GetChar` -> -1, boom short-reads until `feof`, `d_deh.c:2201`)
+//!   but emits a Warning: additive visibility, never the rejection no
+//!   reference performs.
 //! - Index upper bounds (`NUMMOBJTYPES`, `NUMAMMO`, `NUMWEAPONS`,
 //!   `NUMSTATES`) are engine knowledge, validated applier-side; the
 //!   parser rejects only negative indexes, like the reference's shared
@@ -46,14 +51,14 @@ use super::ir::{
     DehAmmo, DehBexCodepointers, DehBexInclude, DehBexPars, DehBexStrings, DehCheat,
     DehCodepointerEntry, DehDiagnostic, DehDocument, DehField, DehFrame, DehHeader, DehMisc,
     DehMutation, DehParEntry, DehPointer, DehRawLine, DehSeverity, DehSound, DehStringEntry,
-    DehText, DehThing, DehUnknown, DehVersion, DehWeapon,
+    DehText, DehThing, DehUnknown, DehVersion, DehWeapon
 };
 use super::lexer::{DehLine, Lexer};
 
 /// The accepted patch signatures (`deh_main.c:40-45`).
 const SIGNATURES: [(&str, DehVersion); 2] = [
     ("Patch File for DeHackEd v2.3", DehVersion::V23),
-    ("Patch File for DeHackEd v3.0", DehVersion::V30),
+    ("Patch File for DeHackEd v3.0", DehVersion::V30)
 ];
 
 /// Cheat sequence capacity (`MAX_CHEAT_LEN`, woof `m_cheat.h:51`). The
@@ -89,14 +94,14 @@ enum Current
     /// like the reference's `tag == -1` / no-op line parsers.
     Swallow,
     /// Raw capture for an unknown (or known-unsupported) section.
-    Raw(DehUnknown),
+    Raw(DehUnknown)
 }
 
 struct Parser<'a>
 {
     lexer: Lexer<'a>,
     document: DehDocument,
-    current: Option<Current>,
+    current: Option<Current>
 }
 
 impl<'a> Parser<'a>
@@ -108,9 +113,9 @@ impl<'a> Parser<'a>
             document: DehDocument {
                 source: source.to_string(),
                 mutations: Vec::new(),
-                diagnostics: Vec::new(),
+                diagnostics: Vec::new()
             },
-            current: None,
+            current: None
         }
     }
 
@@ -175,7 +180,7 @@ impl<'a> Parser<'a>
             Some(Current::Strings(m)) => Some(DehMutation::BexStrings(m)),
             Some(Current::Pars(m)) => Some(DehMutation::BexPars(m)),
             Some(Current::Swallow) => None,
-            Some(Current::Raw(m)) => Some(DehMutation::Unknown(m)),
+            Some(Current::Raw(m)) => Some(DehMutation::Unknown(m))
         };
 
         if let Some(m) = mutation
@@ -196,8 +201,9 @@ impl<'a> Parser<'a>
             {
                 u.body.push(DehRawLine {
                     number: line.number,
-                    text: text.to_string(),
-                });
+                    text: text.to_string()
+                }
+                );
                 self.current = Some(Current::Raw(u));
             }
             Some(Current::Ammo(mut m)) =>
@@ -271,22 +277,28 @@ impl<'a> Parser<'a>
             {
                 self.current = Some(Current::Codepointers(DehBexCodepointers {
                     line: line.number,
-                    entries: Vec::new(),
-                }));
+                    entries: Vec::new()
+                }
+                )
+                );
             }
             "[strings]" =>
             {
                 self.current = Some(Current::Strings(DehBexStrings {
                     line: line.number,
-                    entries: Vec::new(),
-                }));
+                    entries: Vec::new()
+                }
+                )
+                );
             }
             "[pars]" =>
             {
                 self.current = Some(Current::Pars(DehBexPars {
                     line: line.number,
-                    entries: Vec::new(),
-                }));
+                    entries: Vec::new()
+                }
+                )
+                );
             }
             "include" => self.start_include(line, text),
             "thing" => self.start_thing(line, text),
@@ -301,8 +313,10 @@ impl<'a> Parser<'a>
                 // (deh_cheat.c:43-46); "Cheat 0" is convention.
                 self.current = Some(Current::Cheat(DehCheat {
                     line: line.number,
-                    sequences: Vec::new(),
-                }));
+                    sequences: Vec::new()
+                }
+                )
+                );
             }
             "misc" =>
             {
@@ -324,8 +338,10 @@ impl<'a> Parser<'a>
                     idkfa_armor_class: None,
                     bfg_cells_per_shot: None,
                     monsters_infight: None,
-                    unknown_keys: Vec::new(),
-                }));
+                    unknown_keys: Vec::new()
+                }
+                )
+                );
             }
             "text" => self.start_text(line, text),
             "sprite" =>
@@ -336,8 +352,10 @@ impl<'a> Parser<'a>
                 self.current = Some(Current::Raw(DehUnknown {
                     line: line.number,
                     name: token,
-                    body: Vec::new(),
-                }));
+                    body: Vec::new()
+                }
+                )
+                );
             }
             _ =>
             {
@@ -345,8 +363,10 @@ impl<'a> Parser<'a>
                 self.current = Some(Current::Raw(DehUnknown {
                     line: line.number,
                     name: token,
-                    body: Vec::new(),
-                }));
+                    body: Vec::new()
+                }
+                )
+                );
             }
         }
     }
@@ -380,8 +400,10 @@ impl<'a> Parser<'a>
             action_sound: None,
             bits: None,
             respawn_frame: None,
-            unknown_keys: Vec::new(),
-        }));
+            unknown_keys: Vec::new()
+        }
+        )
+        );
     }
 
     fn start_frame(&mut self, line: &DehLine, text: &str)
@@ -397,8 +419,10 @@ impl<'a> Parser<'a>
             codep_frame: None,
             unknown1: None,
             unknown2: None,
-            unknown_keys: Vec::new(),
-        }));
+            unknown_keys: Vec::new()
+        }
+        )
+        );
     }
 
     fn start_pointer(&mut self, line: &DehLine, text: &str)
@@ -422,8 +446,10 @@ impl<'a> Parser<'a>
                     index: ordinal as u32,
                     frame: frame as u32,
                     codep_frame: None,
-                    unknown_keys: Vec::new(),
-                }));
+                    unknown_keys: Vec::new()
+                }
+                )
+                );
             }
             (_, _, Some(frame)) =>
             {
@@ -447,8 +473,10 @@ impl<'a> Parser<'a>
             zero_one: None,
             value: None,
             link: None,
-            unknown_keys: Vec::new(),
-        }));
+            unknown_keys: Vec::new()
+        }
+        )
+        );
     }
 
     fn start_ammo(&mut self, line: &DehLine, text: &str)
@@ -459,8 +487,10 @@ impl<'a> Parser<'a>
             index: index as u32,
             max_ammo: None,
             per_ammo: None,
-            unknown_keys: Vec::new(),
-        }));
+            unknown_keys: Vec::new()
+        }
+        )
+        );
     }
 
     fn start_weapon(&mut self, line: &DehLine, text: &str)
@@ -475,8 +505,10 @@ impl<'a> Parser<'a>
             bobbing_frame: None,
             shooting_frame: None,
             firing_frame: None,
-            unknown_keys: Vec::new(),
-        }));
+            unknown_keys: Vec::new()
+        }
+        )
+        );
     }
 
     fn start_text(&mut self, line: &DehLine, text: &str)
@@ -507,7 +539,11 @@ impl<'a> Parser<'a>
 
         if truncated
         {
-            self.error_at(line, "truncated Text section: input ended inside the counted run");
+            // Every in-tree reference applies the truncated replacement
+            // silently (woof/chocolate pad the short read with 0xFF, boom
+            // short-reads until feof): the Warning is data-preserving
+            // visibility, matching the malformed-int precedent above.
+            self.warn_at(line, "truncated Text section: input ended inside the counted run");
         }
 
         self.document.mutations.push(DehMutation::Text(DehText {
@@ -516,8 +552,10 @@ impl<'a> Parser<'a>
             to_len,
             from,
             to,
-            truncated,
-        }));
+            truncated
+        }
+        )
+        );
 
         // The reference establishes a no-op section whose line parser
         // ignores everything until the next blank line
@@ -536,20 +574,22 @@ impl<'a> Parser<'a>
             // (deh_bex_includes.c:48-52); the section name itself matched
             // case-insensitively in start_section.
             Some(rest) => (true, rest.trim_start_matches(is_c_space_char)),
-            None => (false, rest),
+            None => (false, rest)
         };
 
         match rest.split_whitespace().next()
         {
             Some(file) =>
             {
-                self.document
-                    .mutations
-                    .push(DehMutation::BexInclude(DehBexInclude {
+                self.document.
+                    mutations.
+                    push(DehMutation::BexInclude(DehBexInclude {
                         line: line.number,
                         notext,
-                        file: file.to_string(),
-                    }));
+                        file: file.to_string()
+                    }
+                    )
+                    );
             }
             None =>
             {
@@ -959,8 +999,9 @@ impl<'a> Parser<'a>
             m.unknown_keys.push(DehField {
                 line: line.number,
                 key: key.to_string(),
-                value: value.to_string(),
-            });
+                value: value.to_string()
+            }
+            );
         }
         else
         {
@@ -1005,8 +1046,9 @@ impl<'a> Parser<'a>
         m.entries.push(DehCodepointerEntry {
             line: line.number,
             frame,
-            mnemonic: mnemonic.to_string(),
-        });
+            mnemonic: mnemonic.to_string()
+        }
+        );
     }
 
     /// `[STRINGS]` body (`deh_bex_strings.c:557-582`); key validity is
@@ -1023,8 +1065,9 @@ impl<'a> Parser<'a>
         m.entries.push(DehStringEntry {
             line: line.number,
             key: key.to_string(),
-            value: value.to_string(),
-        });
+            value: value.to_string()
+        }
+        );
     }
 
     /// `[PARS]` body (`deh_bex_partimes.c:57-94`): `par E M T` or
@@ -1051,7 +1094,7 @@ impl<'a> Parser<'a>
             match sscanf_int(Some(token))
             {
                 Some(value) => ints.push(value),
-                None => break,
+                None => break
             }
         }
 
@@ -1063,8 +1106,9 @@ impl<'a> Parser<'a>
                     line: line.number,
                     episode: Some(*episode),
                     map: *map,
-                    partime: *partime,
-                });
+                    partime: *partime
+                }
+                );
             }
             [map, partime, ..] =>
             {
@@ -1072,8 +1116,9 @@ impl<'a> Parser<'a>
                     line: line.number,
                     episode: None,
                     map: *map,
-                    partime: *partime,
-                });
+                    partime: *partime
+                }
+                );
             }
             _ =>
             {
@@ -1105,8 +1150,9 @@ impl<'a> Parser<'a>
         sink.push(DehField {
             line: line.number,
             key: key.to_string(),
-            value: value.to_string(),
-        });
+            value: value.to_string()
+        }
+        );
     }
 
     fn warn_at(&mut self, line: &DehLine, message: &str)
@@ -1125,8 +1171,9 @@ impl<'a> Parser<'a>
             severity,
             line,
             column,
-            message: message.to_string(),
-        });
+            message: message.to_string()
+        }
+        );
     }
 }
 
@@ -1135,13 +1182,13 @@ impl<'a> Parser<'a>
 /// through to normal processing.
 fn signature_header(line: &DehLine) -> Option<DehHeader>
 {
-    SIGNATURES
-        .iter()
-        .find(|(signature, _)| line.text.eq_ignore_ascii_case(signature))
-        .map(|(signature, version)| DehHeader {
+    SIGNATURES.
+        iter().
+        find(|(signature, _)| line.text.eq_ignore_ascii_case(signature)).
+        map(|(signature, version)| DehHeader {
             line: line.number,
             signature: signature.to_string(),
-            version: Some(*version),
+            version: Some(*version)
         })
 }
 
@@ -1149,6 +1196,12 @@ fn signature_header(line: &DehLine) -> Option<DehHeader>
 /// Returns the value plus whether the entire string was a well-formed
 /// integer, so callers keep the vanilla-tolerant value while still
 /// reporting malformed input.
+///
+/// Overflow behavior: C `atoi` is UB past `INT_MAX`/`INT_MIN`
+/// (unreproducible by design), so the accumulation saturates and the
+/// SIGNED value clamps at the `i32` bounds -- `"-2147483648"` therefore
+/// round-trips to `i32::MIN` exactly instead of saturating the magnitude
+/// before negation.
 fn atoi(value: &str) -> (i32, bool)
 {
     let bytes = value.as_bytes();
@@ -1158,7 +1211,7 @@ fn atoi(value: &str) -> (i32, bool)
 
     while i < bytes.len() && bytes[i].is_ascii_digit()
     {
-        acc = (acc * 10 + i64::from(bytes[i] - b'0')).clamp(i32::MIN as i64, i32::MAX as i64);
+        acc = acc.saturating_mul(10).saturating_add(i64::from(bytes[i] - b'0'));
         i += 1;
     }
 
@@ -1167,28 +1220,66 @@ fn atoi(value: &str) -> (i32, bool)
         return (0, false);
     }
 
-    let value = if bytes.first() == Some(&b'-') { -acc } else { acc };
-    (value as i32, i == bytes.len())
+    let signed = if bytes.first() == Some(&b'-') { -acc } else { acc };
+    (signed.clamp(i32::MIN as i64, i32::MAX as i64) as i32, i == bytes.len())
 }
 
 /// `sscanf` `%i` over one whitespace token: `Some` when the token STARTS
-/// with an optionally-signed decimal number (the prefix is taken, as in
-/// `sscanf("34)")` -> 34); `None` when it does not, which the reference
-/// treats as a failed scan.
+/// with an optionally-signed number, `None` when it does not (a failed
+/// scan for the reference). The value is a prefix parse
+/// (`sscanf("34)")` -> 34) in C `%i` base detection -- `strtol` base 0:
+/// a `0x`/`0X` prefix switches to hex, a leading `0` makes the rest
+/// octal, anything else is decimal. A prefix that runs out of valid
+/// digits just ends the number (`"09"` scans as 0, `"0x"` scans as 0),
+/// exactly like `strtol`; overflow clamps at the `i32` bounds where C is
+/// UB.
 fn sscanf_int(token: Option<&str>) -> Option<i32>
 {
     let token = token?;
     let bytes = token.as_bytes();
-    let first_digit = usize::from(matches!(bytes.first(), Some(b'+') | Some(b'-')));
+    let sign_len = usize::from(matches!(bytes.first(), Some(b'+') | Some(b'-')));
+    let negative = bytes.first() == Some(&b'-');
 
-    if first_digit < bytes.len() && bytes[first_digit].is_ascii_digit()
+    let (radix, digits_start) = if bytes.len() > sign_len && bytes[sign_len] == b'0'
     {
-        Some(atoi(token).0)
+        if bytes.len() > sign_len + 2
+            && (bytes[sign_len + 1] | 0x20) == b'x'
+            && bytes[sign_len + 2].is_ascii_hexdigit()
+        {
+            (16, sign_len + 2)
+        }
+        else
+        {
+            (8, sign_len)
+        }
     }
     else
     {
-        None
+        (10, sign_len)
+    };
+
+    if digits_start >= bytes.len() || !bytes[digits_start].is_ascii_digit()
+    {
+        return None;
     }
+
+    let mut acc: i64 = 0;
+    let mut i = digits_start;
+
+    while i < bytes.len()
+    {
+        match (bytes[i] as char).to_digit(radix)
+        {
+            Some(digit) =>
+            {
+                acc = (acc * i64::from(radix) + i64::from(digit)).clamp(i32::MIN as i64, i32::MAX as i64);
+            }
+            None => break
+        }
+        i += 1;
+    }
+
+    Some(if negative { -acc } else { acc } as i32)
 }
 
 /// `DEH_ParseAssignment` (`deh_main.c:214-233`): split on the FIRST `=`,
@@ -1212,7 +1303,7 @@ mod tests
     use super::parse_document;
     use crate::doom::deh::ir::{
         DehCodepointerEntry, DehField, DehMutation, DehParEntry, DehSeverity, DehStringEntry,
-        DehVersion,
+        DehVersion
     };
 
     fn parse(src: &str) -> crate::doom::deh::ir::DehDocument
@@ -1220,11 +1311,18 @@ mod tests
         parse_document("test.deh", src.as_bytes())
     }
 
-    /// Authentic vanilla-shaped patch: the signature header plus one of
-    /// every classic section, in the layout DEHACKED-style editors emit.
+    /// Authentic vanilla-shaped patch: the DEHACKED v3.0 preamble
+    /// (signature, editor comment, the `Doom version`/`Patch format`
+    /// key-value lines every `DEHACKED.EXE`-emitted patch carries) plus
+    /// one of every classic section, in the layout DeHackEd-style editors
+    /// emit.
     const FIXTURE: &str = "\
 Patch File for DeHackEd v3.0
-# Generated by a DeHackEd-compatible editor
+
+# Note: use the pound sign ('#') to start comment lines.
+
+Doom version = 1.9
+Patch format = 6
 
 Thing 1 (Zombie Man)
 ID # = 3004
@@ -1288,7 +1386,7 @@ par 1 1 30
     {
         let doc = parse(FIXTURE);
         assert!(doc.is_ok(), "diagnostics: {:?}", doc.diagnostics);
-        assert_eq!(doc.mutations.len(), 13);
+        assert_eq!(doc.mutations.len(), 14);
 
         let mut it = doc.mutations.iter();
 
@@ -1299,14 +1397,32 @@ par 1 1 30
                 assert_eq!(h.line, 1);
                 assert_eq!(h.version, Some(DehVersion::V30));
             }
-            other => panic!("expected header, got {other:?}"),
+            other => panic!("expected header, got {other:?}")
+        }
+
+        // The DEHACKED-3.0 preamble lines are consumed before the first
+        // section: woof silently drops them when no section matches and
+        // no BEX retry applies (deh_main.c:352-361, the `DEH_Debug` is
+        // commented out) -- the raw capture here is the documented
+        // lossless superset of that skip.
+        match it.next().unwrap()
+        {
+            DehMutation::Unknown(u) =>
+            {
+                assert_eq!(u.line, 5);
+                assert_eq!(u.name, "Doom");
+                assert_eq!(u.body.len(), 1);
+                assert_eq!(u.body[0].number, 6);
+                assert_eq!(u.body[0].text, "Patch format = 6");
+            }
+            other => panic!("expected preamble capture, got {other:?}")
         }
 
         match it.next().unwrap()
         {
             DehMutation::Thing(t) =>
             {
-                assert_eq!(t.line, 4);
+                assert_eq!(t.line, 8);
                 assert_eq!(t.index, 1);
                 assert_eq!(t.id, Some(3004));
                 assert_eq!(t.initial_frame, Some(1527));
@@ -1314,14 +1430,14 @@ par 1 1 30
                 assert_eq!(t.reaction_time, Some(8));
                 assert!(t.unknown_keys.is_empty());
             }
-            other => panic!("expected thing, got {other:?}"),
+            other => panic!("expected thing, got {other:?}")
         }
 
         match it.next().unwrap()
         {
             DehMutation::Frame(f) =>
             {
-                assert_eq!(f.line, 10);
+                assert_eq!(f.line, 14);
                 assert_eq!(f.index, 34);
                 assert_eq!(f.sprite_number, Some(6));
                 assert_eq!(f.sprite_subnumber, Some(329));
@@ -1330,50 +1446,50 @@ par 1 1 30
                 assert_eq!(f.unknown1, Some(0));
                 assert_eq!(f.unknown2, Some(0));
             }
-            other => panic!("expected frame, got {other:?}"),
+            other => panic!("expected frame, got {other:?}")
         }
 
         match it.next().unwrap()
         {
             DehMutation::Pointer(p) =>
             {
-                assert_eq!(p.line, 18);
+                assert_eq!(p.line, 22);
                 assert_eq!(p.index, 0);
                 assert_eq!(p.frame, 34);
                 assert_eq!(p.codep_frame, Some(1));
             }
-            other => panic!("expected pointer, got {other:?}"),
+            other => panic!("expected pointer, got {other:?}")
         }
 
         match it.next().unwrap()
         {
             DehMutation::Sound(s) =>
             {
-                assert_eq!(s.line, 21);
+                assert_eq!(s.line, 25);
                 assert_eq!(s.index, 0);
                 assert_eq!(s.zero_one, Some(1));
                 assert_eq!(s.value, Some(20));
             }
-            other => panic!("expected sound, got {other:?}"),
+            other => panic!("expected sound, got {other:?}")
         }
 
         match it.next().unwrap()
         {
             DehMutation::Ammo(a) =>
             {
-                assert_eq!(a.line, 25);
+                assert_eq!(a.line, 29);
                 assert_eq!(a.index, 0);
                 assert_eq!(a.max_ammo, Some(200));
                 assert_eq!(a.per_ammo, Some(10));
             }
-            other => panic!("expected ammo, got {other:?}"),
+            other => panic!("expected ammo, got {other:?}")
         }
 
         match it.next().unwrap()
         {
             DehMutation::Weapon(w) =>
             {
-                assert_eq!(w.line, 29);
+                assert_eq!(w.line, 33);
                 assert_eq!(w.index, 2);
                 assert_eq!(w.ammo_type, Some(3));
                 assert_eq!(w.deselect_frame, Some(13));
@@ -1382,44 +1498,44 @@ par 1 1 30
                 assert_eq!(w.shooting_frame, Some(14));
                 assert_eq!(w.firing_frame, Some(15));
             }
-            other => panic!("expected weapon, got {other:?}"),
+            other => panic!("expected weapon, got {other:?}")
         }
 
         match it.next().unwrap()
         {
             DehMutation::Cheat(c) =>
             {
-                assert_eq!(c.line, 37);
+                assert_eq!(c.line, 41);
                 assert_eq!(
                     c.sequences,
                     vec![
                         ("God mode".to_string(), "cramorbocilitis".to_string()),
-                        ("No Clipping 1".to_string(), "suehopgood".to_string()),
+                        ("No Clipping 1".to_string(), "suehopgood".to_string())
                     ]
                 );
             }
-            other => panic!("expected cheat, got {other:?}"),
+            other => panic!("expected cheat, got {other:?}")
         }
 
         match it.next().unwrap()
         {
             DehMutation::Misc(m) =>
             {
-                assert_eq!(m.line, 41);
+                assert_eq!(m.line, 45);
                 assert_eq!(m.initial_health, Some(150));
                 assert_eq!(m.max_soulsphere, Some(200));
                 assert_eq!(m.bfg_cells_per_shot, Some(40));
                 // The raw 202/221 value; decoding is applier-side.
                 assert_eq!(m.monsters_infight, Some(221));
             }
-            other => panic!("expected misc, got {other:?}"),
+            other => panic!("expected misc, got {other:?}")
         }
 
         match it.next().unwrap()
         {
             DehMutation::Text(t) =>
             {
-                assert_eq!(t.line, 47);
+                assert_eq!(t.line, 51);
                 assert_eq!(t.from_len, 7);
                 assert_eq!(t.to_len, 8);
                 // Counted-run semantics: the from run includes its
@@ -1428,91 +1544,146 @@ par 1 1 30
                 assert_eq!(t.to, "Shambler");
                 assert!(!t.truncated);
             }
-            other => panic!("expected text, got {other:?}"),
+            other => panic!("expected text, got {other:?}")
         }
 
         match it.next().unwrap()
         {
             DehMutation::BexCodepointers(c) =>
             {
-                assert_eq!(c.line, 51);
+                assert_eq!(c.line, 55);
                 assert_eq!(
                     c.entries,
                     vec![DehCodepointerEntry {
-                        line: 52,
+                        line: 56,
                         frame: 34,
-                        mnemonic: "FirePistol".to_string(),
-                    }]
+                        mnemonic: "FirePistol".to_string()
+                    }
+                    ]
                 );
             }
-            other => panic!("expected codepointers, got {other:?}"),
+            other => panic!("expected codepointers, got {other:?}")
         }
 
         match it.next().unwrap()
         {
             DehMutation::BexStrings(s) =>
             {
-                assert_eq!(s.line, 54);
+                assert_eq!(s.line, 58);
                 assert_eq!(
                     s.entries,
                     vec![DehStringEntry {
-                        line: 55,
+                        line: 59,
                         key: "HUSTR_E1M1".to_string(),
-                        value: "Hangar".to_string(),
-                    }]
+                        value: "Hangar".to_string()
+                    }
+                    ]
                 );
             }
-            other => panic!("expected strings, got {other:?}"),
+            other => panic!("expected strings, got {other:?}")
         }
 
         match it.next().unwrap()
         {
             DehMutation::BexPars(p) =>
             {
-                assert_eq!(p.line, 57);
+                assert_eq!(p.line, 61);
                 assert_eq!(
                     p.entries,
                     vec![DehParEntry {
-                        line: 58,
+                        line: 62,
                         episode: Some(1),
                         map: 1,
-                        partime: 30,
-                    }]
+                        partime: 30
+                    }
+                    ]
                 );
             }
-            other => panic!("expected pars, got {other:?}"),
+            other => panic!("expected pars, got {other:?}")
         }
 
         assert!(it.next().is_none());
+
+        // The preamble's unmodeled key-value lines warn once (the section
+        // start) but never threaten loadability.
+        assert_eq!(doc.diagnostics.len(), 1);
+        assert_eq!(doc.diagnostics[0].severity, DehSeverity::Warning);
+        assert_eq!(doc.diagnostics[0].line, 5);
     }
 
     #[test]
-    fn truncated_text_section_is_an_error_with_line_number()
+    fn truncated_text_section_warns_and_keeps_the_partial_capture()
     {
+        // F1: the references apply a truncated run silently (woof/chocolate
+        // pad with 0xFF, boom short-reads until feof) -- our Warning is
+        // additive visibility, never the rejection no reference performs.
         let doc = parse("Patch File for DeHackEd v3.0\n\nText 20 5\nshort\n");
-        assert!(!doc.is_ok());
+        assert!(doc.is_ok());
 
-        let text = doc
-            .mutations
-            .iter()
-            .find_map(|m| match m
+        let text = doc.
+            mutations.
+            iter().
+            find_map(|m| match m
             {
                 DehMutation::Text(t) => Some(t),
-                _ => None,
-            })
-            .unwrap();
+                _ => None
+            }).
+            unwrap();
         assert_eq!(text.line, 3);
         assert_eq!(text.from_len, 20);
         assert_eq!(text.from, "short\n");
         assert!(text.truncated);
 
-        let error = doc
-            .diagnostics
-            .iter()
-            .find(|d| d.severity == DehSeverity::Error)
-            .expect("truncation must be an Error diagnostic");
-        assert_eq!(error.line, 3);
-        assert!(error.message.contains("truncated"));
+        let warning = doc.diagnostics.iter().find(|d| d.message.contains("truncated")).expect("truncation must be visible");
+        assert_eq!(warning.severity, DehSeverity::Warning);
+        assert_eq!(warning.line, 3);
+    }
+
+    #[test]
+    fn truncated_to_run_crossing_eof_warns_once()
+    {
+        // The from run completes; the input ends inside the to run, so
+        // the target captures empty like boom's short-read would.
+        let doc = parse("Text 3 10\nabc");
+        assert!(doc.is_ok());
+
+        match doc.mutations.first().unwrap()
+        {
+            DehMutation::Text(t) =>
+            {
+                assert_eq!(t.from, "abc");
+                assert_eq!(t.to, "");
+                assert_eq!(t.from_len, 3);
+                assert_eq!(t.to_len, 10);
+                assert!(t.truncated);
+            }
+            other => panic!("expected text, got {other:?}")
+        }
+        assert_eq!(doc.diagnostics.len(), 1);
+        assert_eq!(doc.diagnostics[0].severity, DehSeverity::Warning);
+    }
+
+    #[test]
+    fn zero_count_text_run_reads_nothing()
+    {
+        // "Text 0 0" consumes nothing and still leaves the reference's
+        // no-op section: the stray line is swallowed until the blank.
+        let doc = parse("Text 0 0\nstray\n\nAmmo 0\nMax ammo = 5\n");
+        assert!(doc.is_ok());
+        assert_eq!(doc.mutations.len(), 2);
+
+        match doc.mutations.first().unwrap()
+        {
+            DehMutation::Text(t) =>
+            {
+                assert_eq!(t.from, "");
+                assert_eq!(t.to, "");
+                assert!(!t.truncated);
+            }
+            other => panic!("expected empty text, got {other:?}")
+        }
+        assert!(matches!(doc.mutations.get(1).unwrap(), DehMutation::Ammo(_)));
+        assert!(doc.diagnostics.is_empty());
     }
 
     #[test]
@@ -1531,11 +1702,12 @@ par 1 1 30
                     vec![DehField {
                         line: 3,
                         key: "Bogus".to_string(),
-                        value: "5".to_string(),
-                    }]
+                        value: "5".to_string()
+                    }
+                    ]
                 );
             }
-            other => panic!("expected ammo, got {other:?}"),
+            other => panic!("expected ammo, got {other:?}")
         }
 
         let warning = &doc.diagnostics[0];
@@ -1559,12 +1731,82 @@ par 1 1 30
                 assert_eq!(f.duration, Some(0));
                 assert_eq!(f.next_frame, Some(35));
             }
-            other => panic!("expected frame, got {other:?}"),
+            other => panic!("expected frame, got {other:?}")
         }
 
         assert_eq!(doc.diagnostics.len(), 2);
         assert_eq!(doc.diagnostics[0].line, 2);
         assert_eq!(doc.diagnostics[1].line, 3);
+    }
+
+    #[test]
+    fn section_start_numbers_accept_c_hex_and_octal()
+    {
+        // F4: woof scans section starts with sscanf %i (strtol base 0) --
+        // "Frame 0x10" opens state 16, "Sound 010" opens sfx 8, and a
+        // bare "0x" scans as 0 like strtol stopping after the zero.
+        let doc = parse("Frame 0x10\nDuration = 5\n\nSound 010\nZero/One = 1\n\nAmmo 0x\nMax ammo = 1\n");
+        assert!(doc.is_ok());
+
+        match doc.mutations.first().unwrap()
+        {
+            DehMutation::Frame(f) =>
+            {
+                assert_eq!(f.index, 16);
+                assert_eq!(f.duration, Some(5));
+            }
+            other => panic!("expected frame, got {other:?}")
+        }
+        match doc.mutations.get(1).unwrap()
+        {
+            DehMutation::Sound(s) => assert_eq!(s.index, 8),
+            other => panic!("expected sound, got {other:?}")
+        }
+        match doc.mutations.get(2).unwrap()
+        {
+            DehMutation::Ammo(a) => assert_eq!(a.index, 0),
+            other => panic!("expected ammo, got {other:?}")
+        }
+    }
+
+    #[test]
+    fn sscanf_int_models_c_base_detection()
+    {
+        use super::sscanf_int;
+
+        assert_eq!(sscanf_int(Some("0x10")), Some(16));
+        assert_eq!(sscanf_int(Some("-0x10")), Some(-16));
+        assert_eq!(sscanf_int(Some("010")), Some(8));
+        // Octal breaks at '9'; "0x" without a hex digit scans the bare 0.
+        assert_eq!(sscanf_int(Some("09")), Some(0));
+        assert_eq!(sscanf_int(Some("0x")), Some(0));
+        assert_eq!(sscanf_int(Some("+5")), Some(5));
+        assert_eq!(sscanf_int(Some("x10")), None);
+        assert_eq!(sscanf_int(Some("(null)")), None);
+        assert_eq!(sscanf_int(Some("")), None);
+        // Still a prefix parse: the scan ends at the first non-digit.
+        assert_eq!(sscanf_int(Some("34)")), Some(34));
+    }
+
+    #[test]
+    fn int_min_round_trips_through_the_tolerant_atoi()
+    {
+        // F5: the magnitude no longer saturates before negation, so
+        // atoi("-2147483648") lands on i32::MIN exactly; positive overflow
+        // clamps at i32::MAX where C is UB.
+        let doc = parse("Frame 0\nDuration = -2147483648\nNext frame = 9999999999\n");
+        assert!(doc.is_ok());
+
+        match doc.mutations.first().unwrap()
+        {
+            DehMutation::Frame(f) =>
+            {
+                assert_eq!(f.duration, Some(i32::MIN));
+                assert_eq!(f.next_frame, Some(i32::MAX));
+            }
+            other => panic!("expected frame, got {other:?}")
+        }
+        assert!(doc.diagnostics.is_empty());
     }
 
     #[test]
@@ -1586,14 +1828,14 @@ par 1 1 30
                 assert_eq!(u.body[1].number, 5);
                 assert_eq!(u.body[1].text, "More stuff");
             }
-            other => panic!("expected unknown, got {other:?}"),
+            other => panic!("expected unknown, got {other:?}")
         }
 
         // The blank line ends the unknown section; parsing resumes.
         match doc.mutations.get(2).unwrap()
         {
             DehMutation::Frame(f) => assert_eq!(f.duration, Some(9)),
-            other => panic!("expected frame, got {other:?}"),
+            other => panic!("expected frame, got {other:?}")
         }
 
         assert_eq!(doc.diagnostics[0].line, 3);
@@ -1616,7 +1858,7 @@ par 1 1 30
                 assert_eq!(c.entries[1].frame, 35);
                 assert_eq!(c.entries[1].mnemonic, "(NULL)");
             }
-            other => panic!("expected codepointers, got {other:?}"),
+            other => panic!("expected codepointers, got {other:?}")
         }
 
         // The two malformed lines warn and are skipped.
@@ -1637,7 +1879,7 @@ par 1 1 30
                 assert_eq!(t.to, "Shambler");
                 assert!(!t.truncated);
             }
-            other => panic!("expected text, got {other:?}"),
+            other => panic!("expected text, got {other:?}")
         }
 
         // The run leaves the reader mid-line; the remainder of the
@@ -1646,7 +1888,7 @@ par 1 1 30
         match doc.mutations.get(1)
         {
             Some(DehMutation::Unknown(u)) => assert_eq!(u.name, "after"),
-            other => panic!("expected swallow capture, got {other:?}"),
+            other => panic!("expected swallow capture, got {other:?}")
         }
     }
 
@@ -1681,7 +1923,7 @@ par 1 1 30
                 assert_eq!(f.index, 1);
                 assert_eq!(f.duration, Some(3));
             }
-            other => panic!("expected frame, got {other:?}"),
+            other => panic!("expected frame, got {other:?}")
         }
     }
 
@@ -1697,7 +1939,7 @@ par 1 1 30
         match doc.mutations.first().unwrap()
         {
             DehMutation::Ammo(a) => assert_eq!(a.per_ammo, Some(10)),
-            other => panic!("expected ammo, got {other:?}"),
+            other => panic!("expected ammo, got {other:?}")
         }
     }
 
@@ -1717,7 +1959,7 @@ par 1 1 30
                 // continuation's indentation is dropped.
                 assert_eq!(s.entries[1].value, "a very long message");
             }
-            other => panic!("expected strings, got {other:?}"),
+            other => panic!("expected strings, got {other:?}")
         }
     }
 
@@ -1736,7 +1978,7 @@ par 1 1 30
                 assert_eq!(p.entries[1].map, 14);
                 assert_eq!(p.entries[1].partime, 230);
             }
-            other => panic!("expected pars, got {other:?}"),
+            other => panic!("expected pars, got {other:?}")
         }
         assert_eq!(doc.diagnostics.len(), 1);
         assert_eq!(doc.diagnostics[0].line, 4);
@@ -1756,7 +1998,7 @@ par 1 1 30
                 assert!(i.notext);
                 assert_eq!(i.file, "extra.deh");
             }
-            other => panic!("expected include, got {other:?}"),
+            other => panic!("expected include, got {other:?}")
         }
         match &doc.mutations[1]
         {
@@ -1765,7 +2007,7 @@ par 1 1 30
                 assert!(!i.notext);
                 assert_eq!(i.file, "plain.bex");
             }
-            other => panic!("expected include, got {other:?}"),
+            other => panic!("expected include, got {other:?}")
         }
         // The file-less include warns and swallows.
         assert_eq!(doc.diagnostics.len(), 1);
@@ -1785,7 +2027,7 @@ par 1 1 30
                 assert_eq!(u.name, "Sprite");
                 assert_eq!(u.body.len(), 1);
             }
-            other => panic!("expected raw sprite, got {other:?}"),
+            other => panic!("expected raw sprite, got {other:?}")
         }
         assert!(matches!(doc.mutations.get(1).unwrap(), DehMutation::Ammo(_)));
     }
@@ -1799,8 +2041,67 @@ par 1 1 30
         match doc.mutations.first().unwrap()
         {
             DehMutation::Thing(t) => assert_eq!(t.index, 1),
-            other => panic!("expected thing, got {other:?}"),
+            other => panic!("expected thing, got {other:?}")
         }
+    }
+
+    #[test]
+    fn thing_zero_contract_belongs_to_the_applier()
+    {
+        // T4 contract (woof deh_thing.c:228-239): the reference decrements
+        // FIRST ("indexed from 1") and rejects the post-decrement
+        // negative, so file index 0 never reaches the engine there. The
+        // parser only rejects syntactic negatives; the applier owns both
+        // the -1 offset and the "Thing 0" rejection.
+        let doc = parse("Thing 0 (Phantom)\nID # = 1\n");
+        assert!(doc.is_ok());
+        match doc.mutations.first().unwrap()
+        {
+            DehMutation::Thing(t) => assert_eq!(t.index, 0),
+            other => panic!("expected thing, got {other:?}")
+        }
+    }
+
+    #[test]
+    fn stray_line_after_bex_blank_captures_raw_instead_of_retry()
+    {
+        // T1 review pin: the crispy prev_section retry
+        // (deh_main.c:319-328) is not modeled. A body line arriving after
+        // the blank that closed a BEX section opens an unknown section --
+        // the lossless superset of feeding it back to the old parser.
+        let doc = parse("[STRINGS]\nA = b\n\nstray line\nmore raw\n\nAmmo 0\nMax ammo = 1\n");
+        assert_eq!(doc.mutations.len(), 3);
+
+        match doc.mutations.get(1).unwrap()
+        {
+            DehMutation::Unknown(u) =>
+            {
+                assert_eq!(u.line, 4);
+                assert_eq!(u.name, "stray");
+                assert_eq!(u.body.len(), 1);
+                assert_eq!(u.body[0].number, 5);
+                assert_eq!(u.body[0].text, "more raw");
+            }
+            other => panic!("expected raw capture, got {other:?}")
+        }
+        assert!(matches!(doc.mutations.get(2).unwrap(), DehMutation::Ammo(_)));
+    }
+
+    #[test]
+    fn eternity_bex_sections_capture_raw()
+    {
+        // F6: woof's Eternity BEX set ([HELPER]/[MUSIC]/[SOUNDS]/[SPRITES],
+        // deh_main.c:52-56) sits outside the vanilla-first accept set;
+        // raw capture + warning keeps it lossless until F3-C decides on
+        // typed variants.
+        let doc = parse("[HELPER]\ndog = 1\n\n[MUSIC]\nmusic = 1\n");
+        assert!(doc.is_ok());
+        assert_eq!(doc.mutations.len(), 2);
+        assert!(matches!(doc.mutations[0], DehMutation::Unknown(_)));
+        assert!(matches!(doc.mutations[1], DehMutation::Unknown(_)));
+        assert_eq!(doc.diagnostics.len(), 2);
+        assert_eq!(doc.diagnostics[0].line, 1);
+        assert_eq!(doc.diagnostics[1].line, 4);
     }
 
     #[test]

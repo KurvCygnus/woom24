@@ -34,7 +34,7 @@ pub struct DehLine
     /// diagnostics.
     pub column: u32,
     /// The line content without its terminator (NULs dropped).
-    pub text: String,
+    pub text: String
 }
 
 impl DehLine
@@ -70,7 +70,7 @@ pub struct Lexer<'a>
     src: &'a [u8],
     pos: usize,
     /// Line number of the next character to be read (1-based).
-    line: u32,
+    line: u32
 }
 
 impl<'a> Lexer<'a>
@@ -172,7 +172,7 @@ impl<'a> Lexer<'a>
                     Some(other) => { c = other }
                     // Backslash at EOF: the C code falls through to the
                     // end-of-line branch with `c < 0` -- the line ends.
-                    None => break,
+                    None => break
                 }
             }
 
@@ -204,7 +204,8 @@ impl<'a> Lexer<'a>
     /// (`deh_text.c:152-163`: raw `DEH_GetChar` per count; CRLF is one
     /// character, NULs count). Returns the lossy text plus the count
     /// actually read; a short read means the file ended inside the run and
-    /// the caller emits the truncation error.
+    /// the caller emits the truncation warning (the references apply the
+    /// padded/short replacement silently).
     pub fn read_chars(&mut self, n: u32) -> (String, u32)
     {
         let mut bytes = Vec::with_capacity(n as usize);
@@ -219,7 +220,7 @@ impl<'a> Lexer<'a>
                     bytes.push(c);
                     read += 1;
                 }
-                None => break,
+                None => break
             }
         }
 
@@ -230,10 +231,7 @@ impl<'a> Lexer<'a>
     /// and resolves the content column over the C-space class.
     fn finish_line(number: u32, bytes: Vec<u8>) -> DehLine
     {
-        let column = bytes
-            .iter()
-            .position(|b| !c_is_space(*b))
-            .map_or(1, |i| i + 1) as u32;
+        let column = bytes.iter().position(|b| !c_is_space(*b)).map_or(1, |i| i + 1) as u32;
         let filtered: Vec<u8> = bytes.into_iter().filter(|b| *b != 0).collect();
         let text = String::from_utf8_lossy(&filtered).into_owned();
         DehLine { number, column, text }

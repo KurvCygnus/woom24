@@ -26,28 +26,32 @@
 //! `deh_thing.c:233-234`) and range validation belong to the applier.
 
 /// A parse-time problem with its source position. Warnings mirror the
-/// reference parser's `DEH_Warning` (keep parsing, keep the data);
-/// errors mark structural breakage (`DEH_Error`, e.g. a truncated
-/// `[TEXT]` run) where the IR can no longer be faithful.
+/// reference parser's `DEH_Warning` (keep parsing, keep the data) plus
+/// additive visibility over behavior the references apply silently
+/// (malformed ints, truncated `[TEXT]` runs); errors mark the reference's
+/// `DEH_Error` paths (the over-long cheat sequence) where the patch
+/// cannot be applied exactly as written.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct DehDiagnostic
 {
     pub severity: DehSeverity,
     pub line: u32,
     pub column: u32,
-    pub message: String,
+    pub message: String
 }
 
 /// Severity of a [`DehDiagnostic`].
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum DehSeverity
 {
-    /// The reference warns and continues (`DEH_Warning`); the IR captures
-    /// whatever could be salvaged.
+    /// The reference warns and continues (`DEH_Warning`), or the finding
+    /// is additive visibility over a condition the references apply
+    /// silently; the IR captures whatever could be salvaged.
     Warning,
-    /// The reference aborts the patch (`DEH_Error` -> `I_Error`); the IR
-    /// keeps the partial data and the caller decides.
-    Error,
+    /// The reference reports at error level (`DEH_Error`, which woof
+    /// merely prints, `deh_io.h:36`); the IR keeps the partial data and
+    /// the caller decides.
+    Error
 }
 
 /// A `key = value` line that the vanilla-first IR does not model: raw
@@ -57,7 +61,7 @@ pub struct DehField
 {
     pub line: u32,
     pub key: String,
-    pub value: String,
+    pub value: String
 }
 
 /// One raw body line of an unknown/unsupported section.
@@ -65,7 +69,7 @@ pub struct DehField
 pub struct DehRawLine
 {
     pub number: u32,
-    pub text: String,
+    pub text: String
 }
 
 /// The `Patch File for DeHackEd vN.N` header line (`deh_main.c:40-45`).
@@ -76,7 +80,7 @@ pub struct DehHeader
     /// The exact signature line as written.
     pub signature: String,
     /// Which of the two known signatures matched, if either.
-    pub version: Option<DehVersion>,
+    pub version: Option<DehVersion>
 }
 
 /// The known DeHackEd patch-format signatures (`deh_main.c:40-45`).
@@ -84,7 +88,7 @@ pub struct DehHeader
 pub enum DehVersion
 {
     V23,
-    V30,
+    V30
 }
 
 /// `Ammo <n>` block: ammo pool sizes (`deh_ammo.c:94-105`, keys per boom
@@ -97,7 +101,7 @@ pub struct DehAmmo
     pub index: u32,
     pub max_ammo: Option<i32>,
     pub per_ammo: Option<i32>,
-    pub unknown_keys: Vec<DehField>,
+    pub unknown_keys: Vec<DehField>
 }
 
 /// `Cheat <0>` block: cheat sequence replacements
@@ -108,7 +112,7 @@ pub struct DehCheat
 {
     pub line: u32,
     /// `(cheat name, sequence)` pairs in file order.
-    pub sequences: Vec<(String, String)>,
+    pub sequences: Vec<(String, String)>
 }
 
 /// `Frame <n>` block: one `state_t` mutation
@@ -130,7 +134,7 @@ pub struct DehFrame
     /// `Unknown 1` / `Unknown 2` (`misc1` / `misc2`).
     pub unknown1: Option<i32>,
     pub unknown2: Option<i32>,
-    pub unknown_keys: Vec<DehField>,
+    pub unknown_keys: Vec<DehField>
 }
 
 /// `Misc` block: the gameplay globals
@@ -159,7 +163,7 @@ pub struct DehMisc
     /// (`deh_misc.c:184-201`); the mapping is semantic, so the IR stores
     /// the raw integer and the applier decodes it.
     pub monsters_infight: Option<i32>,
-    pub unknown_keys: Vec<DehField>,
+    pub unknown_keys: Vec<DehField>
 }
 
 /// `Pointer <n> (Frame <m>)` block: action-pointer swap
@@ -174,7 +178,7 @@ pub struct DehPointer
     pub frame: u32,
     /// `Codep frame`: the index into the original action-pointer table.
     pub codep_frame: Option<i32>,
-    pub unknown_keys: Vec<DehField>,
+    pub unknown_keys: Vec<DehField>
 }
 
 /// `Sound <n>` block: `sfxinfo_t` fields the reference supports
@@ -194,7 +198,7 @@ pub struct DehSound
     /// The known-unsupported keys (`Offset`, `Zero 1`..`Zero 4`,
     /// `Neg. One 1`/`Neg. One 2`, boom `d_deh.c:1059-1070`) and anything
     /// else.
-    pub unknown_keys: Vec<DehField>,
+    pub unknown_keys: Vec<DehField>
 }
 
 /// `Text <from_len> <to_len>` block: the counted string-replacement run
@@ -214,9 +218,11 @@ pub struct DehText
     pub from: String,
     /// The replacement target, `to_len` normalized characters.
     pub to: String,
-    /// True when the input ended inside a run (partial capture; an Error
-    /// diagnostic accompanies the mutation).
-    pub truncated: bool,
+    /// True when the input ended inside a run. The short read keeps the
+    /// reference's observable outcome (woof/chocolate pad with `0xFF`
+    /// bytes, boom short-reads until `feof`) -- never a rejection; a
+    /// Warning diagnostic accompanies the mutation.
+    pub truncated: bool
 }
 
 /// `Thing <n> (name)` block: one `mobjinfo_t` mutation
@@ -274,7 +280,7 @@ pub struct DehThing
     pub bits: Option<i32>,
     /// `Respawn frame` (`raisestate`).
     pub respawn_frame: Option<i32>,
-    pub unknown_keys: Vec<DehField>,
+    pub unknown_keys: Vec<DehField>
 }
 
 /// `Weapon <n>` block: one `weaponinfo_t` mutation
@@ -297,7 +303,7 @@ pub struct DehWeapon
     pub shooting_frame: Option<i32>,
     /// `Firing frame` (`flashstate`).
     pub firing_frame: Option<i32>,
-    pub unknown_keys: Vec<DehField>,
+    pub unknown_keys: Vec<DehField>
 }
 
 /// `[CODEPTR]` BEX section: `FRAME <n> = <mnemonic>` entries
@@ -307,7 +313,7 @@ pub struct DehWeapon
 pub struct DehBexCodepointers
 {
     pub line: u32,
-    pub entries: Vec<DehCodepointerEntry>,
+    pub entries: Vec<DehCodepointerEntry>
 }
 
 /// One `FRAME <n> = <mnemonic>` line.
@@ -317,7 +323,7 @@ pub struct DehCodepointerEntry
     pub line: u32,
     pub frame: i32,
     /// The mnemonic as written (`"(NULL)"` and `"NULL"` included).
-    pub mnemonic: String,
+    pub mnemonic: String
 }
 
 /// `INCLUDE` / `INCLUDE NOTEXT <file>` BEX directive
@@ -330,7 +336,7 @@ pub struct DehBexInclude
     /// The `NOTEXT` modifier: skip `[TEXT]` blocks in the included file
     /// (`deh_text.c:121-122`).
     pub notext: bool,
-    pub file: String,
+    pub file: String
 }
 
 /// `[STRINGS]` BEX section: `<mnemonic> = <value>` entries
@@ -340,7 +346,7 @@ pub struct DehBexInclude
 pub struct DehBexStrings
 {
     pub line: u32,
-    pub entries: Vec<DehStringEntry>,
+    pub entries: Vec<DehStringEntry>
 }
 
 /// One `[STRINGS]` assignment.
@@ -349,7 +355,7 @@ pub struct DehStringEntry
 {
     pub line: u32,
     pub key: String,
-    pub value: String,
+    pub value: String
 }
 
 /// `[PARS]` BEX section: `par <episode> <map> <partime>` /
@@ -358,7 +364,7 @@ pub struct DehStringEntry
 pub struct DehBexPars
 {
     pub line: u32,
-    pub entries: Vec<DehParEntry>,
+    pub entries: Vec<DehParEntry>
 }
 
 /// One `par` line. Range validation (episode 1..=6, map bounds) is
@@ -371,7 +377,7 @@ pub struct DehParEntry
     /// commercial-map form (`par M T`).
     pub episode: Option<i32>,
     pub map: i32,
-    pub partime: i32,
+    pub partime: i32
 }
 
 /// A section the vanilla-first IR does not model -- either fully unknown
@@ -386,7 +392,7 @@ pub struct DehUnknown
     /// The section's leading token as written (e.g. `[UNKNOWN-FUTURE]`).
     pub name: String,
     /// The body lines up to (not including) the terminating blank line.
-    pub body: Vec<DehRawLine>,
+    pub body: Vec<DehRawLine>
 }
 
 /// One parsed mutation: one patch section (plus the header line).
@@ -412,7 +418,7 @@ pub enum DehMutation
     BexInclude(DehBexInclude),
     BexStrings(DehBexStrings),
     BexPars(DehBexPars),
-    Unknown(DehUnknown),
+    Unknown(DehUnknown)
 }
 
 impl DehMutation
@@ -436,7 +442,7 @@ impl DehMutation
             DehMutation::BexInclude(m) => m.line,
             DehMutation::BexStrings(m) => m.line,
             DehMutation::BexPars(m) => m.line,
-            DehMutation::Unknown(m) => m.line,
+            DehMutation::Unknown(m) => m.line
         }
     }
 }
@@ -449,19 +455,20 @@ pub struct DehDocument
 {
     pub source: String,
     pub mutations: Vec<DehMutation>,
-    pub diagnostics: Vec<DehDiagnostic>,
+    pub diagnostics: Vec<DehDiagnostic>
 }
 
 impl DehDocument
 {
-    /// True when no Error-severity diagnostic was emitted (Warnings
-    /// mirror the reference's continue-on-warning behavior and are not
-    /// fatal).
+    /// True when no Error-severity diagnostic was emitted.
+    ///
+    /// Diagnostic metadata, NOT a load gate: no in-tree reference rejects
+    /// a patch over any parse condition (woof's `DEH_Error` is an
+    /// error-level print, `deh_io.h:36`; boom's deh reader has no
+    /// `I_Error` path at all), so the T4 applier applies Warning AND
+    /// Error documents and merely surfaces the diagnostics.
     pub fn is_ok(&self) -> bool
     {
-        !self
-            .diagnostics
-            .iter()
-            .any(|d| d.severity == DehSeverity::Error)
+        !self.diagnostics.iter().any(|d| d.severity == DehSeverity::Error)
     }
 }
