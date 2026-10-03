@@ -21,6 +21,12 @@ python -m http.server 8000 --directory shells/web/www
 
 Any static host serving `www/` works; the engine fetches nothing at runtime.
 
+## Browser smoke
+
+The manual checklist below is complemented by the automated F9-M4 golden
+smoke (playwright/chromium, boot -> new game -> movement against committed
+canvas goldens): see `shells/web/e2e/` and the runbook `docs/e2e/browser-smoke.md`.
+
 ## Browser smoke checklist (manual)
 
 Run in Chromium and Firefox; record pass/fail per line.

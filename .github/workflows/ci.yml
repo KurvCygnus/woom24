@@ -1,5 +1,5 @@
-# F9 four-job CI (M3 + M5): host suite, wasm goldens, cross-target gate,
-# live-corpus soak (non-blocking).
+# F9 five-job CI (M3 + M4 + M5): host suite, wasm goldens, cross-target gate,
+# browser golden smoke (non-blocking), live-corpus soak (non-blocking).
 #
 # Upstream (room) carried a single `cargo test` job plus a main-only SBOM
 # submission job; both dispositions are recorded in the adopting commit
@@ -18,7 +18,13 @@
 #   four listed flows, and save_load_roundtrip is strict state-parity with
 #   no frame anchors yet (frame anchors deferred - see F9 M4).
 #
-# The fourth job is the M5 live-corpus soak (F9-M5 realization): manifest-
+# The fourth job is the M4 browser golden smoke (F9-M4 realization): real
+# chromium drives the real production wasm artifact (shells/web/www) through
+# boot -> new game -> movement against committed canvas goldens. NON-BLOCKING
+# by design (continue-on-error): browser/GPU variance must never gate the
+# tree. Runbook: docs/e2e/browser-smoke.md.
+#
+# The fifth job is the M5 live-corpus soak (F9-M5 realization): manifest-
 # driven (room/tests/fixtures/soak/manifest.json), downloads OUTSIDE the
 # tests via the fetch step below, cache keyed on the manifest hash, tests
 # skip gracefully on absent files. NON-BLOCKING by design (continue-on-error):
@@ -231,3 +237,67 @@ jobs:
       # selftest entry (vendored IWAD + in-engine recording) always runs.
       - name: Test
         run: cargo test -p room --test live_soak --locked
+
+  # Browser golden smoke (F9-M4, NON-BLOCKING): real chromium drives the real
+  # production wasm artifact (shells/web/www) through boot -> new game ->
+  # movement against committed canvas goldens. continue-on-error like the
+  # soak: browser/GPU variance must never gate the tree. The runbook (local
+  # run + re-bless recipe) lives in docs/e2e/browser-smoke.md.
+  browser-e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    continue-on-error: true
+    steps:
+      # LFS checkout: the smoke boots the vendored freedoom1.wad.
+      - name: Checkout repository (with LFS)
+        uses: actions/checkout@v4
+        with:
+          lfs: true
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      # Cache keeps the wasm-bindgen-cli install below (keyed on the
+      # toolchain + Cargo.lock), same shape as the wasm job.
+      - name: Cache Cargo registry and build artifacts
+        uses: Swatinem/rust-cache@v2
+
+      # Must stay in lockstep with the wasm-bindgen crate pinned in
+      # Cargo.lock (0.2.121, enforced by shells/web/scripts/build-www.sh).
+      - name: Install wasm-bindgen-cli
+        run: cargo install wasm-bindgen-cli --version 0.2.121 --locked
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Install e2e npm dependencies
+        working-directory: shells/web/e2e
+        run: npm ci --no-fund --no-audit
+
+      - name: Install playwright chromium
+        working-directory: shells/web/e2e
+        run: npx playwright install --with-deps chromium
+
+      # Production pkg (never the harness pkg - the smoke tests the shipping
+      # artifact), written to shells/web/www/pkg by the same script the
+      # runbook documents.
+      - name: Build the production wasm artifact
+        run: bash shells/web/scripts/build-www.sh
+
+      - name: Browser smoke suite
+        working-directory: shells/web/e2e
+        run: npx playwright test
+
+      # Failure traces (trace.zip + error contexts) for the non-blocking
+      # job's annotations; empty on a clean run.
+      - name: Upload browser smoke artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: browser-e2e-results
+          path: shells/web/e2e/test-results/
+          if-no-files-found: ignore
