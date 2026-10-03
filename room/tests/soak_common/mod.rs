@@ -1253,7 +1253,7 @@ mod tests
     {
         let m = parse_soak_manifest(&committed_manifest_text(), "manifest.json").unwrap();
         assert_eq!(m.version, 1);
-        assert_eq!(m.entries.len(), 5);
+        assert_eq!(m.entries.len(), 6);
         // entries[0] stays the offline pipeline proof.
         let e = &m.entries[0];
         assert_eq!(e.name, "boom-selftest");
@@ -1267,13 +1267,17 @@ mod tests
         assert_eq!(e.pwads.len(), 0);
         assert_eq!(e.max_tics, 300);
         assert!(!e.provenance.is_empty());
-        // The curated corpus: two Boom + two MBF entries (the third Boom
-        // candidate, boom-d2m7uvfast, is withheld -- see the curation
-        // report), every one on the local pinned doom2.wad with a
-        // cache-pinned demo.
+        // The curated corpus: four Boom + two MBF entries (boom-d2m7uvfast
+        // was re-curated after the wall.rs wrapping-arithmetic fix -- see
+        // the curation report), every one on the local pinned doom2.wad
+        // with a cache-pinned demo.
         let boom = m.entries.iter().filter(|e| e.kind == SoakKind::Boom).count();
         let mbf = m.entries.iter().filter(|e| e.kind == SoakKind::Mbf).count();
-        assert_eq!((boom, mbf), (3, 2));
+        assert_eq!((boom, mbf), (4, 2));
+        assert!(
+            m.entries.iter().any(|e| e.name == "boom-d2m7uvfast"),
+            "the re-curated external-oracle catch must stay in the manifest"
+        );
         for e in m.entries.iter().skip(1)
         {
             assert_eq!(e.iwad.source, SoakSource::Local, "curated entries run on the local pinned IWAD");

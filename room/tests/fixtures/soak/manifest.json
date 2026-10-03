@@ -57,6 +57,26 @@
       "provenance": "DSDA demo no313297 (dsdarchive.com/files/demos/doom2/70118/no313297.zip): InTraining's Doom2 MAP31 nomonsters run 0:32.97, recorded 2022-12-07 with DSDA-Doom 0.24.2 at Boom complevel 9; the header bytes carry the Boom 2.02 signature (202 'Boom'). Freely redistributable demo data (DSDA public archive)."
     },
     {
+      "name": "boom-d2m7uvfast",
+      "kind": "boom",
+      "iwad": {
+        "source": "local",
+        "file": "doom2.wad",
+        "sha256": "10d67824b11025ddd9198e8cfc87ca335ee6e2d3e63af4180fa9b8a471893255"
+      },
+      "demos": [
+        {
+          "source": "cache",
+          "url": "https://dsdarchive.com/files/demos/doom2/30981/lv07f255.zip",
+          "file": "d2m7uvfast.lmp",
+          "sha256": "321fae9ecc2a1799548f1e5cd30d4eef4a3a27b77c216e3933c4edaec7e8f1c5"
+        }
+      ],
+      "pwads": [],
+      "max_tics": 20000,
+      "provenance": "DSDA demo d2m7uvfast (dsdarchive.com/files/demos/doom2/30981/lv07f255.zip): Ling's Doom2 MAP07 tyson run 2:55.23, recorded 2014-08-22 with PrBoom+ 2.5.1.4 at Boom complevel 9; the header bytes carry the Boom 2.02 signature (202 'Boom'). Freely redistributable demo data (DSDA public archive)."
+    },
+    {
       "name": "mbf-lv01-004",
       "kind": "mbf",
       "iwad": {
