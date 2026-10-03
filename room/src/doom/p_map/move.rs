@@ -261,7 +261,15 @@ pub unsafe extern "C" fn pit_check_line(ld: *mut line_t) -> c_uint
             // arm for explicitly blocking lines.
             return (tmunstuck && !untouched(ld as *const _ as *mut _)) as c_uint;
         }
+        // killough 8/9/98 (mbf p_map.c:358-361): monster-blockers don't
+        // affect friends -- the reference gate is `!(MF_FRIEND ||
+        // player)`, the vanilla one plain `!player`. F3-B item 4 (the
+        // T4-machinery row the T5 report ledgered): below the Mbf tier
+        // MF_FRIEND is never set (only the Mbf friend spawn paths set
+        // it), so the conjunction reduces to the vanilla `!player` --
+        // provably byte-identical there; the goldens pin it.
         if (*tmthing).player.is_null()
+            && (*tmthing).flags & crate::doom::info::MF_FRIEND == 0
             && (ld.flags as c_int) & (LinedefFlag::BLOCKMONSTERS as c_int) != 0
         {
             return 0;
@@ -806,3 +814,99 @@ pub unsafe fn check_sides(actor: *mut mobj_t, x: fixed_t, y: fixed_t) -> c_int
     0 // clear
 }
 
+
+#[cfg(test)]
+mod tests
+{
+    use std::ffi::c_int;
+
+    use crate::doom::c_ffi::{line_t, mobj_t, sector_t, vertex_t, LinedefFlag};
+    use crate::doom::compat::complevel::{set_live_complevel, Complevel};
+    use crate::doom::m_bbox::BBox;
+    use crate::doom::m_fixed::FRACUNIT;
+    use crate::doom::violations::ENGINE_STATICS_TEST_LOCK;
+
+    use super::super::state::{tmbbox, tmthing, tmx, tmy};
+    use super::pit_check_line;
+
+    /// The F3-B friend/blockmonsters exclusion (killough 8/9/98, `mbf
+    /// p_map.c:358-361`): `PIT_CheckLine` blocks a `ML_BLOCKMONSTERS`
+    /// line only for things that are neither players nor `MF_FRIEND`
+    /// carriers. Drives `pit_check_line` with a two-sided
+    /// `ML_BLOCKMONSTERS` line straddled by `tmbbox`: a plain monster is
+    /// blocked (the vanilla answer, pinned at Vanilla too), an `MF_FRIEND`
+    /// thing at the Mbf tier passes -- the T4-machinery row the T5 report
+    /// ledgered. Below Mbf the bit is unreachable by construction (only
+    /// the Mbf friend spawn paths set it), so the folded conjunction is
+    /// byte-identical there; the goldens pin that half.
+    #[test]
+    fn mbf_friend_passes_blockmonsters_line()
+    {
+        let _g = ENGINE_STATICS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+
+        unsafe
+        {
+            // Vertical two-sided ML_BLOCKMONSTERS line at x = 0 with an
+            // open span (floor 0, ceiling 256*FRACUNIT both sides).
+            let mut v1: Box<vertex_t> = Box::new(std::mem::zeroed());
+            let mut v2: Box<vertex_t> = Box::new(std::mem::zeroed());
+            let mut front: Box<sector_t> = Box::new(std::mem::zeroed());
+            let mut back: Box<sector_t> = Box::new(std::mem::zeroed());
+            let mut line: Box<line_t> = Box::new(std::mem::zeroed());
+            v1.x = 0;
+            v1.y = -FRACUNIT;
+            v2.x = 0;
+            v2.y = FRACUNIT;
+            front.floorheight = 0;
+            front.ceilingheight = 256 * FRACUNIT;
+            back.floorheight = 0;
+            back.ceilingheight = 256 * FRACUNIT;
+            let ld = &mut *line;
+            ld.v1 = &mut *v1;
+            ld.v2 = &mut *v2;
+            ld.dx = 0;
+            ld.dy = 2 * FRACUNIT;
+            ld.flags = (LinedefFlag::TWOSIDED | LinedefFlag::BLOCKMONSTERS) as c_int as i16;
+            ld.sidenum = [0, 0];
+            ld.bbox = [
+                FRACUNIT,   // TOP
+                -FRACUNIT,  // BOTTOM
+                0,          // LEFT
+                0,          // RIGHT
+            ];
+            ld.frontsector = &mut *front as *mut sector_t as *mut _;
+            ld.backsector = &mut *back as *mut sector_t as *mut _;
+
+            let mut mo: Box<mobj_t> = Box::new(std::mem::zeroed());
+            mo.x = 0;
+            mo.y = 0;
+            mo.radius = 16 * FRACUNIT;
+            mo.height = 56 * FRACUNIT;
+            mo.flags = 2; // MF_SOLID
+
+            let mut drive = |flags: c_int| -> c_int
+            {
+                mo.flags = flags;
+                tmthing = &mut *mo;
+                tmx = 0;
+                tmy = 0;
+                tmbbox[BBox::TOP] = FRACUNIT;
+                tmbbox[BBox::BOTTOM] = -FRACUNIT;
+                tmbbox[BBox::LEFT] = -FRACUNIT;
+                tmbbox[BBox::RIGHT] = FRACUNIT;
+                pit_check_line(ld as *mut line_t) as c_int
+            };
+
+            // Vanilla: a plain monster is blocked (the unguarded arm).
+            set_live_complevel(Complevel::Vanilla);
+            assert_eq!(drive(0), 0, "vanilla blocks the plain monster");
+
+            // Mbf: the plain monster is still blocked; the friend passes.
+            set_live_complevel(Complevel::Mbf);
+            assert_eq!(drive(0), 0, "mbf blocks the plain monster");
+            assert_eq!(drive(crate::doom::info::MF_FRIEND), 1, "mbf friend passes the blocker");
+
+            set_live_complevel(Complevel::Vanilla);
+        }
+    }
+}
