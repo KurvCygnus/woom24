@@ -63,7 +63,7 @@ unsafe fn render_seg_loop() {
         let clip_ceil = ceilingclip[rw_x as usize] as c_int;
         let clip_floor = floorclip[rw_x as usize] as c_int;
 
-        let mut yl = ((topfrac + HEIGHTUNIT - 1) >> HEIGHTBITS) as c_int;
+        let mut yl = ((topfrac.wrapping_add(HEIGHTUNIT - 1)) >> HEIGHTBITS) as c_int;
         if yl < clip_ceil + 1 { yl = clip_ceil + 1; }
 
         if markceiling != 0 {
@@ -93,8 +93,8 @@ unsafe fn render_seg_loop() {
         if segtextured != 0 {
             let angle =
                 (rw_centerangle.wrapping_add(xtoviewangle[rw_x as usize])) >> ANGLETOFINESHIFT;
-            texturecolumn =
-                rw_offset - FixedMul(tables::finetangent[angle as usize & FINEMASK], rw_distance);
+            texturecolumn = rw_offset.
+                wrapping_sub(FixedMul(tables::finetangent[angle as usize & FINEMASK], rw_distance));
 
             let mut index = (rw_scale as u32) >> LIGHTSCALESHIFT;
             if index >= MAXLIGHTSCALE as u32 { index = (MAXLIGHTSCALE - 1) as u32; }
@@ -115,7 +115,7 @@ unsafe fn render_seg_loop() {
         } else {
             if toptexture != 0 {
                 let mut mid = (pixhigh >> HEIGHTBITS) as c_int;
-                pixhigh += pixhighstep;
+                pixhigh = pixhigh.wrapping_add(pixhighstep);
 
                 let clip_floor = floorclip[rw_x as usize] as c_int;
                 if mid >= clip_floor { mid = clip_floor - 1; }
@@ -133,8 +133,8 @@ unsafe fn render_seg_loop() {
             else { if markceiling != 0 { ceilingclip[rw_x as usize] = (yl - 1) as c_short; } }
 
             if bottomtexture != 0 {
-                let mut mid = ((pixlow + HEIGHTUNIT - 1) >> HEIGHTBITS) as c_int;
-                pixlow += pixlowstep;
+                let mut mid = ((pixlow.wrapping_add(HEIGHTUNIT - 1)) >> HEIGHTBITS) as c_int;
+                pixlow = pixlow.wrapping_add(pixlowstep);
 
                 let clip_ceil = ceilingclip[rw_x as usize] as c_int;
                 if mid <= clip_ceil { mid = clip_ceil + 1; }
@@ -154,9 +154,9 @@ unsafe fn render_seg_loop() {
             if maskedtexture != 0 { *maskedtexturecol.add(rw_x as usize) = (texturecolumn >> FRACBITS) as c_short; }
         }
 
-        rw_scale += rw_scalestep;
-        topfrac += topstep;
-        bottomfrac += bottomstep;
+        rw_scale = rw_scale.wrapping_add(rw_scalestep);
+        topfrac = topfrac.wrapping_add(topstep);
+        bottomfrac = bottomfrac.wrapping_add(bottomstep);
         rw_x += 1;
     }
 }
@@ -285,8 +285,8 @@ pub unsafe extern "C" fn store_wall_range(start: c_int, stop: c_int) {
     let ffh = r_interp::sector_floor(frontsector as *mut crate::doom::c_ffi::sector_t);
     let fch = r_interp::sector_ceiling(frontsector as *mut crate::doom::c_ffi::sector_t);
 
-    worldtop = fch - viewz;
-    worldbottom = ffh - viewz;
+    worldtop = fch.wrapping_sub(viewz);
+    worldbottom = ffh.wrapping_sub(viewz);
 
     midtexture = 0;
     toptexture = 0;
@@ -301,11 +301,11 @@ pub unsafe extern "C" fn store_wall_range(start: c_int, stop: c_int) {
         markceiling = 1;
 
         if(*linedef).flags & (LinedefFlag::DONTPEGBOTTOM as c_short) != 0 {
-            let vtop = ffh + *textureheight.add((*sidedef).midtexture as usize);
-            rw_midtexturemid = vtop - viewz;
+            let vtop = ffh.wrapping_add(*textureheight.add((*sidedef).midtexture as usize));
+            rw_midtexturemid = vtop.wrapping_sub(viewz);
         }
         else { rw_midtexturemid = worldtop; }
-        rw_midtexturemid += (*sidedef).rowoffset;
+        rw_midtexturemid = rw_midtexturemid.wrapping_add((*sidedef).rowoffset);
 
         (*ds_p).silhouette = SIL_BOTH;
         (*ds_p).sprtopclip = std::ptr::addr_of_mut!(screenheightarray[0]);
@@ -349,8 +349,8 @@ pub unsafe extern "C" fn store_wall_range(start: c_int, stop: c_int) {
             (*ds_p).silhouette |= SIL_TOP;
         }
 
-        worldhigh = bch - viewz;
-        worldlow = bfh - viewz;
+        worldhigh = bch.wrapping_sub(viewz);
+        worldlow = bfh.wrapping_sub(viewz);
 
         if(*frontsector).ceilingpic as c_int == skyflatnum
             && (*backsector).ceilingpic as c_int == skyflatnum
@@ -379,8 +379,8 @@ pub unsafe extern "C" fn store_wall_range(start: c_int, stop: c_int) {
             if(*linedef).flags & (LinedefFlag::DONTPEGTOP as c_short) != 0 { rw_toptexturemid = worldtop; }
             else
             {
-                let vtop = bch + *textureheight.add((*sidedef).toptexture as usize);
-                rw_toptexturemid = vtop - viewz;
+                let vtop = bch.wrapping_add(*textureheight.add((*sidedef).toptexture as usize));
+                rw_toptexturemid = vtop.wrapping_sub(viewz);
             }
         }
 
@@ -390,8 +390,13 @@ pub unsafe extern "C" fn store_wall_range(start: c_int, stop: c_int) {
             else { rw_bottomtexturemid = worldlow; }
         }
 
-        rw_toptexturemid += (*sidedef).rowoffset;
-        rw_bottomtexturemid += (*sidedef).rowoffset;
+        // ! Vanilla wraps these adds on overflow (plain C int arithmetic);
+        // ! overflow-checks-on builds must wrap identically, not panic --
+        // ! Ling's MAP07 Boom demo (boom-d2m7uvfast) drove a sidedef
+        // ! rowoffset whose add into rw_toptexturemid overflowed i32 at
+        // ! demo tic 5146 (external-oracle catch, F9-M5 curation report).
+        rw_toptexturemid = rw_toptexturemid.wrapping_add((*sidedef).rowoffset);
+        rw_bottomtexturemid = rw_bottomtexturemid.wrapping_add((*sidedef).rowoffset);
 
         if (*sidedef).midtexture != 0 {
             maskedtexture = 1;
@@ -411,9 +416,9 @@ pub unsafe extern "C" fn store_wall_range(start: c_int, stop: c_int) {
         let sineval = tables::finesine[(offsetangle >> ANGLETOFINESHIFT) as usize];
         rw_offset = FixedMul(hyp, sineval);
 
-        if rw_normalangle.wrapping_sub(rw_angle1) < ANG180 { rw_offset = -rw_offset; }
+        if rw_normalangle.wrapping_sub(rw_angle1) < ANG180 { rw_offset = rw_offset.wrapping_neg(); }
 
-        rw_offset += (*sidedef).textureoffset + (*curline).offset;
+        rw_offset = rw_offset.wrapping_add((*sidedef).textureoffset.wrapping_add((*curline).offset));
         rw_centerangle = ANG90.wrapping_add(viewangle).wrapping_sub(rw_normalangle);
 
         if fixedcolormap.is_null() {
@@ -436,24 +441,24 @@ pub unsafe extern "C" fn store_wall_range(start: c_int, stop: c_int) {
     worldtop >>= 4;
     worldbottom >>= 4;
 
-    topstep = -FixedMul(rw_scalestep, worldtop);
-    topfrac = (centeryfrac >> 4) - FixedMul(worldtop, rw_scale);
+    topstep = FixedMul(rw_scalestep, worldtop).wrapping_neg();
+    topfrac = (centeryfrac >> 4).wrapping_sub(FixedMul(worldtop, rw_scale));
 
-    bottomstep = -FixedMul(rw_scalestep, worldbottom);
-    bottomfrac = (centeryfrac >> 4) - FixedMul(worldbottom, rw_scale);
+    bottomstep = FixedMul(rw_scalestep, worldbottom).wrapping_neg();
+    bottomfrac = (centeryfrac >> 4).wrapping_sub(FixedMul(worldbottom, rw_scale));
 
     if !backsector.is_null() {
         worldhigh >>= 4;
         worldlow >>= 4;
 
         if worldhigh < worldtop {
-            pixhigh = (centeryfrac >> 4) - FixedMul(worldhigh, rw_scale);
-            pixhighstep = -FixedMul(rw_scalestep, worldhigh);
+            pixhigh = (centeryfrac >> 4).wrapping_sub(FixedMul(worldhigh, rw_scale));
+            pixhighstep = FixedMul(rw_scalestep, worldhigh).wrapping_neg();
         }
 
         if worldlow > worldbottom {
-            pixlow = (centeryfrac >> 4) - FixedMul(worldlow, rw_scale);
-            pixlowstep = -FixedMul(rw_scalestep, worldlow);
+            pixlow = (centeryfrac >> 4).wrapping_sub(FixedMul(worldlow, rw_scale));
+            pixlowstep = FixedMul(rw_scalestep, worldlow).wrapping_neg();
         }
     }
 
