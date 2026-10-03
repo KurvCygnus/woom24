@@ -61,7 +61,14 @@ function startLoop() {
 // click inside wasm, invisible to this loader). The core-side DG_CREATED
 // latch (doomgeneric.rs) is the second, authoritative layer of this guard.
 let engineStarted = false;
-document.addEventListener("woom24-started", () => { engineStarted = true; });
+document.addEventListener("woom24-started", () => {
+  engineStarted = true;
+  // Boot-completion DOM marker (F9-M4 e2e): the event itself is transient, so
+  // hosts (the playwright smoke) need a persistent latch to wait on instead
+  // of guessing when the engine exists. Pure shell surface; the engine never
+  // sees it.
+  document.documentElement.setAttribute("data-woom24-started", "1");
+});
 
 // Crash overlay (browser defect E): when the engine I_Errors, the wasm exit
 // shim traps inside woom24_frame, so until now the failure surfaced only as a
@@ -132,6 +139,8 @@ try {
     // The standard entry creates the engine synchronously; a failed start
     // throws before this line, so the gate opens on success only.
     engineStarted = true;
+    // Same boot-completion DOM marker as the launcher path (flow B hosts).
+    document.documentElement.setAttribute("data-woom24-started", "1");
     startLoop();
   };
 

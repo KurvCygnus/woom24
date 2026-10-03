@@ -1,0 +1,5 @@
+# Playwright run artifacts (never committed; the goldens live in
+# tests/browser-smoke.spec.ts-snapshots/ and ARE committed).
+node_modules/
+test-results/
+playwright-report/

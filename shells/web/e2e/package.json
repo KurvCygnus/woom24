@@ -1,0 +1,14 @@
+{
+  "name": "woom24-browser-e2e",
+  "private": true,
+  "description": "F9-M4 browser golden smoke: playwright drives the real wasm build in chromium (see docs/e2e/browser-smoke.md)",
+  "type": "module",
+  "scripts": {
+    "test": "playwright test",
+    "test:bless": "playwright test --update-snapshots",
+    "serve": "node static-server.mjs"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.50.0"
+  }
+}

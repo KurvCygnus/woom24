@@ -20,5 +20,10 @@ shells/web/scripts/scenarios/out/
 # regression data (the *.json rule above would swallow them).
 !room/tests/fixtures/soak/**
 
+# F9-M4 browser e2e: package manifests + playwright config are committed (the
+# *.json rule above would swallow them); node_modules and playwright run
+# artifacts stay ignored via shells/web/e2e/.gitignore.
+!shells/web/e2e/**
+
 # working specs/plans are local-only (never committed; see AGENTS.md Documentation Standards)
 /docs/specs/
