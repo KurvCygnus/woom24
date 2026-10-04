@@ -117,7 +117,7 @@ pub struct wbstartstruct_t {
 }
 
 /// Intermission state machine states (C `stateenum_t` in `wi_stuff.c`).
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, PartialEq, Debug)]
 pub(super) enum stateenum_t {
     /// Transitioning to the next level; brief pause before `G_WorldDone`.
     NoState = -1,

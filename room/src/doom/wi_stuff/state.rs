@@ -9,7 +9,16 @@ use crate::doom::d_player::MAXPLAYERS;
 use crate::doom::v_video::patch_t;
 
 /// Non-zero when the player pressed fire/use to skip the current count-up animation.
-pub(super) static mut acceleratestage: c_int = 0;
+///
+/// Boom made this the shared accelerate surface: a global defined here
+/// and consumed by f_finale's text-speed machine (`boom wi_stuff.c:296`,
+/// killough 3/28/98; `f_finale.c:105, 229-234`). Vanilla keeps it
+/// file-local with the same consumers inside this module only, so the
+/// wider visibility is reachability, not behavior: every consume window
+/// (the stats count-ups, `ShowNextLoc`, the Boom finale's
+/// `Get_TextSpeed`) is opened only after one of this module's inits (or
+/// Boom's `F_StartFinale`) has cleared the flag.
+pub(crate) static mut acceleratestage: c_int = 0;
 /// Console player index (0-based); set from `wbs.pnum` by `lifecycle::init_variables`.
 pub(super) static mut me: c_int = 0;
 /// Current intermission state machine state.

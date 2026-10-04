@@ -169,9 +169,12 @@ pub enum Feature
     /// (`WI_checkForAccelerate`) and the text scroll speed follows
     /// `Get_TextSpeed()` (NEWTEXTSPEED after acceleration) instead of the
     /// vanilla constant rate and button-skip
-    /// (`boom f_finale.c:229-234, 245-287`). The intermission-side
-    /// acceleration (`wi_stuff.c:1697`) has no integration-map row and
-    /// rides a later window.
+    /// (`boom f_finale.c:229-234, 245-287`). The gate arms F_Ticker's
+    /// poll of the shared accelerate surface -- the flag + poll are
+    /// Boom globals defined in wi_stuff (`boom wi_stuff.c:296, 1645`),
+    /// unified there in F3-B item 6 -- while wi_stuff's own ticker
+    /// caller (`boom wi_stuff.c:1697`) is the vanilla call site and
+    /// stays unconditional at every tier.
     BoomFinale,
     /// [BoomEngine, DEFERRED] Generalized line specials (Boom's
     /// `P_GenLine`/`genlin` family): ENABLED at the Boom profile (Boom

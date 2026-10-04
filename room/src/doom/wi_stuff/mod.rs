@@ -95,8 +95,8 @@
 //! | `WI_initStats` | `stats_sp::init_stats` | glue | private |
 //! | `WI_updateStats` | `stats_sp::update_stats` | glue | private |
 //! | `WI_drawStats` | `stats_sp::draw_stats` | glue | par row gated on `epsd < 3`; private |
-//! | `WI_checkForAccelerate` | `lifecycle::check_for_accelerate` | glue | mutates `players[i].attackdown`/`usedown` through the graduated g_game path -- player-struct writes, recorded, not extracted; private |
-//! | `WI_Ticker` | `lifecycle::ticker` | glue | `bcnt` + music start + stats dispatch; shim + pin |
+//! | `WI_checkForAccelerate` | `lifecycle::check_for_accelerate` | glue | mutates `players[i].attackdown`/`usedown` through the graduated g_game path -- player-struct writes, recorded, not extracted; Boom's shared global surface (`boom wi_stuff.c:296, 1645`): the flag + poll are re-exported `pub(crate)` at this root for f_finale's gated arm (`boom f_finale.c:84, 105, 250`, F3-B item 6); the intermission caller below is the vanilla call site |
+//! | `WI_Ticker` | `lifecycle::ticker` | glue | `bcnt` + music start + the accelerate poll (`boom wi_stuff.c:1697`, unconditional at every tier) + stats dispatch; shim + pin |
 //! | `WI_loadUnloadData` | `lifecycle::load_unload_data` | glue | port-extracted walker; the episode-1 anim-8 aliasing hack (`(*st).p[i]` shares episode 1 slot-4 patches) moves verbatim; private |
 //! | `WI_loadCallback` | `lifecycle::load_callback` | glue | `LoadCallback` fn-pointer member; private |
 //! | `WI_loadData` | `lifecycle::load_data` | glue | allocates `lnames`; shim + pin |
@@ -191,3 +191,12 @@ pub use lifecycle::{
     responder as WI_Responder, start as WI_Start, ticker as WI_Ticker,
     unload_data as WI_unloadData,
 };
+
+//* Boom-tier shared accelerate surface (F3-B item 6): Boom defines the
+//* flag as a global here (`boom wi_stuff.c:296`, killough 3/28/98) and
+//* the poll as a global function (`boom wi_stuff.c:1645-1673`) that
+//* f_finale externs for its own gated arm (`boom f_finale.c:84, 105,
+//* 250`); wi_stuff's own ticker call (`boom wi_stuff.c:1697`) is the
+//* vanilla call site and stays unconditional at every tier.
+pub(crate) use lifecycle::check_for_accelerate;
+pub(crate) use state::acceleratestage;

@@ -306,7 +306,11 @@ pub fn fast_parms() -> bool { enabled(Feature::BoomFastParms) }
 
 /// Whether the finale accelerates on attack/use and scrolls at
 /// `Get_TextSpeed()`. Vanilla: the constant `TEXTSPEED` rate and the
-/// 50-tic button skip. Boom: `boom f_finale.c:229-234, 245-287`.
+/// 50-tic button skip. Boom: `boom f_finale.c:229-234, 245-287` -- the
+/// gate arms F_Ticker's poll of the shared wi_stuff surface
+/// (`boom f_finale.c:250`); wi_stuff's own ticker caller
+/// (`boom wi_stuff.c:1697`) is the vanilla call site and runs at every
+/// tier.
 pub fn finale() -> bool { enabled(Feature::BoomFinale) }
 
 //* --- Gate-C: the MBF comp[32] + AI knob queries (F2-M4-T3) --------------

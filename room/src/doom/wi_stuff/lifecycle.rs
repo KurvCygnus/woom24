@@ -193,13 +193,21 @@ pub(super) unsafe fn draw_no_state() {
 /// This is the mechanism by which the player can skip the count-up animation by
 /// pressing fire or use during the intermission screen.
 ///
+/// This is also Boom's shared accelerate surface: the function is a global
+/// that f_finale's ticker externs for its own Boom-tier arm
+/// (`boom wi_stuff.c:1645-1673`; `f_finale.c:84, 250`), latching the same
+/// [`super::state::acceleratestage`] that `Get_TextSpeed` consumes. The
+/// intermission caller in [`ticker`] is the vanilla call site
+/// (`wi_stuff.c:1697`): unconditional at every tier, because vanilla
+/// doomgeneric carries the identical poll.
+///
 /// # Safety
 ///
 /// Reads `playeringame` and mutates each active player's `attackdown`/
 /// `usedown` flags via the global `players` array, and may set
 /// `acceleratestage`. Caller must ensure the player array is initialised.
 #[doc(alias = "WI_checkForAccelerate")]
-pub(super) unsafe fn check_for_accelerate() {
+pub(crate) unsafe fn check_for_accelerate() {
     for i in 0..MAXPLAYERS {
         if playeringame[i] != 0 {
             let player = players.as_mut_ptr().add(i);
@@ -571,5 +579,154 @@ pub unsafe extern "C" fn start(wbstartstruct: *mut wbstartstruct_t) {
         init_netgame_stats();
     } else {
         init_stats();
+    }
+}
+
+#[cfg(test)]
+mod tests
+{
+    use std::ffi::c_int;
+
+    use super::{check_for_accelerate, init_show_next_loc, ticker};
+    use crate::doom::compat::complevel::{set_live_complevel, Complevel};
+    use crate::doom::compat::live_complevel;
+    use crate::doom::d_mode;
+    use crate::doom::doomstat::gamemode;
+    use crate::doom::g_game::{playeringame, players};
+    use crate::doom::i_timer::TICRATE;
+    use crate::doom::violations::ENGINE_STATICS_TEST_LOCK;
+    use crate::doom::wi_stuff::state::{acceleratestage, bcnt, cnt, snl_pointeron, state, wbs};
+    use crate::doom::wi_stuff::types::{stateenum_t, wbstartstruct_t, SHOWNEXTLOCDELAY};
+
+    /// boom wi_stuff.c:1645-1673 at the branch level: a FRESH attack/use
+    /// press (edge, not level) latches the shared `acceleratestage`;
+    /// holding or repeating does not re-latch; releasing clears the edge
+    /// state. The f_finale ticker's Boom arm runs this same function
+    /// (`boom f_finale.c:250`), so these edge semantics are the shared
+    /// surface's, not the intermission's alone.
+    #[test]
+    fn accelerate_latches_only_on_fresh_presses()
+    {
+        let _g = ENGINE_STATICS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        unsafe
+        {
+            acceleratestage = 0;
+            let ingame_before = std::ptr::addr_of!(playeringame).read();
+            let buttons_before = std::ptr::addr_of!(players[0].cmd.buttons).read();
+            let attack_before = std::ptr::addr_of!(players[0].attackdown).read();
+            let use_before = std::ptr::addr_of!(players[0].usedown).read();
+
+            playeringame = [1, 0, 0, 0];
+            players[0].cmd.buttons = 1; // BT_ATTACK, pressed
+            players[0].attackdown = 0;
+            players[0].usedown = 0;
+
+            check_for_accelerate();
+            assert_eq!(acceleratestage, 1, "fresh attack press latches");
+            assert_eq!(std::ptr::addr_of!(players[0].attackdown).read(), 1);
+
+            // Held (no longer fresh): no new latch.
+            acceleratestage = 0;
+            check_for_accelerate();
+            assert_eq!(acceleratestage, 0, "held press does not re-latch");
+
+            // Release: the edge state resets.
+            players[0].cmd.buttons = 0;
+            check_for_accelerate();
+            assert_eq!(std::ptr::addr_of!(players[0].attackdown).read(), 0);
+
+            // A fresh USE press latches too.
+            players[0].cmd.buttons = 2;
+            check_for_accelerate();
+            assert_eq!(acceleratestage, 1, "fresh use press latches");
+
+            players[0].cmd.buttons = buttons_before;
+            players[0].attackdown = attack_before;
+            players[0].usedown = use_before;
+            playeringame = ingame_before;
+            acceleratestage = 0;
+        }
+    }
+
+    /// F3-B item 6 conformance: the acceleration is observable at the
+    /// intermission. Driving [`ticker`] (the real `boom wi_stuff.c:1697`
+    /// call site) through the `ShowNextLoc` delay: without a press the
+    /// full `SHOWNEXTLOCDELAY * TICRATE` countdown runs before the
+    /// `NoState` handoff; one fresh attack press collapses it to a single
+    /// tic. Identical at the Boom and Vanilla tiers -- the caller is the
+    /// vanilla call site (vanilla doomgeneric carries the identical poll),
+    /// so the flag unification must not have moved vanilla.
+    #[test]
+    fn intermission_accelerate_skips_the_show_next_loc_delay_at_both_tiers()
+    {
+        let _g = ENGINE_STATICS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        unsafe
+        {
+            let saved_complevel = live_complevel();
+            let saved_state = state;
+            let saved_cnt = cnt;
+            let saved_bcnt = bcnt;
+            let saved_snl = snl_pointeron;
+            let saved_acceleratestage = acceleratestage;
+            let saved_wbs = wbs;
+            let saved_gamemode = gamemode;
+            let ingame_before = std::ptr::addr_of!(playeringame).read();
+            let buttons_before = std::ptr::addr_of!(players[0].cmd.buttons).read();
+            let attack_before = std::ptr::addr_of!(players[0].attackdown).read();
+            let use_before = std::ptr::addr_of!(players[0].usedown).read();
+
+            let mut start: wbstartstruct_t = std::mem::zeroed();
+            wbs = &mut start;
+            // Commercial short-circuits the animated background (no RNG
+            // draws, no patch derefs) -- the drive targets the delay
+            // state machine alone.
+            gamemode = d_mode::commercial;
+            playeringame = [1, 0, 0, 0];
+            players[0].cmd.buttons = 0;
+            players[0].attackdown = 0;
+            players[0].usedown = 0;
+            bcnt = 5; // != 0: ticker's first-tic music start stays out of the drive
+
+            for tier in [Complevel::Boom, Complevel::Vanilla]
+            {
+                set_live_complevel(tier);
+
+                // Without a press: the full delay.
+                init_show_next_loc();
+                assert_eq!(state, stateenum_t::ShowNextLoc);
+                assert_eq!(cnt, SHOWNEXTLOCDELAY * TICRATE);
+                let mut tics: c_int = 0;
+                while state == stateenum_t::ShowNextLoc
+                {
+                    ticker();
+                    tics += 1;
+                }
+                assert_eq!(state, stateenum_t::NoState);
+                assert_eq!(tics, SHOWNEXTLOCDELAY * TICRATE, "unaccelerated delay at {tier:?}");
+                assert_eq!(acceleratestage, 0, "no residual latch at {tier:?}");
+
+                // One fresh attack press: the delay collapses to a
+                // single tic.
+                init_show_next_loc();
+                players[0].cmd.buttons = 1; // BT_ATTACK, fresh edge
+                ticker();
+                assert_eq!(state, stateenum_t::NoState, "press accelerates at {tier:?}");
+                assert_eq!(acceleratestage, 0, "init_no_state consumed the latch at {tier:?}");
+                players[0].cmd.buttons = 0;
+            }
+
+            wbs = saved_wbs;
+            gamemode = saved_gamemode;
+            bcnt = saved_bcnt;
+            cnt = saved_cnt;
+            state = saved_state;
+            snl_pointeron = saved_snl;
+            acceleratestage = saved_acceleratestage;
+            players[0].cmd.buttons = buttons_before;
+            players[0].attackdown = attack_before;
+            players[0].usedown = use_before;
+            playeringame = ingame_before;
+            set_live_complevel(saved_complevel);
+        }
     }
 }
