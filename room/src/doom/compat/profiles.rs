@@ -45,6 +45,12 @@ pub fn profile(c: Complevel) -> &'static [Feature]
                 Feature::BoomCheckAmmoNoSwitch,
                 Feature::BoomFastParms,
                 Feature::BoomFinale,
+                //* F3-B (item 8): the variable-friction engine -- line 223
+                //* friction/movefactor, the T_Friction thinkers and the
+                //* thing-friction consumption arms (boom p_spec.c:2823-2899);
+                //* runtime-gated by the demo's `variable_friction` option
+                //* byte, so a byte-0 demo keeps the frozen vanilla bodies.
+                Feature::BoomFriction,
                 // GeneralizedSpecials: ENABLED at Boom (Boom demos carry
                 // generalized lines) with the p_genlin port deferred behind
                 // the documented desync window (mod.rs F2-M3-T5) -- the
@@ -87,6 +93,11 @@ pub fn profile(c: Complevel) -> &'static [Feature]
                 Feature::BoomCheckAmmoNoSwitch,
                 Feature::BoomFastParms,
                 Feature::BoomFinale,
+                //* F3-B (item 8): the friction engine rides the Boom row at
+                //* MBF too (boom ships it at 2.02; MBF inherits the engine
+                //* and swaps the model to the sector-value form at 203 --
+                //* the `MbfEngineFixes` arms below).
+                Feature::BoomFriction,
                 Feature::GeneralizedSpecials,
                 //* F2-M4-T2: the first Mbf* capability -- RNG classes
                 //* #51-#62 plus the `basetic` insurance-shuffle anchor

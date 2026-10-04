@@ -271,14 +271,16 @@ pub unsafe extern "C" fn check_missile_range(actor: *mut mobj_t) -> Boolean
 pub unsafe extern "C" fn move_step(actor: *mut mobj_t) -> Boolean { move_step_dropoff(actor, 0) }
 
 /// MBF `P_GetMoveFactor` (killough 10/98, `mbf p_map.c:173-200`) --
-/// WINDOWED STUB (compat/mod.rs, the `T_Friction` window): the
-/// reference computes the sector-friction move factor from Boom's
-/// `sector_t.friction`/flat-translation state, which this tree does not
-/// model. The stub answers the originals, so the MBF sludge speed
-/// shrink and the ice-momentum carry in [`move_step_dropoff`] are
-/// provably no-ops until the friction subsystem lands; the branch sites
-/// and their shape are the reference's.
-fn get_move_factor(_actor: *mut mobj_t) -> (c_int, fixed_t) { (ORIG_FRICTION, ORIG_FRICTION_FACTOR as fixed_t) }
+/// F3-B item 8: the real sector-friction computation landed in
+/// `p_spec/friction.rs` (the `T_Friction` window closed). The MBF form
+/// folds `P_GetFriction` over the touched friction sectors and applies
+/// the muddy momentum ladder; the `(friction, movefactor)` pair feeds
+/// this site's sludge shrink and ice-momentum carry arms below
+/// (`mbf p_enemy.c:335-373`).
+fn get_move_factor(actor: *mut mobj_t) -> (c_int, fixed_t)
+{
+    unsafe { crate::doom::p_spec::friction::get_move_factor_mbf(actor) }
+}
 
 /// `P_Move` with killough's dropoff parameter (`mbf p_enemy.c:312-427`):
 /// move in the current direction; `dropoff` is 0 (no dropoffs), 1
@@ -299,10 +301,11 @@ unsafe fn move_step_dropoff(actor: *mut mobj_t, dropoff: c_int) -> Boolean
     if(*actor).movedir as c_uint >= 8 as c_uint { i_error!("Weird actor->movedir!"); }
 
     // killough 10/98 (mbf p_enemy.c:328-341): make monsters get affected
-    // by ice and sludge too. The knob's move-factor read is the
-    // `T_Friction` window stub (always the originals), so both the
-    // sludge speed shrink below and the ice-momentum carry at the try
-    // are inert until that window closes.
+    // by ice and sludge too. The knob's move-factor read runs the real
+    // `P_GetMoveFactor` (F3-B item 8, `p_spec/friction.rs`); below the
+    // knob or below the MBF tier the originals come back and both the
+    // sludge speed shrink here and the ice-momentum carry at the try
+    // stay provably inert.
     let movefactor_friction =
         if mbf_friends() && monsters_obey_friction() { get_move_factor(actor) }
         else { (ORIG_FRICTION, ORIG_FRICTION_FACTOR as fixed_t) };

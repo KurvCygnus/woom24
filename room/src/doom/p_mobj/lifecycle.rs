@@ -326,6 +326,11 @@ pub unsafe extern "C" fn remove_mobj(mobj: *mut mobj_t)
     // walker can reach the dying mobj through its thread.
     crate::doom::p_enemy::friends::mbf_detach_mobj(mobj as *mut mobj_t);
 
+    // F3-B item 8: the friction side-car entry dies with the thing -- a
+    // respawned thing reusing the address must not inherit the dead
+    // thing's last `T_Friction` assignment.
+    crate::doom::p_spec::friction::friction_detach_mobj(mobj as *mut mobj_t);
+
     P_RemoveThinker(&mut mobj.thinker as *mut thinker_t);
 }
 

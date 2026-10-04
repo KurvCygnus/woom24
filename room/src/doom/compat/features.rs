@@ -176,6 +176,25 @@ pub enum Feature
     /// caller (`boom wi_stuff.c:1697`) is the vanilla call site and
     /// stays unconditional at every tier.
     BoomFinale,
+    /// [BoomEngine] The variable-friction engine (phares 3/98): linedef
+    /// type 223 computes a friction/movefactor pair from its length
+    /// (`boom p_spec.c:2873-2899`) and drives the per-sector
+    /// `T_Friction` thinkers (`:2823-2845`) whose values reach the
+    /// movement code through the thing friction fields -- the XY
+    /// deceleration arm (`boom p_mobj.c:275-294`, the phares 9/10/98
+    /// "did you go anywhere" wall-stuck probe), `P_GetMoveFactor`'s
+    /// player-thrust multiplier (`boom p_map.c:128-170`), the ice bob
+    /// sub-clamp (`boom p_user.c:97-104`) and the icy-slide bounce
+    /// (`boom p_map.c:792-800`). Runtime-gated by DATA everywhere the
+    /// reference gates it: the demo header's `variable_friction` option
+    /// byte plus the `compatibility` byte / `boom_bug_compat` state -- a
+    /// demo recorded with the byte off (and every vanilla session, which
+    /// has no options block at all) keeps the frozen vanilla arms. MBF's
+    /// sector-value model (killough 8/28/98 -- `P_GetFriction`/`P_GetMoveFactor`,
+    /// `mbf p_map.c:134-200`, `mbf p_spec.c:2739-2796`) replaces the
+    /// thinker arm at demo version 203 and rides
+    /// [`Feature::MbfEngineFixes`] for the 203-only shapes.
+    BoomFriction,
     /// [BoomEngine, DEFERRED] Generalized line specials (Boom's
     /// `P_GenLine`/`genlin` family): ENABLED at the Boom profile (Boom
     /// demos carry generalized lines) with the p_genlin port deferred
@@ -292,6 +311,7 @@ pub const ALL: &[Feature] =
         Feature::BoomCheckAmmoNoSwitch,
         Feature::BoomFastParms,
         Feature::BoomFinale,
+        Feature::BoomFriction,
         Feature::GeneralizedSpecials,
         Feature::MbfRngClasses,
         Feature::MbfCompVector,

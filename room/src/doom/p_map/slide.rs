@@ -70,15 +70,41 @@ pub static mut tmymove: fixed_t = 0;
 /// the icy-floor test branches on deviations from it.
 const ORIG_FRICTION: c_int = 0xE800;
 
-/// Boom's `P_GetFriction` (killough 8/28/98, `boom p_map.c:135-175`,
-/// `mbf p_map.c:135-200`) -- WINDOWED STUB (compat/mod.rs, the
-/// `T_Friction` window): the reference derives the sector friction from
-/// Boom's `sector_t.friction`/flat-translation state, which this tree
-/// does not model. The stub answers the original value, so `icyfloor`
-/// in [`hit_slide_line`] is provably false and every icy arm is
-/// unreached until the friction subsystem lands (the same posture as
-/// the chase-side `get_move_factor` stub, p_enemy/chase.rs).
-fn get_friction(_mo: *mut mobj_t) -> c_int { ORIG_FRICTION }
+/// The icy-floor read of `P_HitSlideLine`, tier dispatched (F3-B item 8
+/// closed the `T_Friction` window; `p_spec/friction.rs` is the engine):
+///
+/// * Boom (`boom p_map.c:792-800`): `!compatibility && variable_friction
+///   && slidemo->player && onground && slidemo->friction > ORIG_FRICTION`
+///   -- players only, the p_user `onground` static, the `T_Friction`
+///   thinkers' cache.
+/// * MBF (`mbf p_map.c:998-1009`): `variable_friction && slidemo->z <=
+///   slidemo->floorz && P_GetFriction(slidemo, NULL) > ORIG_FRICTION` --
+///   every thing, the on-demand sector fold.
+///
+/// At Vanilla no options latch exists, so `variable_friction` is false
+/// and both arms answer "not icy" (matching the reference tiers, where
+/// the ice requires the option byte too).
+unsafe fn icy_floor() -> bool
+{
+    let variable_friction = crate::doom::p_spec::friction::variable_friction();
+    if !variable_friction { return false; }
+
+    if crate::doom::compat::queries::mbf_engine_fixes()
+    {
+        (*slidemo).z <= (*slidemo).floorz
+            && crate::doom::p_spec::friction::get_friction(
+                slidemo as *mut _,
+                std::ptr::null_mut(),
+            ) > ORIG_FRICTION
+    }
+    else
+    {
+        !(*slidemo).player.is_null()
+            && !crate::doom::compat::demo::boom_bug_compat()
+            && crate::doom::p_user::state::onground != 0
+            && crate::doom::p_spec::friction::thing_friction(slidemo as *mut _) > ORIG_FRICTION
+    }
+}
 
 /// Project the current `(tmxmove, tmymove)` velocity onto linedef `ld`.
 ///
@@ -87,16 +113,15 @@ fn get_friction(_mo: *mut mobj_t) -> c_int { ORIG_FRICTION }
 /// Handles horizontal and vertical walls as fast special cases; uses
 /// trigonometry for diagonal walls.
 ///
-/// The MBF/Boom icy floor (F2-M4-T5, `mbf p_map.c:984-1042`): when the
-/// mover stands on ice, a steep approach BOUNCES (momentum halved,
+/// The MBF/Boom icy floor (F2-M4-T5 + F3-B item 8, `mbf p_map.c:984-1042`):
+/// when the mover stands on ice, a steep approach BOUNCES (momentum halved,
 /// reflected / absorbed) instead of sliding, and `sfx_oof` plays. The
 /// version dispatch is the T5 threshold itself -- at 203 the bounce
 /// requires a momentum above `4*FRACUNIT` (killough 10/98: only bounce
-/// if hit hard), Boom's arm is the compatibility byte. Every icy arm is
-/// gated on the friction reads (`variable_friction` option byte +
-/// `P_GetFriction > ORIG_FRICTION`), whose stubs answer "not icy"
-/// (the `T_Friction` window) -- provably unreached until it closes;
-/// the non-icy paths are the frozen vanilla lines.
+/// if hit hard), Boom's arm is the compatibility byte. The friction
+/// reads behind `icy_floor()` are the real engine since item 8 (the
+/// thinkers' cache at Boom, the `P_GetFriction` fold at MBF); the
+/// non-icy paths are the frozen vanilla lines.
 ///
 /// ## Technical Details
 ///
@@ -128,14 +153,10 @@ pub unsafe extern "C" fn hit_slide_line(ld: *mut line_t)
     let ld = &*ld;
 
     // phares, killough 10/98 (mbf p_map.c:998-1009): only bounce if hit
-    // hard (prevents wobbling) -- the threshold dispatch. Below the MBF
-    // tier Boom's arm reads the demo header's compatibility byte; at
-    // Vanilla no options latch exists, so `variable_friction` is false
-    // and the whole predicate is data-dead there (matching the
-    // reference tiers, where the ice requires the option byte too).
-    let variable_friction = crate::doom::compat::demo::boom_options()
-        .map(|o| o.variable_friction != 0)
-        .unwrap_or(false);
+    // hard (prevents wobbling) -- the threshold dispatch. At 203 the
+    // bounce requires a momentum above `4*FRACUNIT`; Boom's arm is the
+    // demo header's compatibility byte (F3-B item 3 landed the guard
+    // dispatch, item 8 closed the friction read).
     let threshold_ok = if crate::doom::compat::queries::mbf_engine_fixes()
     {
         P_AproxDistance(tmxmove, tmymove) > 4 * FRACUNIT
@@ -144,10 +165,7 @@ pub unsafe extern "C" fn hit_slide_line(ld: *mut line_t)
     {
         !crate::doom::compat::demo::boom_bug_compat()
     };
-    let icyfloor = threshold_ok
-        && variable_friction
-        && (*slidemo).z <= (*slidemo).floorz
-        && get_friction(slidemo) > ORIG_FRICTION;
+    let icyfloor = threshold_ok && icy_floor();
 
     if ld.slopetype == ST_HORIZONTAL
     {

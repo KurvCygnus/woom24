@@ -33,20 +33,25 @@
 //!
 //! ## Missing-engine-feature windows (F2-M3-T3 fix round)
 //!
-//! Two more Boom behaviors have no branch because the engine feature
-//! they gate does not exist in this tree yet; both desync only Boom
-//! demos recorded with the option byte off / played on friction maps:
+//! The `T_Friction` window (variable-friction sector thinkers + the
+//! thing/sector friction fields) CLOSED in F3-B item 8: the engine lives
+//! in `p_spec/friction.rs` behind `Feature::BoomFriction` (the Boom tier
+//! runs the `T_Friction` thinkers; MBF's sector-value model -- killough
+//! 8/28/98 `P_GetFriction`/`P_GetMoveFactor` -- replaces the thinker arm
+//! at 203, and the `monster_friction` knob's move-factor consumption is
+//! live through it). Still open from that round:
 //!
-//! * `T_Friction` (variable-friction sector thinkers, `boom
-//!   p_spec.c:2779-2845` + the `variable_friction` option byte the
-//!   demo codec already parses): our doomgeneric baseline has no
-//!   friction thinker and no `mobj_t.friction`/`movefactor` fields --
-//!   the whole thinker is a port, not a branch. Boom demos on icy/muddy
-//!   sectors keep vanilla stopping until it lands.
-//! * The ice bob sub-clamp (`boom p_user.c:97-104`: bob clamped at
-//!   `MAXBOB>>2` when `mo->friction > ORIG_FRICTION`) reads the same
-//!   missing `mobj_t.friction`; the `player_bobbing` option-byte arm
-//!   around it IS wired (`p_user/view.rs`).
+//! * The ice bob sub-clamp's MBF replacement (killough 10/98's bobbing
+//!   rewrite: `P_Bob`, the `player->momx/momy` bob-momentum fields, the
+//!   `bobfactor` split in `P_MovePlayer`, bob from the player momentum
+//!   in `P_CalcHeight`) stays a render-side window -- `player_t` has no
+//!   momentum fields here and the rewrite's outputs are presentation
+//!   state the simulation never reads. The BOOM sub-clamp (`boom
+//!   p_user.c:97-104`, bob at `MAXBOB>>2` on ice) IS wired
+//!   (`p_user/view.rs`).
+//! * The `heightsec` swimmable-water arm of `P_GetFriction` (`mbf
+//!   p_map.c:157-159`) is carried statically false -- Boom's water
+//!   engine does not exist in this tree.
 //!
 //! ## Generalized-specials deferment (F2-M3-T5)
 //!
@@ -59,14 +64,14 @@
 //! `docs/DESIGN.md`'s F2 row, and in the F2-M3 spec. The p_genlin port is
 //! an explicit follow-up (rides F3 planning); when it lands, the
 //! capability activates behind the existing query seam.
-//!   around it IS wired (`p_user/view.rs`).
 //!
 //! ## MBF structural windows (F2-M4-T4)
 //!
-//! Four MBF AI structures need Boom-era engine state this tree does not
-//! model (the same families as the Boom windows above); the T4 branches
-//! land with these sub-arms deferred, and each desyncs only an MBF demo
-//! whose knob/comp bits activate the missing arm:
+//! The MBF AI structures that still need Boom-era engine state this tree
+//! does not model (the same families as the Boom windows above); the T4
+//! branches landed with these sub-arms deferred, and each desyncs only
+//! an MBF demo whose knob/comp bits activate the missing arm (the
+//! fourth, `monster_friction`'s move-factor, closed in F3-B item 8):
 //!
 //! * `P_IsUnderDamage` (crusher-press sensing, `mbf p_enemy.c:287-297`)
 //!   walks the msecnode `touching_sectorlist` -- the same missing
@@ -80,10 +85,10 @@
 //!   lift-special tag scan, `:260-272`) carries the arm in practice:
 //!   an activating lift line always carries the sector's tag.
 //! * `monster_friction`'s move-factor (`P_GetMoveFactor`/`P_GetFriction`,
-//!   `mbf p_map.c:173-200`) reads Boom's sector `friction`/`movefactor`
-//!   state -- the `T_Friction` window above. The stub answers the
-//!   originals, making the MBF ice/sludge branches provably no-ops
-//!   until the friction subsystem lands.
+//!   `mbf p_map.c:173-200`) is LIVE since F3-B item 8: the sector
+//!   friction engine (`p_spec/friction.rs`) answers the real values and
+//!   the chase-side sludge/ice arms consume them through
+//!   `monsters_obey_friction()`.
 //! * `P_SetTarget`'s reference counts (`mbf p_tick.c:181-187`) delay an
 //!   mobj's free while thinkers still point at it (the zombie-lifetime
 //!   machinery). The pointer writes are ported, the refcounts are not:
@@ -169,6 +174,7 @@ mod tests
                 Feature::BoomCheckAmmoNoSwitch,
                 Feature::BoomFastParms,
                 Feature::BoomFinale,
+                Feature::BoomFriction,
                 Feature::GeneralizedSpecials,
             ] as &[Feature]
         );
@@ -202,6 +208,7 @@ mod tests
                 Feature::BoomCheckAmmoNoSwitch,
                 Feature::BoomFastParms,
                 Feature::BoomFinale,
+                Feature::BoomFriction,
                 Feature::GeneralizedSpecials,
                 Feature::MbfRngClasses,
                 Feature::MbfCompVector,

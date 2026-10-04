@@ -77,7 +77,7 @@ static mut CFG_KNOBS: MbfKnobs = MbfKnobs
     monster_friction: 1,
     help_friends: 1,
     dog_jumping: 1,
-    monkeys: 0,
+    monkeys: 0
 };
 
 /// The config-side knob values (the engine-effective row the recording

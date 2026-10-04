@@ -66,14 +66,35 @@ pub extern "C" fn P_MovePlayer(player: *mut PlayerT)
         // Do not let the player control movement if not onground.
         onground = ((*mo).z <= (*mo).floorz) as c_int;
 
-        if cmd.forwardmove != 0 && onground != 0 { P_Thrust(player, (*mo).angle, cmd.forwardmove as fixed_t * 2048); }
+        // phares 3/19/98 (boom p_user.c:180, mbf p_user.c:191): the thrust
+        // multiplier is `P_GetMoveFactor` -- ORIG_FRICTION_FACTOR (2048)
+        // on a normal floor, the friction-engine value on ice/mud.
+        // MBF's form (killough 8/28/98) computes on demand; Boom's reads
+        // the `T_Friction` thinkers' cache with the consume-reset. The
+        // MBF bobfactor split (`P_Bob`/`bobfactor`, mbf p_user.c:197-210)
+        // is the killough 10/98 bobbing rewrite -- a documented
+        // render-side window; the thrust half is this multiplier.
+        let movefactor: fixed_t = if crate::doom::compat::queries::mbf_engine_fixes()
+        {
+            crate::doom::p_spec::friction::get_move_factor_mbf(mo).1 as fixed_t
+        }
+        else if crate::doom::compat::queries::boom_friction()
+        {
+            crate::doom::p_spec::friction::get_move_factor_boom(mo) as fixed_t
+        }
+        else
+        {
+            2048
+        };
+
+        if cmd.forwardmove != 0 && onground != 0 { P_Thrust(player, (*mo).angle, cmd.forwardmove as fixed_t * movefactor); }
 
         if cmd.sidemove != 0 && onground != 0
         {
             P_Thrust(
                 player,
                 (*mo).angle.wrapping_sub(ANG90),
-                cmd.sidemove as fixed_t * 2048,
+                cmd.sidemove as fixed_t * movefactor,
             );
         }
 

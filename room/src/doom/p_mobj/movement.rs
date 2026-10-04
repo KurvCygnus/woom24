@@ -10,7 +10,7 @@ use std::os::raw::c_int;
 use crate::doom::d_player::{PlayerT, CF_NOMOMENTUM};
 use crate::doom::doomstat::gameversion;
 use crate::doom::info::{self, *};
-use crate::doom::m_fixed::{FixedMul, FRACUNIT};
+use crate::doom::m_fixed::{fixed_t, FixedMul, FRACBITS, FRACUNIT};
 use crate::doom::p_map::{ceilingline, P_SlideMove, P_TryMove};
 use crate::doom::p_maputl::P_AproxDistance;
 use crate::doom::p_telept::{line_t, mobj_t};
@@ -37,13 +37,16 @@ use super::state::{explode_missile, set_mobj_state};
 /// The sub-step loop halves any momentum component above
 /// `MAXMOVE / 2` and retries, so collision callbacks see the same
 /// half-step sequence vanilla produced. On a blocked move the
-/// missile/sky-hack arm order (ceilingline -> sky check -> remove,
-/// else explode) and the player slide dispatch are statement-order
-/// load-bearing, as is the friction ladder: the stop-snap arm (below
-/// `STOPSPEED` with no input) resets the player run state via the
-/// state-index probe before zeroing momentum, while the other arm
-/// applies `FixedMul(mom, FRICTION)` -- draw-free but order-pinned by
-/// the goldens.
+/// MBF ice wall-bounce / player slide / missile-sky dispatch order and
+/// the ceilingline -> sky check -> remove -> explode ladder are
+/// statement-order load-bearing. The deceleration tail is tier
+/// dispatched: the stop-snap arm (below `STOPSPEED` with no input)
+/// resets the player run state via the state-index probe before zeroing
+/// momentum; MBF recomputes friction on demand (`P_GetFriction`, mbf
+/// p_mobj.c:320-343); Boom reads the `T_Friction` thinkers' cache with
+/// the phares 9/10/98 "did you go anywhere" wall-stuck probe (boom
+/// p_mobj.c:275-294); vanilla keeps the constant-FRICTION body the
+/// goldens pin. Draw-free throughout, order-pinned by the goldens.
 ///
 /// ## On Calling
 ///
@@ -87,6 +90,14 @@ pub unsafe extern "C" fn xy_movement(mo: *mut mobj_t)
     xmove = mo.momx;
     ymove = mo.momy;
 
+    // phares 9/10/98 (boom p_mobj.c:171-173): the pre-move position,
+    // probed by the Boom deceleration arm's "did you go anywhere" test
+    // below (reduces bobbing/momentum on ice when stuck against a
+    // wall). Captured unconditionally, exactly where the reference
+    // captures it; only the Boom arm reads it.
+    let oldx = mo.x;
+    let oldy = mo.y;
+
     loop
     {
         // killough 8/9/98 (mbf p_mobj.c:178-183): fix bug in original
@@ -115,7 +126,48 @@ pub unsafe extern "C" fn xy_movement(mo: *mut mobj_t)
 
         if P_TryMove(mo as *mut _ as *mut CffiMobj, ptryx, ptryy) == 0
         {
-            if !mo.player.is_null() { P_SlideMove(mo as *mut _ as *mut CffiMobj); }
+            // killough 10/98 (mbf p_mobj.c:202-247): monsters bounce off
+            // walls on ice -- a non-player whose blocking line is
+            // recorded, standing on an icy sector, has its momentum
+            // reflected away from the wall (and perpendicular-slowed
+            // under gravity) instead of stopping dead. Version-gated at
+            // 203; `MF_BOUNCES` is the DEH-only disjunct (report §3.7 --
+            // no stock thing carries the bit). The friction read is the
+            // real `P_GetFriction` (F3-B item 8).
+            if crate::doom::p_spec::friction::mbf_ice_wall_bounce(
+                mo as *mut mobj_t,
+                crate::doom::p_map::blockline
+            )
+            {
+                let bl = crate::doom::p_map::blockline as *mut line_t;
+                if !bl.is_null()
+                {
+                    let r: fixed_t = (((*bl).dx >> FRACBITS) * mo.momx
+                        + ((*bl).dy >> FRACBITS) * mo.momy)
+                        / (((*bl).dx >> FRACBITS) * ((*bl).dx >> FRACBITS)
+                            + ((*bl).dy >> FRACBITS) * ((*bl).dy >> FRACBITS));
+                    let x = FixedMul(r, (*bl).dx);
+                    let y = FixedMul(r, (*bl).dy);
+
+                    // reflect momentum away from wall
+                    mo.momx = x * 2 - mo.momx;
+                    mo.momy = y * 2 - mo.momy;
+
+                    // if under gravity, slow down in direction
+                    // perpendicular to wall.
+                    if mo.flags & MF_NOGRAVITY == 0
+                    {
+                        mo.momx = (mo.momx + x) / 2;
+                        mo.momy = (mo.momy + y) / 2;
+                    }
+                }
+                else
+                {
+                    mo.momx = 0;
+                    mo.momy = 0;
+                }
+            }
+            else if !mo.player.is_null() { P_SlideMove(mo as *mut _ as *mut CffiMobj); }
             else if mo.flags & MF_MISSILE != 0
             {
                 let cl = ceilingline;
@@ -193,13 +245,63 @@ pub unsafe extern "C" fn xy_movement(mo: *mut mobj_t)
             let states_ptr = std::ptr::addr_of!(info::states) as *const State;
             let state_idx = (state_ptr as usize - states_ptr as usize) / std::mem::size_of::<State>();
             let run_offset = state_idx as c_int - S_PLAY_RUN1;
-            if(0..4).contains(&run_offset) { set_mobj_state(mo as *mut mobj_t, S_PLAY); }
+            if(0..4).contains(&run_offset)
+            {
+                // killough 10/98 (mbf p_mobj.c:308-311): don't affect the
+                // main player when a voodoo doll stops, except in old
+                // demos. This tree has no voodoo dolls (`players[].mo` is
+                // the only player mobj), so the guard is always true at
+                // 203 -- carried for the cite.
+                let voodoo_ok = !crate::doom::compat::queries::mbf_engine_fixes()
+                    || (*player).mo as *mut c_void == mo as *mut mobj_t as *mut c_void;
+                if voodoo_ok { set_mobj_state(mo as *mut mobj_t, S_PLAY); }
+            }
         }
         mo.momx = 0;
         mo.momy = 0;
+        // killough 10/98 (mbf p_mobj.c:314-315): kill any bobbing
+        // momentum too -- `player->momx/momy` are MBF's bob-momentum
+        // fields (the killough 10/98 bobbing rewrite, a render-side
+        // window); this tree has no such fields and nothing to zero.
+    }
+    else if crate::doom::compat::queries::mbf_engine_fixes()
+    {
+        // killough 8/28/98 + 10/98 (mbf p_mobj.c:320-343): friction is
+        // computed on demand via `P_GetFriction` (F3-B item 8); reducing
+        // player momentum is no longer needed to reduce bobbing, so the
+        // reference's follow-up `player->momx/momy` ORIG step (its
+        // bob-momentum fields) has no counterpart here -- the bobbing
+        // rewrite stays a documented render-side window.
+        let friction = crate::doom::p_spec::friction::get_friction(mo as *mut mobj_t, std::ptr::null_mut());
+        mo.momx = FixedMul(mo.momx, friction);
+        mo.momy = FixedMul(mo.momy, friction);
+    }
+    else if crate::doom::compat::queries::boom_friction()
+    {
+        // phares 3/17/98 + 9/10/98 (boom p_mobj.c:275-294): friction was
+        // adjusted by the `T_Friction` thinkers for icy or muddy floors;
+        // otherwise it was never touched and remained at ORIG. When the
+        // thing went nowhere this tic, the ORIGINAL friction applies --
+        // keeps enough momentum around to break free when mildly stuck
+        // in a wall. The stored friction is consumed and reset to the
+        // ORIG sentinel for the next tic (`:293`).
+        if oldx == mo.x && oldy == mo.y
+        {
+            mo.momx = FixedMul(mo.momx, crate::doom::p_spec::friction::ORIG_FRICTION);
+            mo.momy = FixedMul(mo.momy, crate::doom::p_spec::friction::ORIG_FRICTION);
+        }
+        else
+        {
+            let friction = crate::doom::p_spec::friction::thing_friction(mo as *mut mobj_t);
+            mo.momx = FixedMul(mo.momx, friction);
+            mo.momy = FixedMul(mo.momy, friction);
+        }
+        crate::doom::p_spec::friction::reset_thing_friction(mo as *mut mobj_t);
     }
     else
     {
+        // The frozen vanilla body (the goldens pin it): the constant
+        // FRICTION deceleration.
         mo.momx = FixedMul(mo.momx, FRICTION);
         mo.momy = FixedMul(mo.momy, FRICTION);
     }

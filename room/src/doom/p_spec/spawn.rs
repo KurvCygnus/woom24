@@ -109,4 +109,10 @@ pub unsafe extern "C" fn spawn_specials()
     // persists); no-op at Vanilla (F2-M3-T4).
     crate::doom::p_plats::state::activeplats_pool_reset();
     for i in 0..MAXBUTTONS { buttonlist[i] = std::mem::zeroed(); }
+
+    // F3-B item 8 (boom p_spec.c:2490): the friction thinkers spawn
+    // after the scrollers and before the line-special switch; the
+    // sector VALUES are stored at both tiers (dsda p_spec.c:4264-4265),
+    // the thinkers only where `friction_thinkers()` holds.
+    super::friction::spawn_friction();
 }

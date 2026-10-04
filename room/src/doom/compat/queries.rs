@@ -313,6 +313,29 @@ pub fn fast_parms() -> bool { enabled(Feature::BoomFastParms) }
 /// tier.
 pub fn finale() -> bool { enabled(Feature::BoomFinale) }
 
+/// Whether the variable-friction engine is live (F3-B item 8): the line
+/// type 223 friction/movefactor computation (`boom p_spec.c:2873-2899`),
+/// the `T_Friction` thinker lifecycle (`:2823-2845`) and the thing-
+/// friction consumption arms (the XY deceleration probe, the player
+/// thrust multiplier, the ice bob sub-clamp, the icy-slide bounce).
+/// Vanilla: false -- no friction engine exists there. The RUNTIME gates
+/// stay data-keyed at every enabled tier (`variable_friction` option
+/// byte + `boom_bug_compat`), exactly as the reference gates them
+/// (`compatibility || !variable_friction` bails, boom p_spec.c:2830).
+pub fn boom_friction() -> bool { enabled(Feature::BoomFriction) }
+
+/// Whether friction reaches things through the per-sector `T_Friction`
+/// thinkers writing the thing friction cache (the Boom model, `boom
+/// p_spec.c:2823-2845`). MBF's killough 8/28/98 redesign removed the
+/// thinkers -- friction became a sector property consumed on demand via
+/// `P_GetFriction` (`mbf p_spec.c:2739-2796`, `mbf p_map.c:134-166`) --
+/// so the thinker arm is dead at demo version 203 exactly as dsda's
+/// matured spawn gates it (`use_thinker = !demo_compatibility &&
+/// !mbf_features`, dsda p_spec.c:4245-4247). The sector VALUES are set
+/// at both tiers regardless (`P_ApplySectorFriction` always writes
+/// `sectors[].friction/movefactor`, dsda p_spec.c:4264-4265).
+pub fn friction_thinkers() -> bool { enabled(Feature::BoomFriction) && !enabled(Feature::MbfEngineFixes) }
+
 //* --- Gate-C: the MBF comp[32] + AI knob queries (F2-M4-T3) --------------
 //* The comp vector is DATA latched at demo load (`compat::demo::mbf_comp`,
 //* `mbf_demo_state`), never 32 Complevel variants (report §3.8): these
@@ -498,6 +521,9 @@ mod tests
                 ("check_ammo_no_switch", check_ammo_no_switch),
                 ("fast_parms", fast_parms),
                 ("finale", finale),
+                // F3-B item 8: the friction engine (the runtime gates are
+                // data-keyed, this is the capability itself).
+                ("boom_friction", boom_friction),
             ];
         // The gate-B queries: additionally keyed to the demo header's
         // compatibility byte.
@@ -582,8 +608,9 @@ mod tests
         assert_eq!(infighting_style(), InfightStyle::Vanilla, "no knob below MBF");
 
         // Every T3 capability is represented by exactly one query above
-        // (F3-B: slide_round_guard joined the plain set, 21 -> 22).
-        assert_eq!(plain.len() + gate_b.len(), 22);
+        // (F3-B: slide_round_guard joined the plain set, 21 -> 22; item 8:
+        // boom_friction joined it, 22 -> 23).
+        assert_eq!(plain.len() + gate_b.len(), 23);
         for cap in ALL
         {
             assert!(
@@ -614,6 +641,10 @@ mod tests
                         | Feature::BoomCheckAmmoNoSwitch
                         | Feature::BoomFastParms
                         | Feature::BoomFinale
+                        // F3-B item 8: the friction engine; `boom_friction`
+                        // is in the plain list above (live at Boom+Mbf,
+                        // false at Vanilla).
+                        | Feature::BoomFriction
                         // GeneralizedSpecials: enabled at Boom, deferred at
                         // the call sites until the p_genlin port (mod.rs
                         // F2-M3-T5) -- no query exists for it yet.

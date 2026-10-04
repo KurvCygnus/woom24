@@ -100,6 +100,13 @@ pub extern "C" fn setup_level(episode: c_int, map: c_int, _playermask: c_int, _s
         // a level or tier change (report R2).
         crate::doom::p_enemy::friends::mbf_init_thinkers();
 
+        // F3-B item 8: the friction level state (sector values, the
+        // thing cache, the has-friction flag) dies with the level too --
+        // `P_SpawnFriction` re-seeds it per level (the reference init
+        // loop, mbf p_spec.c:2744-2748), the wipe clears the thing
+        // cache's cross-level residue.
+        crate::doom::p_spec::friction::friction_init_level();
+
         // Find map name.
         let mut lumpname = [0i8; 9];
         if gamemode == d_mode::commercial

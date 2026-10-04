@@ -39,24 +39,40 @@ pub extern "C" fn P_CalcHeight(player: *mut PlayerT)
         // option byte is 0 -- upstream's `demo_compatibility` clause is
         // always false at the Boom tier (boom g_game.c:1993), so the byte
         // alone decides there; vanilla demos have no options block and
-        // always bob. Boom's else arm additionally clamps the bob at
-        // MAXBOB>>2 on ice (`mo->friction > ORIG_FRICTION`) -- that
-        // sub-clamp reads the friction engine and rides the T_Friction
-        // deferment window (see `compat` module docs), as does the
-        // `T_Friction` thinker itself (`boom p_spec.c:2829`).
+        // always bob.
+        // F3-B item 8: the T_Friction window closed -- Boom's else arm
+        // applies the phares 9/9/98 ice sub-clamp (`boom p_user.c:97-104`):
+        // when the thing friction cache holds an icy value (> ORIG), the
+        // bob clamps at MAXBOB>>2 instead of MAXBOB. The cache read is
+        // non-consuming (the XY arm owns the consume-reset), so the
+        // value survives into P_PlayerThink exactly as the reference
+        // field does. `bob_amplitude` computes the shared
+        // squares->>2-then-MAXBOB form; min-ing MAXBOB>>2 on ice is
+        // value-equivalent to the reference's if/else clamp pair.
+        // (MBF's killough 10/98 bobbing rewrite -- bob from the player
+        // momentum fields, no sub-clamp -- is the render-side window.)
         let bobbing = match crate::doom::compat::demo::boom_options()
         {
             Some(o) => o.player_bobbing != 0,
             None => true,
         };
-        if bobbing
+        let mut bob: fixed_t = if bobbing
         {
-            (*player).bob = bob_amplitude((*mo).momx, (*mo).momy);
+            bob_amplitude((*mo).momx, (*mo).momy)
         }
         else
         {
-            (*player).bob = 0;
+            0
+        };
+        if crate::doom::compat::queries::boom_friction()
+            && !crate::doom::compat::queries::mbf_engine_fixes()
+            && crate::doom::p_spec::friction::thing_friction(mo)
+                > crate::doom::p_spec::friction::ORIG_FRICTION
+        {
+            let maxbob_quarter = super::state::MAXBOB >> 2;
+            if bob > maxbob_quarter { bob = maxbob_quarter; }
         }
+        (*player).bob = bob;
 
         if ((*player).cheats & CF_NOMOMENTUM) != 0 || onground == 0
         {
