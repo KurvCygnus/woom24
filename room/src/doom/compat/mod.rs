@@ -65,6 +65,13 @@
 //! an explicit follow-up (rides F3 planning); when it lands, the
 //! capability activates behind the existing query seam.
 //!
+//! F3-B item 1a landed the DECODE half of the port as pure code
+//! (`genlin` -- the bit-packed layout decoded to a typed descriptor, the
+//! encode inverse, and the conformance tables); the dispatch integration
+//! (the walk/use/shoot/push arms behind the capability query, item 1b)
+//! is still outstanding, so the desync window itself is unchanged until
+//! then.
+//!
 //! ## MBF structural windows (F2-M4-T4)
 //!
 //! The MBF AI structures that still need Boom-era engine state this tree
@@ -99,6 +106,7 @@
 pub mod complevel;
 pub mod demo;
 pub mod features;
+pub mod genlin;
 pub mod limits;
 pub mod options;
 pub mod pool;
