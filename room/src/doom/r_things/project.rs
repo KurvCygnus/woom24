@@ -6,7 +6,6 @@ use std::ffi::{c_int, c_void};
 use std::ptr;
 
 use crate::doom::c_ffi::{vissprite_t, MINZ};
-#[cfg(feature = "rangecheck")]
 use crate::i_error;
 use crate::doom::info::*;
 use crate::doom::m_fixed::{FixedDiv, FixedMul, FRACBITS, FRACUNIT};
@@ -25,7 +24,6 @@ use super::state::{
     VISSPRITES_HEAP, VISSPRITES_HEAP_CAP, VISSPRITES_LIVE_BASE, VISSPRITES_LIVE_CAP,
 };
 
-#[cfg(feature = "rangecheck")]
 use super::state::numsprites;
 
 /// Reset the vissprite pool to empty at the start of each frame.
@@ -220,24 +218,21 @@ pub unsafe extern "C" fn project_sprite(thing: *mut c_void) {
     if tx.abs() > (tz << 2) { return; }
 
     // Decide which patch to use for sprite relative to player.
-    #[cfg(feature = "rangecheck")]
-    {
-        if(*thing).sprite as u32 >= numsprites as u32 { i_error!("R_ProjectSprite: invalid sprite number {}", (*thing).sprite); }
-    }
+    if(*thing).sprite as u32 >= numsprites as u32 { i_error!("R_ProjectSprite: invalid sprite number {}", (*thing).sprite); }
 
     let sprdef = &*(sprites as *mut spritedef_t).add((*thing).sprite as usize);
-    #[cfg(feature = "rangecheck")]
-    {
-        if ((*thing).frame & FF_FRAMEMASK) >= sprdef.numframes {
-            if sprdef.numframes == 0 {
-                return; // sprite lump not present in this WAD — skip silently
-            }
-            i_error!(
-                "R_ProjectSprite [THING]: invalid sprite frame {} : {}",
-                (*thing).sprite,
-                (*thing).frame
-            );
+    // MBF reference (r_things.c:456-462) I_Errors unconditionally on a bad
+    // frame — the behavior is not gated behind a feature and the zero-frame
+    // case reports rather than skipping silently (F2-M4 wave review M-item).
+    if ((*thing).frame & FF_FRAMEMASK) >= sprdef.numframes {
+        if sprdef.numframes == 0 {
+            i_error!("R_ProjectSprite: sprite lump not present in this WAD");
         }
+        i_error!(
+            "R_ProjectSprite [THING]: invalid sprite frame {} : {}",
+            (*thing).sprite,
+            (*thing).frame
+        );
     }
     let sprframe = &*sprdef
         .spriteframes
