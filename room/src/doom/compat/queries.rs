@@ -174,8 +174,14 @@ pub fn true_two_sided() -> bool { gate_b(Feature::BoomTrueTwoSided) }
 
 /// Whether the surrounding-height finders use the overflow-safe
 /// initial values/targets. Vanilla: the vanilla sentinels. Boom,
-/// compat=0: `boom p_spec.c:313-316, 470-474, 505-509` +
-/// `boom p_floor.c:555-604`.
+/// compat=0: `boom p_spec.c:313-316, 470-474, 505-509, 543-544,
+/// 582-586` + `boom p_floor.c:555-604`. The two shortest-texture
+/// sites are Boom-ONLY finders (`P_FindShortestTextureAround`/
+/// `P_FindShortestUpperAround`, the generalized movers' FbyST/CbyST
+/// targets) whose sentinels the reference keys on the same
+/// `compatibility` byte (`p_spec.c:543-544`/`:582-586`, latched from
+/// the demo header at `g_game.c:1993-1994`) -- they gate here with the
+/// shared vanilla finders (F3-B 1b review MAJOR-1).
 pub fn height_inits() -> bool { gate_b(Feature::BoomHeightInits) }
 
 /// Whether archvile resurrections restore `info` height/radius (the

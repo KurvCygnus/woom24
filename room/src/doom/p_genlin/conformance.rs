@@ -745,3 +745,119 @@ fn no_capability_fall_through_keeps_the_pre_1b_behavior()
     latch_boom();
     to_vanilla();
 }
+
+/// The F3-B 1b review MINOR-1 shape: the use ladder's decoded-but-
+/// wrong-class arm answers REFUSED (p_switch.c:328-330 `default:
+/// return false`) instead of falling through -- a walk/gun-class
+/// generalized number pressed with Use stops the use-ray exactly where
+/// Boom's does (`PTR_UseTraverse` continues only on 0) -- while a
+/// non-generalized special keeps the decode-fail fall-through into the
+/// classic tail.
+#[test]
+fn use_ladder_wrong_class_refuses_and_decode_fail_falls_through()
+{
+    let _g = ENGINE_STATICS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    boot_engine_once();
+    latch_boom();
+
+    unsafe
+    {
+        // A W1 (walk-class) generalized floor pressed with Use by a
+        // player: the ladder decodes it, admits it past the tag rule
+        // (tag != 0), sets the line function -- and the trigger switch's
+        // default arm answers 0. The classic tail must NOT run.
+        let mut fx = GenFixture::new(7);
+        let special = floor_by24_up(Trigger::WalkOnce, FloorChange::None, Model::Trigger);
+        let line = fx.trigger_line(special, 7);
+        let r = P_UseSpecialLine(player_thing() as *mut mobj_t as *mut c_void, line, 0);
+        assert_eq!(r, 0, "the wrong-class use is refused, not fallen through");
+        assert!(fx.busy(0).is_null(), "no mover starts");
+        assert!(fx.busy(1).is_null());
+        assert_eq!(fx.raw_special(), special, "the special stays armed");
+        drop(fx);
+
+        // The decode-FAIL path keeps falling through: a non-generalized
+        // number (special 1, the manual door) reaches the classic
+        // dispatch at Boom and opens it there.
+        let mut fx = GenFixture::new(0);
+        // EV_VerticalDoor resolves its sector through the BACK sidedef
+        // (sidenum[1]); point side 0 at s1 like a real map's sidedef.
+        let s1 = &mut fx.sec_storage[1] as *mut c_ffi::sector_t;
+        fx.side_storage[0].sector = s1;
+        let line = fx.trigger_line(1, 0);
+        let r = P_UseSpecialLine(player_thing() as *mut mobj_t as *mut c_void, line, 0);
+        assert_eq!(r, 1, "the classic tail answers 1");
+        let d = fx.busy(1) as *mut vldoor_t;
+        assert!(!d.is_null(), "the manual door opened through the classic tail");
+        assert_eq!((*d).direction, 1, "the door thinker is the opening vld_normal door");
+    }
+
+    to_vanilla();
+}
+
+/// The F3-B 1b review MAJOR-1 end-to-end: the generalized floor's
+/// FbyST destination keys on the compatibility BYTE through the
+/// shortest-texture sentinel (boom p_spec.c:543-544, the byte latched
+/// from the demo header at g_game.c:1993-1994) -- byte 0 feeds the
+/// `32000 << FRACBITS` sentinel into the +/-32000 clamp
+/// (p_genlin.c:163-169), byte 1 the MAXINT one (MAXINT>>FRACBITS =
+/// 32767), so the SAME geometry (no qualifying texture, origin height
+/// nonzero) yields DIFFERENT destinations.
+#[test]
+fn gen_fbyst_destination_keys_on_the_compatibility_byte()
+{
+    let _g = ENGINE_STATICS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    boot_engine_once();
+
+    let special = pack(
+        Trigger::SwitchOnce,
+        GenKind::Floor(FloorSpec
+        {
+            crush: false,
+            change: FloorChange::None,
+            model: Model::Trigger,
+            target: FloorTarget::ByShortestLowerTexture,
+            direction: Direction::Up,
+            speed: Speed::Normal,
+        })
+    );
+
+    unsafe
+    {
+        // Byte 0: dest = -100 + 32000 = 31900 -- below the clamp.
+        latch_boom();
+        let mut fx = GenFixture::new(7);
+        fx.sec_storage[0].floorheight = -100 * FRACUNIT;
+        let line = fx.trigger_line(special, 7);
+        let r = P_UseSpecialLine(player_thing() as *mut mobj_t as *mut c_void, line, 0);
+        assert_eq!(r, 1);
+        let f = fx.busy(0) as *mut floormove_t;
+        assert!(!f.is_null());
+        assert_eq!(
+            (*f).floordestheight,
+            31900 << crate::doom::m_fixed::FRACBITS,
+            "byte 0: the 32000-quotient sentinel rides unclamped"
+        );
+        drop(fx);
+
+        // Byte 1: dest = -100 + 32767 = 32667 -- the clamp pins it to
+        // exactly +32000. (The pre-review code computed 31900 here too;
+        // the divergence is the MAJOR-1 window.)
+        latch_boom_demo_state(true, Default::default());
+        let mut fx = GenFixture::new(7);
+        fx.sec_storage[0].floorheight = -100 * FRACUNIT;
+        let line = fx.trigger_line(special, 7);
+        let r = P_UseSpecialLine(player_thing() as *mut mobj_t as *mut c_void, line, 0);
+        assert_eq!(r, 1);
+        let f = fx.busy(0) as *mut floormove_t;
+        assert!(!f.is_null());
+        assert_eq!(
+            (*f).floordestheight,
+            32000 << crate::doom::m_fixed::FRACBITS,
+            "byte 1: the MAXINT>>FRACBITS = 32767 quotient clamps to 32000"
+        );
+        drop(fx);
+    }
+
+    to_vanilla();
+}

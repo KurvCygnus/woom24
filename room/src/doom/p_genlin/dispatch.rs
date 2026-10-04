@@ -50,11 +50,16 @@
 //!   the ladders' once-trigger clearing runs AFTER that, so a
 //!   once-stairs line dies with the flip unread and a retriggerable one
 //!   alternates.
+//! * **Decode points.** Each ladder decodes the raw special ONCE into
+//!   the `GenLine` descriptor and threads it through the per-kind gates
+//!   and the trigger switch (the C re-masks the raw bits at every gate;
+//!   mask-direct reads of the same bits are equivalent, and the single
+//!   decode keeps the descent cheap).
 
 use std::ffi::c_int;
 
 use crate::doom::c_ffi::mobj_t;
-use crate::doom::compat::genlin::{self, GenKind, Trigger};
+use crate::doom::compat::genlin::{self, GenKind, GenLine, Trigger};
 use crate::doom::compat::queries::generalized_specials;
 use crate::doom::d_player::PlayerT;
 use crate::doom::p_switch::P_ChangeSwitchTexture;
@@ -67,13 +72,6 @@ use super::events::{
 /// `line_t` as the dispatch sites see it (`c_ffi`); the events take the
 /// `p_lights` mirror (identical `#[repr(C)]` layout).
 type DispatchLine = crate::doom::p_lights::line_t;
-
-/// The raw-special trigger class the ladders dispatch on (bits 0-2, the
-/// C's `(line->special & TriggerType) >> TriggerTypeShift`).
-fn raw_trigger(line: *mut DispatchLine) -> Trigger
-{
-    unsafe { genlin::decode((*line).special).map(|l| l.trigger).unwrap_or(Trigger::WalkOnce) }
-}
 
 //* --- The walk ladder (boom p_spec.c:1114-1198) ---------------------------
 
@@ -98,22 +96,22 @@ pub unsafe fn cross_generalized(line: *mut DispatchLine, thing: *mut mobj_t) -> 
         {
             // FloorModel is "Allow Monsters" if FloorChange is 0
             // (boom p_spec.c:1124-1126).
-            if (*thing).player.is_null() && !monsters_allowed_floor_ceiling(line) { return true; }
+            if (*thing).player.is_null() && !monsters_allowed_floor_ceiling(&gl) { return true; }
             // All walk generalized types require tag (:1127).
-            if(*line).tag == 0 { return true; }
+            if (*line).tag == 0 { return true; }
             do_gen_floor
         }
         GenKind::Ceiling(_) =>
         {
-            if (*thing).player.is_null() && !monsters_allowed_floor_ceiling(line) { return true; }
-            if(*line).tag == 0 { return true; }
+            if (*thing).player.is_null() && !monsters_allowed_floor_ceiling(&gl) { return true; }
+            if (*line).tag == 0 { return true; }
             do_gen_ceiling
         }
         GenKind::Door(_) =>
         {
-            if (*thing).player.is_null() && !monsters_allowed_door(line) { return true; }
+            if (*thing).player.is_null() && !monsters_allowed_door(&gl, line) { return true; }
             // jff 3/2/98: moved outside the monster check (:1149).
-            if(*line).tag == 0 { return true; }
+            if (*line).tag == 0 { return true; }
             do_gen_door
         }
         GenKind::LockedDoor(_) =>
@@ -132,7 +130,7 @@ pub unsafe fn cross_generalized(line: *mut DispatchLine, thing: *mut mobj_t) -> 
             {
                 return true;
             }
-            if(*line).tag == 0 { return true; }
+            if (*line).tag == 0 { return true; }
             do_gen_lift
         }
         GenKind::Stairs(_) =>
@@ -141,7 +139,7 @@ pub unsafe fn cross_generalized(line: *mut DispatchLine, thing: *mut mobj_t) -> 
             {
                 return true;
             }
-            if(*line).tag == 0 { return true; }
+            if (*line).tag == 0 { return true; }
             do_gen_stairs
         }
         // ! The walk ladder has NO crusher arm (boom p_spec.c:1122-1183
@@ -154,7 +152,7 @@ pub unsafe fn cross_generalized(line: *mut DispatchLine, thing: *mut mobj_t) -> 
     // The walk trigger switch (boom p_spec.c:1185-1197): only the walk
     // classes act here -- a once-stairs line clears on success, a
     // retriggerable one stays armed, every other class returns.
-    match raw_trigger(line)
+    match gl.trigger
     {
         Trigger::WalkOnce =>
         {
@@ -184,20 +182,20 @@ pub unsafe fn shoot_generalized(line: *mut DispatchLine, thing: *mut mobj_t) -> 
     {
         GenKind::Floor(_) =>
         {
-            if (*thing).player.is_null() && !monsters_allowed_floor_ceiling(line) { return true; }
-            if(*line).tag == 0 { return true; }
+            if (*thing).player.is_null() && !monsters_allowed_floor_ceiling(&gl) { return true; }
+            if (*line).tag == 0 { return true; }
             do_gen_floor
         }
         GenKind::Ceiling(_) =>
         {
-            if (*thing).player.is_null() && !monsters_allowed_floor_ceiling(line) { return true; }
-            if(*line).tag == 0 { return true; }
+            if (*thing).player.is_null() && !monsters_allowed_floor_ceiling(&gl) { return true; }
+            if (*line).tag == 0 { return true; }
             do_gen_ceiling
         }
         GenKind::Door(_) =>
         {
-            if (*thing).player.is_null() && !monsters_allowed_door(line) { return true; }
-            if(*line).tag == 0 { return true; }
+            if (*thing).player.is_null() && !monsters_allowed_door(&gl, line) { return true; }
+            if (*line).tag == 0 { return true; }
             do_gen_door
         }
         GenKind::LockedDoor(_) =>
@@ -208,7 +206,7 @@ pub unsafe fn shoot_generalized(line: *mut DispatchLine, thing: *mut mobj_t) -> 
             // unlike the use ladder's.
             if !matches!(gl.trigger, Trigger::GunOnce | Trigger::GunMany) { return true; }
             if !can_unlock((*thing).player as *mut PlayerT, line) { return true; }
-            if(*line).tag == 0 { return true; }
+            if (*line).tag == 0 { return true; }
             do_gen_locked_door
         }
         // ! The gun lift's NO-TAG exemption (boom p_spec.c:2034-2040):
@@ -228,7 +226,7 @@ pub unsafe fn shoot_generalized(line: *mut DispatchLine, thing: *mut mobj_t) -> 
             {
                 return true;
             }
-            if(*line).tag == 0 { return true; }
+            if (*line).tag == 0 { return true; }
             do_gen_stairs
         }
         GenKind::Crusher(_) =>
@@ -240,7 +238,7 @@ pub unsafe fn shoot_generalized(line: *mut DispatchLine, thing: *mut mobj_t) -> 
             {
                 return true;
             }
-            if(*line).tag == 0 { return true; }
+            if (*line).tag == 0 { return true; }
             do_gen_crusher
         }
     };
@@ -252,7 +250,7 @@ pub unsafe fn shoot_generalized(line: *mut DispatchLine, thing: *mut mobj_t) -> 
     // ! (`if (linefunc(line)) P_ChangeSwitchTexture(...)`) and the
     // ! reference-verbatim shape is kept.
     #[allow(clippy::collapsible_match)]
-    match raw_trigger(line)
+    match gl.trigger
     {
         Trigger::GunOnce =>
         {
@@ -269,8 +267,14 @@ pub unsafe fn shoot_generalized(line: *mut DispatchLine, thing: *mut mobj_t) -> 
 
 //* --- The use/push ladder (boom p_switch.c:230-331) -----------------------
 
-/// The `P_UseSpecialLine` generalized block. `None` = not consumed (the
-/// classic dispatch continues); `Some(b)` = the C's boolean return.
+/// The `P_UseSpecialLine` generalized block. `Some(b)` = the C's boolean
+/// return (the caller consumes it: `PTR_UseTraverse` stops the use-ray
+/// on false); `None` = the C's `linefunc == NULL` shape -- the special
+/// did not DECODE as a generalized number and the classic dispatch
+/// continues. The only fall-through is the decode failure: a decoded
+/// generalized line whose trigger class is neither push nor switch is
+/// refused here (`p_switch.c:328-330` `default: return false`), never
+/// reaching the classic tail.
 ///
 /// # Safety
 ///
@@ -286,29 +290,29 @@ pub unsafe fn use_generalized(thing: *mut mobj_t, line: *mut DispatchLine) -> Op
     {
         GenKind::Floor(_) =>
         {
-            if (*thing).player.is_null() && !monsters_allowed_floor_ceiling(line)
+            if (*thing).player.is_null() && !monsters_allowed_floor_ceiling(&gl)
             {
                 return Some(false);
             }
-            if !tag_or_manual(line) { return Some(false); }
+            if !tag_or_manual(line, gl.trigger) { return Some(false); }
             do_gen_floor
         }
         GenKind::Ceiling(_) =>
         {
-            if (*thing).player.is_null() && !monsters_allowed_floor_ceiling(line)
+            if (*thing).player.is_null() && !monsters_allowed_floor_ceiling(&gl)
             {
                 return Some(false);
             }
-            if !tag_or_manual(line) { return Some(false); }
+            if !tag_or_manual(line, gl.trigger) { return Some(false); }
             do_gen_ceiling
         }
         GenKind::Door(_) =>
         {
-            if (*thing).player.is_null() && !monsters_allowed_door(line)
+            if (*thing).player.is_null() && !monsters_allowed_door(&gl, line)
             {
                 return Some(false);
             }
-            if !tag_or_manual(line) { return Some(false); }
+            if !tag_or_manual(line, gl.trigger) { return Some(false); }
             do_gen_door
         }
         GenKind::LockedDoor(_) =>
@@ -316,7 +320,7 @@ pub unsafe fn use_generalized(thing: *mut mobj_t, line: *mut DispatchLine) -> Op
             // Monsters disallowed from unlocking doors (p_switch.c:271).
             if (*thing).player.is_null() { return Some(false); }
             if !can_unlock((*thing).player as *mut PlayerT, line) { return Some(false); }
-            if !tag_or_manual(line) { return Some(false); }
+            if !tag_or_manual(line, gl.trigger) { return Some(false); }
             do_gen_locked_door
         }
         GenKind::Lift(_) =>
@@ -325,7 +329,7 @@ pub unsafe fn use_generalized(thing: *mut mobj_t, line: *mut DispatchLine) -> Op
             {
                 return Some(false);
             }
-            if !tag_or_manual(line) { return Some(false); }
+            if !tag_or_manual(line, gl.trigger) { return Some(false); }
             do_gen_lift
         }
         GenKind::Stairs(_) =>
@@ -334,7 +338,7 @@ pub unsafe fn use_generalized(thing: *mut mobj_t, line: *mut DispatchLine) -> Op
             {
                 return Some(false);
             }
-            if !tag_or_manual(line) { return Some(false); }
+            if !tag_or_manual(line, gl.trigger) { return Some(false); }
             do_gen_stairs
         }
         GenKind::Crusher(_) =>
@@ -346,51 +350,56 @@ pub unsafe fn use_generalized(thing: *mut mobj_t, line: *mut DispatchLine) -> Op
             {
                 return Some(false);
             }
-            if !tag_or_manual(line) { return Some(false); }
+            if !tag_or_manual(line, gl.trigger) { return Some(false); }
             do_gen_crusher
         }
     };
 
-    // The switch/push trigger switch (p_switch.c:308-330). The push
-    // classes are only reachable with side == 0 (the site's front-side
-    // test ran first), which is the C's `if (!side)` guard.
-    let consumed = match raw_trigger(line)
+    // The switch/push trigger switch (p_switch.c:308-330): every push/
+    // switch class answers true after acting; the default arm is the
+    // C's `default: return false` (:328-330) -- a DECODED generalized
+    // line whose trigger class is neither push nor switch (any class's
+    // bits can ride a number in these ranges) is refused HERE and never
+    // falls through to the classic dispatch; only the decode failure
+    // above returns None. The push classes are only reachable with
+    // side == 0 (the site's front-side test ran first), which is the
+    // C's `if (!side)` guard.
+    match gl.trigger
     {
         Trigger::PushOnce =>
         {
             if linefunc(line) != 0 { (*line).special = 0; }
-            true
+            Some(true)
         }
         Trigger::PushMany =>
         {
             linefunc(line);
-            true
+            Some(true)
         }
         Trigger::SwitchOnce =>
         {
             if linefunc(line) != 0 { P_ChangeSwitchTexture(line as *mut _, 0); }
-            true
+            Some(true)
         }
         Trigger::SwitchMany =>
         {
             if linefunc(line) != 0 { P_ChangeSwitchTexture(line as *mut _, 1); }
-            true
+            Some(true)
         }
-        _ => false,
-    };
-    if consumed { Some(true) } else { None }
+        _ => Some(false),
+    }
 }
 
 //* --- The shared per-kind gates -------------------------------------------
 
 /// The floor/ceiling monster gate: the 1a predicate over the decoded
 /// spec (`boom p_spec.c:1124-1126` and its ceiling twin).
-unsafe fn monsters_allowed_floor_ceiling(line: *mut DispatchLine) -> bool
+fn monsters_allowed_floor_ceiling(gl: &GenLine) -> bool
 {
-    match genlin::decode((*line).special).map(|l| l.kind)
+    match gl.kind
     {
-        Some(GenKind::Floor(f)) => f.monsters_may_activate(),
-        Some(GenKind::Ceiling(c)) => c.monsters_may_activate(),
+        GenKind::Floor(f) => f.monsters_may_activate(),
+        GenKind::Ceiling(c) => c.monsters_may_activate(),
         _ => false,
     }
 }
@@ -398,9 +407,8 @@ unsafe fn monsters_allowed_floor_ceiling(line: *mut DispatchLine) -> bool
 /// The door monster gate plus the `ML_SECRET` bar: monsters neither
 /// activate a monster-less door nor open a secret one
 /// (`boom p_spec.c:1144-1147`).
-unsafe fn monsters_allowed_door(line: *mut DispatchLine) -> bool
+unsafe fn monsters_allowed_door(gl: &GenLine, line: *mut DispatchLine) -> bool
 {
-    let Some(gl) = genlin::decode((*line).special) else { return false; };
     let GenKind::Door(d) = gl.kind else { return false; };
     if !d.monster { return false; }
     if (*line).flags & crate::doom::c_ffi::LinedefFlag::SECRET as i16 != 0 { return false; }
@@ -416,10 +424,10 @@ unsafe fn monsters_allowed_bit(line: *mut DispatchLine, mask: u16) -> bool
 /// The use ladder's tag rule (`p_switch.c:243-244`): a zero tag is
 /// admitted only for the manual (push) classes -- the C's
 /// `!line->tag && ((line->special&6)!=6)` refuse shape.
-unsafe fn tag_or_manual(line: *mut DispatchLine) -> bool
+unsafe fn tag_or_manual(line: *mut DispatchLine, trigger: Trigger) -> bool
 {
-    if(*line).tag != 0 { return true; }
-    matches!(raw_trigger(line), Trigger::PushOnce | Trigger::PushMany)
+    if (*line).tag != 0 { return true; }
+    matches!(trigger, Trigger::PushOnce | Trigger::PushMany)
 }
 
 /// The locked-door key check (`P_CanUnlockGenDoor`).

@@ -74,17 +74,17 @@ pub(super) const result_pastdest: c_int = 2;
 
 // card indices
 /// Index into the player card array for the blue keycard.
-pub(super) const it_bluecard: usize = 0;
+pub(crate) const it_bluecard: usize = 0;
 /// Index into the player card array for the yellow keycard.
-pub(super) const it_yellowcard: usize = 1;
+pub(crate) const it_yellowcard: usize = 1;
 /// Index into the player card array for the red keycard.
-pub(super) const it_redcard: usize = 2;
+pub(crate) const it_redcard: usize = 2;
 /// Index into the player card array for the blue skull key.
-pub(super) const it_blueskull: usize = 3;
+pub(crate) const it_blueskull: usize = 3;
 /// Index into the player card array for the yellow skull key.
-pub(super) const it_yellowskull: usize = 4;
+pub(crate) const it_yellowskull: usize = 4;
 /// Index into the player card array for the red skull key.
-pub(super) const it_redskull: usize = 5;
+pub(crate) const it_redskull: usize = 5;
 
 /// Locked-object message: blue key required.
 const PD_BLUEO: *mut c_char = c"You need a blue key to activate this object".

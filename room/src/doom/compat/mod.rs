@@ -77,6 +77,24 @@
 //! demo exercises generalized lines (the vanilla goldens carry none by
 //! construction).
 //!
+//! Wave-closeout ledger (F3-B 1b review MINOR-2): the ACTIVE-CEILING
+//! table stays vanilla-fixed at `MAXCEILINGS` (30) slots with
+//! drop-on-full / remove-only-if-listed semantics
+//! (`p_ceilng/state.rs`), while Boom's generalized ceilings ride a
+//! limit-free linked list (`boom p_ceilng.c` `ceilinglist_t`). Item
+//! 1b's gen ceilings are the first realistic way to exceed 30
+//! simultaneous movers at the Boom tier: ceiling #31 still runs as a
+//! thinker but is invisible to `P_ActivateInStasisCeiling`, is never
+//! removed by `P_RemoveActiveCeiling` (an immortal thinker), and its
+//! `specialdata` stays set (the busy gate blocks the sector forever).
+//! A Boom demo on a >30-active-ceiling map desyncs. The plat side
+//! already grew past this exact shape (F2-M3-T4: `activeplats` grows
+//! on the heap behind `Feature::LimitRemoval`,
+//! `p_plats/state.rs::activeplats_pool_push`, vs Boom's
+//! `p_plats.c:393-399` linked list) -- that pool-growth precedent is
+//! the candidate fix for the ceiling table; carry until a task takes
+//! it.
+//!
 //! ## MBF structural windows (F2-M4-T4)
 //!
 //! The MBF AI structures that still need Boom-era engine state this tree

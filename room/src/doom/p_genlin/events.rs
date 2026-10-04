@@ -18,6 +18,12 @@ use crate::doom::compat::genlin::{
     LiftSpec, Speed, StairsSpec, Trigger,
 };
 use crate::doom::d_player::PlayerT;
+// The card-index layout of `player_t.cards` -- p_doors' shared
+// constants (`p_doors/state.rs`, widened to `pub(crate)` so this is
+// the single copy in the tree).
+use crate::doom::p_doors::state::{
+    it_blueskull, it_bluecard, it_redcard, it_redskull, it_yellowcard, it_yellowskull,
+};
 use crate::doom::m_fixed::{fixed_t, FRACBITS, FRACUNIT};
 use crate::doom::m_random::{P_Random_class, PrClass};
 use crate::doom::p_ceilng::{
@@ -429,7 +435,7 @@ unsafe fn start_gen_lift(line: *mut line_t, sec: *mut sector_t, spec: &LiftSpec)
         LiftTarget::ToLowestNeighborFloor =>
         {
             (*plat).low = P_FindLowestFloorSurrounding(csec);
-            if(*plat).low > (*sec).floorheight { (*plat).low = (*sec).floorheight; }
+            if (*plat).low > (*sec).floorheight { (*plat).low = (*sec).floorheight; }
         }
         LiftTarget::ToNextLowestNeighborFloor =>
         {
@@ -438,15 +444,15 @@ unsafe fn start_gen_lift(line: *mut line_t, sec: *mut sector_t, spec: &LiftSpec)
         LiftTarget::ToLowestNeighborCeiling =>
         {
             (*plat).low = P_FindLowestCeilingSurrounding(csec);
-            if(*plat).low > (*sec).floorheight { (*plat).low = (*sec).floorheight; }
+            if (*plat).low > (*sec).floorheight { (*plat).low = (*sec).floorheight; }
         }
         LiftTarget::PerpetualLowToHigh =>
         {
             (*plat).r#type = genPerpetual;
             (*plat).low = P_FindLowestFloorSurrounding(csec);
-            if(*plat).low > (*sec).floorheight { (*plat).low = (*sec).floorheight; }
+            if (*plat).low > (*sec).floorheight { (*plat).low = (*sec).floorheight; }
             (*plat).high = P_FindHighestFloorSurrounding(csec);
-            if(*plat).high < (*sec).floorheight { (*plat).high = (*sec).floorheight; }
+            if (*plat).high < (*sec).floorheight { (*plat).high = (*sec).floorheight; }
             (*plat).status = P_Random_class(PrClass::GenLift) & 1;
         }
     }
@@ -576,7 +582,7 @@ unsafe fn start_gen_stairs(sec: *mut sector_t, secnum: c_int, spec: &StairsSpec)
         for i in 0..(*cur_sec).linecount
         {
             let l = *(*cur_sec).lines.offset(i as isize);
-            if(*l).backsector.is_null() { continue; }
+            if (*l).backsector.is_null() { continue; }
 
             let front = (*l).frontsector;
             if cur_secnum != (front as *mut cffi::sector_t).offset_from(sectors) as c_int { continue; }
@@ -844,7 +850,7 @@ unsafe fn start_gen_door(sec: *mut sector_t, line: *mut line_t, spec: &DoorSpec)
             (*door).direction = 1;
             (*door).topheight = P_FindLowestCeilingSurrounding(csec);
             (*door).topheight -= 4 * FRACUNIT;
-            if(*door).topheight != (*sec).ceilingheight
+            if (*door).topheight != (*sec).ceilingheight
             {
                 S_StartSound(&(*sec).soundorg as *const [u8; 40] as *mut c_void, Sfx::Bdopn as c_int);
             }
@@ -855,7 +861,7 @@ unsafe fn start_gen_door(sec: *mut sector_t, line: *mut line_t, spec: &DoorSpec)
             (*door).direction = 1;
             (*door).topheight = P_FindLowestCeilingSurrounding(csec);
             (*door).topheight -= 4 * FRACUNIT;
-            if(*door).topheight != (*sec).ceilingheight
+            if (*door).topheight != (*sec).ceilingheight
             {
                 S_StartSound(&(*sec).soundorg as *const [u8; 40] as *mut c_void, Sfx::Bdopn as c_int);
             }
@@ -897,14 +903,6 @@ const PD_YELLOWS: *mut c_char = c"You need a yellow skull to open this door".as_
 const PD_BLUEK: *mut c_char = c"You need a blue key to open this door".as_ptr().cast_mut();
 const PD_REDK: *mut c_char = c"You need a red key to open this door".as_ptr().cast_mut();
 const PD_YELLOWK: *mut c_char = c"You need a yellow key to open this door".as_ptr().cast_mut();
-
-/// The card-index layout of `player_t.cards` (the `p_doors` order).
-const it_bluecard: usize = 0;
-const it_yellowcard: usize = 1;
-const it_redcard: usize = 2;
-const it_blueskull: usize = 3;
-const it_yellowskull: usize = 4;
-const it_redskull: usize = 5;
 
 /// Whether `player` holds the keys generalized locked door `line`
 /// requires; on refusal the player message is set and `sfx_oof` plays

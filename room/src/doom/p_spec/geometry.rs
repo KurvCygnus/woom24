@@ -451,11 +451,16 @@ pub unsafe extern "C" fn min_surrounding_light(sector: *mut sector_t, max: c_int
 //* --- Boom-only finders (F3-B item 1b, the p_genlin consumers) -----------
 //* These five sweeps + the two model-sector finders exist only in the
 //* Boom lineage (jff 02/03/98); vanilla never calls them, so nothing
-//* pins C symbols for them. They always run at the Boom tier (their
-//* only callers are the generalized movers), so the `compatibility`
-//* sentinels of the shared vanilla finders do not apply: the Boom
-// ! overflow-safe initial values are unconditional here, exactly as the
-// ! reference computes them when `!demo_compatibility`.
+//* pins C symbols for them. Their callers run only at the Boom tier,
+//* which kills the `demo_compatibility`-keyed arms (the model finders'
+//* early-exit, `p_spec.c:627-628`/`:670-671` -- a Boom demo forces the
+//* flag false, `g_game.c:1993`). The two shortest-texture SENTINELS are
+//* a different gate: the reference keys them on the compatibility BYTE
+//* (`p_spec.c:543-544` / `:582-586`, byte set from the demo header,
+//* `g_game.c:1994`), so they ride the same [`height_inits()`] gate-B
+//* query as the shared vanilla finders' sentinels above -- a Boom demo
+//* with the byte set gets the MAXINT sentinel exactly like real Boom.
+//* (F3-B 1b review MAJOR-1.)
 
 /// Returns the largest floor height below `currentheight` among the
 /// neighbouring sectors, or `currentheight` itself when none qualifies.
@@ -581,11 +586,15 @@ pub unsafe extern "C" fn next_highest_ceiling(sec: *mut sector_t, currentheight:
 }
 
 /// Returns the shortest lower texture height on the two-sided lines
-/// bounding sector `secnum`, or the `32000 << FRACBITS` sentinel.
+/// bounding sector `secnum`, or the sentinel.
 ///
 /// Mirrors `P_FindShortestTextureAround` (`boom p_spec.c:536-561`): the
-/// Boom overflow-safe start is unconditional (Boom-only consumer),
-/// texture 0 is the placeholder that never counts (jff 8/14/98).
+/// Boom overflow-safe `32000 << FRACBITS` start is keyed on the
+/// compatibility BYTE, not on `demo_compatibility` (`:543-544`, byte set
+/// from the demo header at `g_game.c:1994`) -- the same gate-B query the
+/// surrounding-sweep sentinels use, so a Boom demo recorded with the
+/// byte set gets the `MAXINT` sentinel here exactly as real Boom does.
+/// Texture 0 is the placeholder that never counts (jff 8/14/98).
 ///
 /// # Safety
 ///
@@ -593,7 +602,16 @@ pub unsafe extern "C" fn next_highest_ceiling(sec: *mut sector_t, currentheight:
 #[doc(alias = "P_FindShortestTextureAround")]
 pub unsafe extern "C" fn shortest_texture_around(secnum: c_int) -> c_int
 {
-    let mut minsize = 32000 << crate::doom::m_fixed::FRACBITS;
+    // jff 3/13/98 (boom p_spec.c:543-544): the overflow-safe start only
+    // when the compatibility byte is clear.
+    let mut minsize = if crate::doom::compat::queries::height_inits()
+    {
+        32000 << crate::doom::m_fixed::FRACBITS
+    }
+    else
+    {
+        c_int::MAX
+    };
     let sec = sectors.offset(secnum as isize);
     for i in 0..(*sec).linecount
     {
@@ -615,11 +633,12 @@ pub unsafe extern "C" fn shortest_texture_around(secnum: c_int) -> c_int
 }
 
 /// Returns the shortest upper texture height on the two-sided lines
-/// bounding sector `secnum`, or the `32000 << FRACBITS` sentinel.
+/// bounding sector `secnum`, or the sentinel.
 ///
 /// Mirrors `P_FindShortestUpperAround` (`boom p_spec.c:575-600`) -- the
 /// upper-texture twin of [`shortest_texture_around`] (the generalized
-/// ceiling `CbyST` target reads it).
+/// ceiling `CbyST` target reads it), the compatibility-BYTE-keyed
+/// sentinel included (`:582-586`).
 ///
 /// # Safety
 ///
@@ -627,7 +646,16 @@ pub unsafe extern "C" fn shortest_texture_around(secnum: c_int) -> c_int
 #[doc(alias = "P_FindShortestUpperAround")]
 pub unsafe extern "C" fn shortest_upper_around(secnum: c_int) -> c_int
 {
-    let mut minsize = 32000 << crate::doom::m_fixed::FRACBITS;
+    // jff 3/13/98 (boom p_spec.c:582-586): the overflow-safe start only
+    // when the compatibility byte is clear.
+    let mut minsize = if crate::doom::compat::queries::height_inits()
+    {
+        32000 << crate::doom::m_fixed::FRACBITS
+    }
+    else
+    {
+        c_int::MAX
+    };
     let sec = sectors.offset(secnum as isize);
     for i in 0..(*sec).linecount
     {
@@ -1148,6 +1176,90 @@ mod tests
             assert_eq!(lowest_ceiling_surrounding(fxh.center()), 32001 * FRACUNIT);
 
             GeometryFixture::restore(before_h);
+        }
+    }
+
+    /// Site test for the F3-B 1b review MAJOR-1: the two shortest-
+    /// texture finders' sentinels key on the compatibility BYTE (boom
+    /// p_spec.c:543-544 / :582-586, the byte latched from the demo
+    /// header at g_game.c:1993-1994), the same gate-B query the shared
+    /// vanilla finders ride -- NOT on `demo_compatibility`, which every
+    /// Boom demo forces false. Byte 0 gets the `32000 << FRACBITS`
+    /// sentinel, byte 1 the `MAXINT` one, AT THE SAME GEOMETRY; a
+    /// qualifying texture beats either sentinel. The destination-level
+    /// consequence (the FbyST/CbyST clamp pinning to exactly +/-32000)
+    /// is driven end-to-end in `p_genlin::conformance`.
+    #[test]
+    fn shortest_texture_sentinels_key_on_the_compatibility_byte()
+    {
+        use crate::doom::compat::complevel::{set_live_complevel, Complevel};
+        use crate::doom::compat::demo::{clear_boom_demo_state, latch_boom_demo_state};
+        use crate::doom::r_data::textureheight;
+
+        let _engine = ENGINE_STATICS_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+
+        unsafe
+        {
+            // One two-sided ring line; its two sidedefs carry the
+            // qualifying textures (side 0 the bottom, side 1 the top).
+            let mut fx = GeometryFixture::build(1, 0);
+            fx.side_storage[0].bottomtexture = 1;
+            fx.side_storage[1].toptexture = 1;
+
+            let mut heights: Box<[c_int; 8]> = Box::new([0 as c_int; 8]);
+            heights[1] = 42 * FRACUNIT;
+            let textureheight_before = std::ptr::addr_of!(textureheight).read();
+            textureheight = heights.as_ptr() as *mut c_int;
+
+            let before = fx.install();
+
+            // A qualifying texture wins under either byte (the sentinel
+            // is the no-qualifier return only).
+            set_live_complevel(Complevel::Boom);
+            latch_boom_demo_state(false, Default::default());
+            assert_eq!(shortest_texture_around(0), 42 * FRACUNIT);
+            assert_eq!(shortest_upper_around(0), 42 * FRACUNIT);
+            latch_boom_demo_state(true, Default::default());
+            assert_eq!(shortest_texture_around(0), 42 * FRACUNIT);
+            assert_eq!(shortest_upper_around(0), 42 * FRACUNIT);
+
+            // Drop the textures back to the placeholder 0: the
+            // sentinel return now separates the bytes -- byte 0 the
+            // overflow-safe 32000 << FRACBITS, byte 1 the MAXINT whose
+            // >>FRACBITS (32767) feeds the +/-32000 clamp downstream.
+            fx.side_storage[0].bottomtexture = 0;
+            fx.side_storage[1].toptexture = 0;
+            latch_boom_demo_state(false, Default::default());
+            assert_eq!(
+                shortest_texture_around(0),
+                32000 << crate::doom::m_fixed::FRACBITS,
+                "byte 0: the overflow-safe sentinel"
+            );
+            assert_eq!(
+                shortest_upper_around(0),
+                32000 << crate::doom::m_fixed::FRACBITS,
+                "byte 0: the overflow-safe sentinel"
+            );
+            latch_boom_demo_state(true, Default::default());
+            assert_eq!(
+                shortest_texture_around(0),
+                c_int::MAX,
+                "byte 1: the MAXINT sentinel (the vanilla arm)"
+            );
+            assert_eq!(
+                shortest_upper_around(0),
+                c_int::MAX,
+                "byte 1: the MAXINT sentinel (the vanilla arm)"
+            );
+
+            GeometryFixture::restore(before);
+            textureheight = textureheight_before;
+
+            // Restore the session defaults.
+            set_live_complevel(Complevel::Vanilla);
+            clear_boom_demo_state();
         }
     }
 }

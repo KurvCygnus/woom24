@@ -83,9 +83,13 @@ pub enum Feature
     /// `P_FindHighestFloorSurrounding` starts at -32000
     /// (`boom p_spec.c:313-316`), `P_FindLowestCeilingSurrounding` at
     /// 32000 (`:470-474`), `P_FindHighestCeilingSurrounding` at -32000
-    /// (`:505-509`), and `raiseToTexture` clamps its target to
-    /// 32000 << FRACBITS with the texture-0 scan fix
-    /// (`boom p_floor.c:555-604`).
+    /// (`:505-509`), the shortest-texture finders start at
+    /// 32000 << FRACBITS (`:543-544`, `:582-586`), and `raiseToTexture`
+    /// clamps its target to 32000 << FRACBITS with the texture-0 scan
+    /// fix (`boom p_floor.c:555-604`). The upstream gate is the
+    /// `compatibility` BYTE everywhere (`boom g_game.c:1993-1994` latches
+    /// it from the demo header), which the generalized movers at the
+    /// Boom tier reach through the shortest-texture sentinels too.
     BoomHeightInits,
     /// [G] Archvile resurrects restore the corpse's `info->height` and
     /// `info->radius` (the Ghost-monster fix) instead of the vanilla
