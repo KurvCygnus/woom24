@@ -24,7 +24,7 @@ use crate::doom::p_tick::{thinkercap, thinker_t};
 use crate::doom::s_sound::S_StartSound;
 use crate::doom::sounds::Sfx;
 
-use super::chase::look_for_players;
+use super::chase::look_for_targets;
 use super::consts::{mobjtype_t, statenum_t, CffiMobj, sk_easy};
 use super::dtmc::spawn_fly_pick;
 
@@ -245,7 +245,14 @@ pub unsafe extern "C" fn action_spawn_fly(mo: *mut mobj_t)
     // vanilla shape below the MBF tier.
     (*newmobj).flags = ((*newmobj).flags & !MF_FRIEND) | ((*mo).flags & MF_FRIEND);
     crate::doom::p_enemy::friends::mbf_rethread(newmobj);
-    if look_for_players(newmobj, crate::types::Boolean::TRUE).is_truthy()
+    // killough 9/4/98 (mbf p_enemy.c:2451): the spawned monster's first
+    // target search runs through `P_LookForTargets`' friend/enemy dispatch
+    // (a friend looks for monsters first; an enemy falls back to the
+    // monster search when no player is found) instead of vanilla's bare
+    // `P_LookForPlayers`. F3-B item 5. Below the Mbf tier
+    // `look_for_targets` IS `look_for_players` (chase.rs's gate), so the
+    // vanilla arm is byte-identical; the goldens pin it.
+    if look_for_targets(newmobj, crate::types::Boolean::TRUE).is_truthy()
     {
         P_SetMobjState(
             newmobj,
@@ -254,4 +261,125 @@ pub unsafe extern "C" fn action_spawn_fly(mo: *mut mobj_t)
     }
     P_TeleportMove(newmobj as *mut CffiMobj, (*newmobj).x, (*newmobj).y);
     P_RemoveMobj(mo);
+}
+
+#[cfg(test)]
+mod tests
+{
+    use crate::doom::compat::complevel::{set_live_complevel, Complevel};
+    use crate::doom::compat::demo::{clear_boom_demo_state, latch_boom_demo_state, BoomOptions};
+    use crate::doom::info::{MF_COUNTKILL, MF_FRIEND, MT_SKULL};
+    use crate::doom::p_enemy::chase::look_for_targets;
+    use crate::doom::p_enemy::friends::{
+        mbf_attach_mobj, mbf_detach_mobj, mbf_init_thinkers, mbf_lastenemy, mbf_set_lastenemy,
+    };
+    use crate::doom::p_telept::mobj_t;
+    use crate::doom::violations::ENGINE_STATICS_TEST_LOCK;
+    use crate::types::Boolean;
+
+    /// The F3-B A_SpawnFly target-search swap (killough 9/4/98, `mbf
+    /// p_enemy.c:2451`): the site now calls `look_for_targets`, whose
+    /// friend/enemy dispatch is live at the Mbf tier and reduces to bare
+    /// `look_for_players` below it. Drives `look_for_targets` through the
+    /// `P_LookForMonsters` `lastenemy` fast path (`mbf p_enemy.c:862-868`
+    /// -- the one arm reachable without map geometry): at Mbf with the
+    /// demo's `monsters_remember` byte set, a FRIEND actor with a healthy
+    /// non-friend `lastenemy` acquires it as target (TRUE, lastenemy
+    /// cleared) -- the search vanilla's site could never make; at Vanilla
+    /// the same actor state answers FALSE (the players-only walk finds
+    /// nobody) and acquires nothing.
+    #[test]
+    fn spawn_fly_target_search_dispatches_at_mbf()
+    {
+        let _g = ENGINE_STATICS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+
+        // One DEAD ingame slot (slot 0, health 0) bounds the
+        // `look_for_players` walk: its stop-counter only ticks on ingame
+        // slots, so with nobody ingame the reference-faithful loop spins
+        // forever (vanilla `p_enemy.c` has the same `continue` shape) --
+        // a dead slot makes the walk answer FALSE after three visits
+        // instead of hanging the gate.
+        let playeringame_before = unsafe { crate::doom::g_game::playeringame };
+        let health0_before = unsafe { crate::doom::g_game::players[0].health };
+        unsafe
+        {
+            crate::doom::g_game::playeringame = [1, 0, 0, 0];
+            crate::doom::g_game::players[0].health = 0;
+        }
+
+        set_live_complevel(Complevel::Mbf);
+        latch_boom_demo_state(false, BoomOptions { monsters_remember: 1, ..Default::default() });
+        mbf_init_thinkers();
+
+        unsafe
+        {
+            // A healthy plain killable (the actor's remembered enemy) and
+            // a FRIEND carrier (the cube-spawned monster analog).
+            let enemy = Box::into_raw(Box::new(std::mem::zeroed::<mobj_t>()));
+            (*enemy).health = 10;
+            (*enemy).flags = MF_COUNTKILL;
+            (*enemy).mobjtype = MT_SKULL;
+            mbf_attach_mobj(enemy);
+
+            let actor = Box::into_raw(Box::new(std::mem::zeroed::<mobj_t>()));
+            (*actor).health = 10;
+            (*actor).flags = MF_FRIEND;
+            mbf_attach_mobj(actor);
+            mbf_set_lastenemy(actor, enemy);
+
+            // Mbf: the monster search acquires the remembered enemy
+            // before any player walk happens.
+            assert!(
+                look_for_targets(actor, Boolean::TRUE).is_truthy(),
+                "mbf look_for_targets reaches the monster search"
+            );
+            assert_eq!((*actor).target, enemy, "the remembered enemy became the target");
+            assert!(mbf_lastenemy(actor).is_null(), "lastenemy consumed");
+
+            mbf_detach_mobj(enemy);
+            mbf_detach_mobj(actor);
+        }
+
+        // Vanilla: the same callee IS look_for_players (players only) --
+        // no monster acquisition (the dead slot makes the walk answer
+        // FALSE). The monster side-car is itself dormant below the Mbf
+        // tier (attach is a no-op, writes are no-ops when untracked), so
+        // the null `lastenemy` read here is that dormancy, not a
+        // per-call guarantee.
+        set_live_complevel(Complevel::Vanilla);
+        clear_boom_demo_state();
+        mbf_init_thinkers();
+        unsafe
+        {
+            let enemy = Box::into_raw(Box::new(std::mem::zeroed::<mobj_t>()));
+            (*enemy).health = 10;
+            (*enemy).flags = MF_COUNTKILL;
+            (*enemy).mobjtype = MT_SKULL;
+            mbf_attach_mobj(enemy);
+
+            let actor = Box::into_raw(Box::new(std::mem::zeroed::<mobj_t>()));
+            (*actor).health = 10;
+            (*actor).flags = MF_FRIEND;
+            mbf_attach_mobj(actor);
+            mbf_set_lastenemy(actor, enemy);
+
+            assert!(
+                !look_for_targets(actor, Boolean::TRUE).is_truthy(),
+                "vanilla look_for_targets is look_for_players (no live player)"
+            );
+            assert!((*actor).target.is_null(), "no target acquired at Vanilla");
+            assert!(mbf_lastenemy(actor).is_null(), "side-car dormant at Vanilla");
+
+            mbf_detach_mobj(enemy);
+            mbf_detach_mobj(actor);
+        }
+        mbf_init_thinkers();
+        unsafe
+        {
+            crate::doom::g_game::playeringame = playeringame_before;
+            crate::doom::g_game::players[0].health = health0_before;
+        }
+        set_live_complevel(Complevel::Vanilla);
+        clear_boom_demo_state();
+    }
 }
