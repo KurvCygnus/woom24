@@ -95,6 +95,7 @@ pub mod complevel;
 pub mod demo;
 pub mod features;
 pub mod limits;
+pub mod options;
 pub mod pool;
 pub mod profiles;
 pub mod queries;

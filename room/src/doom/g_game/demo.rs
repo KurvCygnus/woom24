@@ -27,7 +27,7 @@ use crate::doom::compat::demo::{
     boom_bug_compat, clear_boom_demo_state, detect_outcome, explicit_format, latch_boom_demo_state,
     latch_mbf_demo_state, parse_boom_header, parse_mbf_header, strict_demo, BoomOptions,
     DetectOutcome, DetectionPolicy, DemoFormat, BOOM_GAME_OPTION_SIZE, BOOM_PLAYERS_TOTAL,
-    BOOM_SIGNATURE, BOOM_VERSION, MBF_SIGNATURE, MBF_VERSION, MbfDemoState, MbfKnobs,
+    BOOM_SIGNATURE, BOOM_VERSION, MBF_SIGNATURE, MBF_VERSION, MbfDemoState,
 };
 use crate::doom::compat::{live_complevel, set_live_complevel, Complevel};
 use crate::doom::crt::{c_printf3, c_snprintf1, c_snprintf2};
@@ -539,8 +539,15 @@ unsafe fn begin_recording_boom()
 /// session actually runs with -- [`record_demo`] latches exactly this state
 /// before boot's `G_InitNew`, and [`begin_recording_mbf`] writes exactly
 /// these bytes -- never MBF's cfg-file tables (this engine has none).
-/// Every value is MBF's own fresh-session default, so a self-recorded demo
-/// replays under the reference's stock configuration:
+///
+/// F3-B item 7 rewires the SOURCE from hard-coded literals to the
+/// cfg-plumbed engine-effective row: `compat::options`' parm-pass latch
+/// (boot's `-record` arm, the boom d_main.c:1633 shape) installs the
+/// m_misc.c defaults + the `-dog(s)` argv overlay before this read, so a
+/// non-default cfg value reaches the recorded header AND the session sim
+/// identically (the boot-order roundtrip proof pins it). At a stock boot
+/// the row IS the m_misc.c defaults table, so the recorded bytes are
+/// unchanged from the T6 literals (the goldens stay unmoved):
 ///
 /// * the eight knobs are the `m_misc.c` defaults-table rows:
 ///   `monster_infighting` 1 (`:239-243`), `player_helpers` 0 (`:283-287`),
@@ -548,9 +555,9 @@ unsafe fn begin_recording_boom()
 ///   `monster_avoid_hazards` 1 (`:253-256`), `monster_friction` 1
 ///   (`:267-270`), `help_friends` 1 (`:274-277`), `dog_jumping` 1
 ///   (`:296-300`), `monkeys` 0 (`:260-263`) -- with `dogs` narrowed by
-///   `G_ReloadDefaults` (`dogs = netgame ? 0 : G_GetHelpers()`, mbf
-///   g_game.c:1847; this session is single-player with no `-dogs` parm, so
-///   the `default_dogs` 0 stands).
+///   the parm-pass latch's `dogs = netgame ? 0 : G_GetHelpers()` overlay
+///   (mbf g_game.c:1847; this session is single-player with no `-dogs`
+///   parm, so the `player_helpers` 0 stands).
 /// * `distfriend` is the plain config int 128 (`doomstat.c:96`,
 ///   `G_ReloadDefaults` copies it verbatim, mbf g_game.c:1851): the
 ///   `<< FRACBITS` happens at the CONSUMER (`distfriend << FRACBITS >
@@ -559,28 +566,21 @@ unsafe fn begin_recording_boom()
 ///   wire pair is `00 80`, read back as 128.
 /// * the comp vector is the all-zero `default_comp` row (`doomstat.c:50`,
 ///   zero-initialized storage; `G_ReloadDefaults` `memcpy`, mbf
-///   g_game.c:1889) -- MBF's own default comp row, report §3.2.
+///   g_game.c:1889) -- MBF's own default comp row, report §3.2. The
+///   reference's per-flag comp cfg rows (`comp_zombie` etc., m_misc.c
+///   :421+) are deliberately NOT plumbed: the all-zero row is the landed
+///   dsda level-11 adjudication (report §3.2) and the goldens pin it.
 ///
 /// # Safety
 /// Reads the same session globals as [`session_boom_options`] (via the
-/// shared Boom-prefix block); both callers run inside the boot-driven
-/// record path, after the parm pass initialized them.
+/// shared Boom-prefix block) plus the compat cfg row; both callers run
+/// inside the boot-driven record path, after the parm pass initialized
+/// them.
 unsafe fn session_mbf_state() -> MbfDemoState
 {
     MbfDemoState
     {
-        knobs: MbfKnobs
-        {
-            monster_infighting: 1,
-            dogs: 0,
-            distfriend: 128,
-            monster_backing: 0,
-            monster_avoid_hazards: 1,
-            monster_friction: 1,
-            help_friends: 1,
-            dog_jumping: 1,
-            monkeys: 0,
-        },
+        knobs: crate::doom::compat::options::cfg_knobs(),
         comp: [0; 32],
     }
 }
@@ -1176,17 +1176,75 @@ mod tests
     use std::ptr;
 
     use super::{
-        check_demo_status, consoleplayer, deathmatch, defdemoname, defered_play_demo,
-        demoplayback, demorecording, fastparm, netdemo, netgame, nomonsters, playeringame,
-        respawnparm, singledemo, timingdemo,
+        check_demo_status, consoleplayer, deathmatch, defdemoname, defered_play_demo, demoplayback,
+        demorecording, fastparm, netdemo, netgame, nomonsters, playeringame, respawnparm,
+        session_mbf_state, singledemo, timingdemo,
     };
     use crate::doom::compat::demo::{
-        boom_bug_compat, boom_options, latch_boom_demo_state, latch_mbf_demo_state, mbf_demo_state,
+        boom_bug_compat, boom_options, clear_boom_demo_state, latch_boom_demo_state,
+        latch_mbf_demo_state, mbf_demo_state, MbfDemoState,
     };
     use crate::doom::compat::{live_complevel, set_live_complevel, Complevel};
     use crate::doom::d_main::demolumpname;
     use crate::doom::violations::ENGINE_STATICS_TEST_LOCK;
     use crate::doom::w_wad::test_support::{make_lump, mapped_wad, WadTestScope, WAD_LOCK};
+
+    /// The F3-B item 7 writer-source pin: `session_mbf_state` (the
+    /// recording writer's session read) must carry the CFG-PLUMBED
+    /// engine-effective knobs -- a non-default value written through the
+    /// cfg seam (`compat::options::set_config_option`, then the parm-pass
+    /// overlay) reaches the session state that `record_demo` latches and
+    /// `begin_recording_mbf` writes -- while the comp row stays the
+    /// all-zero `default_comp` adjudication (the comp cfg rows are
+    /// deliberately not plumbed). Leave-no-trace: the cfg row is saved
+    /// and restored around the drive.
+    #[test]
+    fn session_mbf_state_reads_the_cfg_plumbed_knobs()
+    {
+        let _g = ENGINE_STATICS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        unsafe
+        {
+            // Leave-no-trace saves: the cfg row AND both demo-scoped
+            // states (the same restore shape the demo-END test below
+            // uses).
+            let saved_cfg = crate::doom::compat::options::cfg_knobs();
+            let saved_bug = boom_bug_compat();
+            let saved_boom = boom_options();
+            let saved_mbf = mbf_demo_state();
+
+            // A non-default cfg value + the parm-pass overlay (the boot
+            // shape: the cfg parse writes, the -record arm overlays argv
+            // and installs the engine-effective row).
+            assert!(crate::doom::compat::options::set_config_option(c"friend_distance".as_ptr(), 200));
+            assert!(crate::doom::compat::options::set_config_option(c"monkeys".as_ptr(), 1));
+            crate::doom::compat::options::init_from_cfg_and_argv(false);
+
+            let state = session_mbf_state();
+            assert_eq!(state.knobs.distfriend, 200, "the cfg value reaches the session");
+            assert_eq!(state.knobs.monkeys, 1, "the cfg value reaches the session");
+            assert_eq!(state.comp, [0; 32], "the comp row stays the all-zero adjudication");
+
+            // The demo-carried latch is a DIFFERENT store: latching a
+            // demo state never touches the cfg row, and the cfg row
+            // never leaks into the latch (the demo bytes always win at
+            // demo load).
+            latch_mbf_demo_state(MbfDemoState::default());
+            assert_eq!(mbf_demo_state().map(|s| s.knobs.distfriend), Some(0), "the latch carries demo bytes");
+            assert_eq!(crate::doom::compat::options::cfg_knobs().distfriend, 200, "the cfg row is untouched");
+
+            // Restore.
+            crate::doom::compat::options::write_cfg_knobs(saved_cfg);
+            clear_boom_demo_state();
+            if let Some(options) = saved_boom
+            {
+                latch_boom_demo_state(saved_bug, options);
+            }
+            if let Some(state) = saved_mbf
+            {
+                latch_mbf_demo_state(state);
+            }
+        }
+    }
 
     /// The demo-END release regression (the `-playdemo` use-after-scope
     /// fix): the deferred `-playdemo` boot latches `defdemoname` BY

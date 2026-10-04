@@ -6,6 +6,10 @@
 //! roundtrip golden closing the REQUIRED set, and the first live
 //! exercise of the MBF friend/enemy AI walks (the T5 round's F7 fix is
 //! the known-fixed hazard the drive exercises).
+//! F3-B item 7: the MBF cfg-option roundtrip (`demo_roundtrip_mbf_cfg*`),
+//! the M3-T6 boot-order caveat's structural closure -- one knob driven
+//! off its default through the cfg/argv path must reach the recorded
+//! header AND the replayed session identically.
 //!
 //! Mechanism (the plan's preferred shape, disclosed): **cross-process**, the
 //! F9 `scenario_harness` self-exec pattern. One engine per process -- the
@@ -82,6 +86,10 @@ const BOOM_DEMO_STEM: &str = "rtripb";
 /// File stem of the MBF demo (F2-M4-T6; 6 chars, distinct from the other
 /// stems so the three parents never share a file).
 const MBF_DEMO_STEM: &str = "rtripm";
+
+/// File stem of the MBF cfg-option demo (F3-B item 7; distinct from the
+/// other stems so the four parents never share a file).
+const MBF_CFG_DEMO_STEM: &str = "rtripd";
 
 /// Longtics demo header byte (`DOOM_191_VERSION`).
 const DOOM_191_VERSION: u8 = 111;
@@ -522,6 +530,19 @@ fn expected_mbf_state() -> room::doom::compat::demo::MbfDemoState
     }
 }
 
+/// The cfg-plumbed session state the F3-B item 7 roundtrip expects: the
+/// m_misc.c defaults row with ONE knob driven off its default through the
+/// cfg/argv path (`-dogs 2`, the G_GetHelpers overlay, mbf g_game.c:1817-
+/// 1826). Every other knob stays at its reference default -- the boot-order
+/// proof isolates a single delta so the file pin and the hash comparison
+/// attribute any divergence to the plumbing alone.
+fn expected_mbf_cfg_state() -> room::doom::compat::demo::MbfDemoState
+{
+    let mut state = expected_mbf_state();
+    state.knobs.dogs = 2;
+    state
+}
+
 /// Record `rtripm.lmp` in the MBF format: `-complevel mbf` arms BOTH the
 /// writer and the session tier (the F2-M3 arming shape -- the tier is
 /// latched by `G_RecordDemo` before boot's `G_InitNew`, so the recorded
@@ -625,6 +646,130 @@ fn demo_roundtrip_mbf_playback_child()
         room::doom::compat::demo::mbf_demo_state(),
         Some(expected_mbf_state()),
         "mbf playback child: the header's v203 extension must reconstruct the session AI state"
+    );
+
+    println!("{HASH_TAG} 1 {:016x}", room::doom::harness_hash::state_hash());
+    for tic in 2..=TOTAL_TICS
+    {
+        tick_and_hash(tic);
+    }
+
+    // Stop before the DEMOMARKER tic (see the longtics playback child).
+    println!("{PLAYBACK_END_TAG}");
+    std::process::exit(0);
+}
+
+/// Record `rtripd.lmp` in the MBF format with a NON-default cfg option
+/// (F3-B item 7, the boot-order proof): `-dogs 2` is the one argv-plumbed
+/// option the reference reads (`G_GetHelpers`, mbf g_game.c:1817-1826).
+/// The proof: the parm-pass latch (boom d_main.c:1633 shape) must install
+/// the cfg/argv option values BEFORE `G_RecordDemo` copies the session
+/// state into the demo latch and the recorded header -- a latch that ran
+/// only at header-write time with hard-coded defaults would record dogs=0
+/// while the cfg-plumbed session ran dogs=2, desyncing the roundtrip at
+/// map load (two helper dogs spawn at player starts 3-4 only when the
+/// latched knob byte says 2). The child asserts the LATCH carries the cfg
+/// value before tic 1 (the boot-order invariant itself), drives the same
+/// 300-tic script (the dogs are live friend AI the whole drive), and
+/// flushes through the engine's own `G_CheckDemoStatus`.
+///
+/// `-nodraw` (the boom d_main.c:1513 parm, consumed at `D_Display`) is
+/// load-bearing for THIS child only: the shareware IWAD carries no DOGS
+/// sprite lump (reference MBF renders dogs only with its companion sprite
+/// WAD; on a sprite-less WAD the reference I_Errors inside
+/// `R_ProjectSprite` and this port currently null-derefs there -- FINDING,
+/// logged in the item report), and the proof's surface is the SIM (the
+/// hashes pin simulation state; rendering never feeds back). Skipping the
+/// drawer keeps the drive on that surface.
+#[test]
+fn demo_roundtrip_mbf_cfg_record_child()
+{
+    if !role_matches("demo_roundtrip_mbf_cfg_record_child") { return; }
+    let iwad = find_wad();
+    assert!(iwad.exists(), "mbf cfg record child: IWAD missing at {}", iwad.display());
+
+    let key_right = room::doom::doomkeys::KEY_RIGHTARROW;
+    // Held from recorded tic 1: the boot tic's input pump pops this before
+    // the first cmd build.
+    push_key(true, key_right);
+
+    boot_engine(
+        iwad.to_str().expect("IWAD path UTF-8"),
+        &["-complevel", "mbf", "-dogs", "2", "-nodraw", "-record", MBF_CFG_DEMO_STEM],
+    );
+
+    //* By-value reads (see the longtics record child's note).
+    let (recording, lt) = unsafe { (std::ptr::addr_of!(demorecording).read(), std::ptr::addr_of!(longtics).read()) };
+    assert_eq!(recording, 1, "mbf cfg record child: -record must latch demorecording");
+    assert_eq!(lt, 0, "mbf cfg record child: MBF demos never run longtics");
+    assert_eq!(
+        room::doom::compat::live_complevel(),
+        room::doom::compat::Complevel::Mbf,
+        "mbf cfg record child: -complevel mbf must arm the session tier before the boot tic"
+    );
+    assert_eq!(
+        room::doom::compat::demo::mbf_demo_state(),
+        Some(expected_mbf_cfg_state()),
+        "mbf cfg record child: the parm-pass latch must carry the -dogs 2 cfg value \
+         into the session AI state BEFORE the header is written"
+    );
+
+    // Tic 1 ran inside the boot; `G_DoLoadLevel` cleared the input latches
+    // during its action drain, so re-push the hold for tic 2 onward.
+    push_key(true, key_right);
+    println!("{HASH_TAG} 1 {:016x}", room::doom::harness_hash::state_hash());
+
+    for tic in 2..=TOTAL_TICS
+    {
+        if tic == KEY_HOLD_TICS + 1 { push_key(false, key_right); }
+        tick_and_hash(tic);
+    }
+
+    // Flush: M_WriteFile("rtripd.lmp") happens inside, then the recording
+    // arm's I_Error exits -- no exit-status contract; the file plus the
+    // hash stream are the proof.
+    println!("{RECORD_FLUSH_TAG}");
+    unsafe { room::doom::g_game::G_CheckDemoStatus(); }
+}
+
+/// Replay `rtripd.lmp` through `-playdemo` with NO `-complevel` (the
+/// honest detection route): the recorded header must carry the cfg-plumbed
+/// knobs (dogs=2 at the v203 block offset 15) so the playback session
+/// reconstructs the recording session's AI state -- the demo-carried latch
+/// OVERRIDE side of the item 7 boot-order closure. The child asserts the
+/// reconstructed state, hashes every tic, and exits cleanly WITHOUT
+/// driving the marker tic (the same 300-tic equality contract as the
+/// stock MBF playback child). `-nodraw` for the same reason as the record
+/// child (the shareware IWAD has no DOGS sprite lump; the sim surface is
+/// the proof).
+#[test]
+fn demo_roundtrip_mbf_cfg_playback_child()
+{
+    if !role_matches("demo_roundtrip_mbf_cfg_playback_child") { return; }
+    let iwad = find_wad();
+    assert!(iwad.exists(), "mbf cfg playback child: IWAD missing at {}", iwad.display());
+
+    boot_engine(iwad.to_str().expect("IWAD path UTF-8"), &["-playdemo", MBF_CFG_DEMO_STEM, "-nodraw"]);
+
+    //* By-value reads (see the longtics record child's note).
+    let (playing, lt) = unsafe { (std::ptr::addr_of!(demoplayback).read(), std::ptr::addr_of!(longtics).read()) };
+    assert_eq!(playing, 1, "mbf cfg playback child: the demo must be playing");
+    assert_eq!(lt, 0, "mbf cfg playback child: the 203 header must not latch longtics");
+    assert_eq!(
+        room::doom::compat::demo::explicit_format(),
+        None,
+        "mbf cfg playback child: no -complevel, detection must be header-driven"
+    );
+    assert_eq!(
+        room::doom::compat::live_complevel(),
+        room::doom::compat::Complevel::Mbf,
+        "mbf cfg playback child: the 203 + M-signature header must route the Mbf tier"
+    );
+    assert_eq!(
+        room::doom::compat::demo::mbf_demo_state(),
+        Some(expected_mbf_cfg_state()),
+        "mbf cfg playback child: the header's v203 extension must reconstruct the \
+         cfg-plumbed session AI state (dogs=2, every other knob at its m_misc default)"
     );
 
     println!("{HASH_TAG} 1 {:016x}", room::doom::harness_hash::state_hash());
@@ -1022,6 +1167,52 @@ fn assert_mbf_recorded_file(dir: &Path)
     );
 }
 
+/// The cfg-option file pin (F3-B item 7): the MBF layout pins of
+/// [`assert_mbf_recorded_file`] with the ONE cfg delta the boot-order
+/// proof turns on -- the `dogs` byte at the v203 block offset 15 must
+/// carry the parm-pass-latched 2, not the m_misc default 0, while every
+/// other knob byte stays at its reference default.
+fn assert_mbf_cfg_recorded_file(dir: &Path)
+{
+    let path = dir.join(format!("{MBF_CFG_DEMO_STEM}.lmp"));
+    let bytes = std::fs::read(&path).unwrap_or_else(|e| panic!("recorded mbf cfg demo {}: {e}", path.display()));
+    assert_eq!(bytes[0], MBF_VERSION, "recorded demo must carry the 203 MBF header");
+    assert_eq!(&bytes[1..7], &MBF_SIGNATURE, "the MBF signature must be written");
+    let expected_len = BOOM_HEADER_LEN + 4 * TOTAL_TICS + 1;
+    assert_eq!(
+        bytes.len(),
+        expected_len,
+        "recorded demo must be the 109-byte header + {TOTAL_TICS} four-byte tics + marker"
+    );
+    assert_eq!(bytes[bytes.len() - 1], DEMOMARKER, "recorded demo must end with a single DEMOMARKER");
+
+    let options = &bytes[13..77];
+    assert_eq!(options[14], 1, "monster_infighting must carry the m_misc default 1");
+    assert_eq!(
+        options[15], 2,
+        "dogs must carry the parm-pass-latched cfg value 2 -- the boot-order proof itself"
+    );
+    assert_eq!(options[16], 0, "classic_bfg must be release-built 0");
+    assert_eq!(options[17], 0, "beta_emulation must be release-built 0");
+    assert_eq!(
+        &options[18..20],
+        &128u16.to_be_bytes(),
+        "distfriend must stay at the m_misc default 128, big-endian"
+    );
+    assert_eq!(options[20], 0, "monster_backing must carry the m_misc default 0");
+    assert_eq!(options[21], 1, "monster_avoid_hazards must carry the m_misc default 1");
+    assert_eq!(options[22], 1, "monster_friction must carry the m_misc default 1");
+    assert_eq!(options[23], 1, "help_friends must carry the m_misc default 1");
+    assert_eq!(options[24], 1, "dog_jumping must carry the m_misc default 1");
+    assert_eq!(options[25], 0, "monkeys must carry the m_misc default 0");
+    assert!(
+        options[26..58].iter().all(|b| *b == 0),
+        "comp[32] must be the all-zero default_comp row, stored as 0/1 bytes"
+    );
+    assert_eq!(&bytes[77..81], &[1, 0, 0, 0], "playeringame must be single-player shaped");
+    eprintln!("[roundtrip] {MBF_CFG_DEMO_STEM}.lmp: {} bytes, dogs byte = 2", bytes.len());
+}
+
 /// The MBF-tier parent (F2-M4-T6, the tier roundtrip golden closing the
 /// REQUIRED set): record in one fresh engine process (`-complevel mbf
 /// -record`), replay in another (`-playdemo`, header-driven detection
@@ -1058,6 +1249,46 @@ fn demo_roundtrip_mbf()
     );
 
     compare_hashes(&record.hashes, &playback.hashes, "mbf roundtrip");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The MBF cfg-option parent (F3-B item 7, the M3-T6 boot-order caveat's
+/// structural closure): the stock MBF roundtrip with ONE knob driven off
+/// its default through the cfg/argv path. Record in one fresh engine
+/// process (`-complevel mbf -dogs 2 -record`), replay in another
+/// (`-playdemo`, header-driven detection), compare. The parent pins the
+/// recorded options block (dogs byte = 2, every other knob at its m_misc
+/// default) and the 300-tic hash equality -- a cfg value that reached the
+/// session but not the header, or the header but not the replayed session,
+/// fails here by construction.
+#[test]
+fn demo_roundtrip_mbf_cfg()
+{
+    let iwad = find_wad();
+    if !iwad.exists()
+    {
+        panic!(
+            "doom1.wad not found at {}; the test requires the shareware IWAD",
+            iwad.display()
+        );
+    }
+
+    let dir = std::env::temp_dir().join(format!("woom24-demo-roundtrip-mbf-cfg-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("create the mbf cfg roundtrip temp dir");
+
+    let record = run_child("demo_roundtrip_mbf_cfg_record_child", &dir);
+    assert!(!record.hashes.is_empty(), "mbf cfg record child produced no hash lines");
+    assert_mbf_cfg_recorded_file(&dir);
+
+    let playback = run_child("demo_roundtrip_mbf_cfg_playback_child", &dir);
+    assert!(
+        playback.status_success || playback.stdout.contains(PLAYBACK_END_TAG),
+        "mbf cfg playback child must exit cleanly (engine end-of-demo path or the tagged fall-through)"
+    );
+
+    compare_hashes(&record.hashes, &playback.hashes, "mbf cfg roundtrip");
 
     let _ = std::fs::remove_dir_all(&dir);
 }

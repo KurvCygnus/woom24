@@ -21,9 +21,9 @@ use crate::doom::d_mode;
 use crate::doom::d_net::{D_CheckNetGame, D_ConnectNetGame};
 use crate::doom::doomstat::{gamedescription, gamemission, gamemode, modifiedgame};
 use crate::doom::g_game::{
-    deathmatch, demorecording, forwardmove, gameaction, gamestate, netgame, sidemove, singledemo,
-    testcontrols, G_BeginRecording, G_DeferedPlayDemo, G_InitNew, G_LoadGame, G_RecordDemo,
-    G_TimeDemo,
+    deathmatch, demorecording, forwardmove, gameaction, gamestate, netgame, nodrawers, sidemove,
+    singledemo, testcontrols, G_BeginRecording, G_DeferedPlayDemo, G_InitNew, G_LoadGame,
+    G_RecordDemo, G_TimeDemo,
 };
 use crate::doom::hu_stuff::HU_Init;
 use crate::doom::i_endoom::I_Endoom;
@@ -265,6 +265,12 @@ pub extern "C" fn doom_main() {
         respawnparm = (M_CheckParm(c"-respawn".as_ptr().cast_mut()) != 0) as c_int;
         fastparm = (M_CheckParm(c"-fast".as_ptr().cast_mut()) != 0) as c_int;
         devparm = (M_CheckParm(c"-devparm".as_ptr().cast_mut()) != 0) as c_int;
+        //* F3-B item 7: the -nodraw parm-pass latch (boom d_main.c:1513,
+        // killough 3/2/98 "allow -nodraw -noblit generally"; the vendored
+        // baseline consumes the static at D_Display but never latched it
+        // from argv). Render-side only -- the sim never reads it, so the
+        // goldens cannot move.
+        nodrawers = M_CheckParm(c"-nodraw".as_ptr().cast_mut()) as c_int;
 
         I_DisplayFPSDots(Boolean::from(devparm != 0));
 
@@ -526,6 +532,15 @@ pub extern "C" fn doom_main() {
         // -record
         let p = M_CheckParmWithArgs(c"-record".as_ptr().cast_mut(), 1);
         if p > 0 {
+            //* F3-B item 7: the parm-pass latch, the M3-T6 boot-order
+            // caveat's prescribed move (boom d_main.c:1632-1636 -- the
+            // `demo_insurance = default_demo_insurance != 0` latch sits
+            // in this exact slot): the cfg/argv option values become the
+            // engine-effective row HERE, before G_RecordDemo copies it
+            // into the demo latch and the recorded header -- and before
+            // boot's G_InitNew, so the recorded session's setup runs the
+            // knobs the header carries.
+            crate::doom::compat::options::init_from_cfg_and_argv(netgame != 0);
             G_RecordDemo(*myargv.add((p + 1) as usize));
             autostart = 1;
         }
