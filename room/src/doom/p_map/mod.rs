@@ -80,8 +80,8 @@
 //!
 //! | Original (C) | New location | Surface | Notes |
 //! |--------------|--------------|---------|-------|
-//! | `PIT_StompThing` | `move_::pit_stomp_thing` | dtmc (whole-body) | 10000-damage stomp decision (`gamemap != 30` gate) is demo-visible; shim `PIT_StompThing` + `#[export_name]` pin; upstream `p_map.c:97` |
-//! | `P_TeleportMove` | `move_::teleport_move` | dtmc (whole-body) | stomp + re-link order; `numspechit = 0` reset interacts with the spechit protocol; shim + pin; upstream `p_map.c:130` |
+//! | `PIT_StompThing` | `move_::pit_stomp_thing` | dtmc (whole-body) | 10000-damage stomp decision reads the `telefrag` latch (`mbf p_map.c:118-119`; vanilla's inline `!player && gamemap != 30` conjunction is what the latch evaluates to below Mbf); shim `PIT_StompThing` + `#[export_name]` pin; upstream `p_map.c:97` |
+//! | `P_TeleportMove` | `move_::teleport_move` | dtmc (whole-body) | stomp + re-link order; `numspechit = 0` reset interacts with the spechit protocol; mbf `boss` param + `telefrag` latch (F3-B, `mbf p_map.c:206-214`); shim + pin; upstream `p_map.c:130` |
 //! | `PIT_CheckLine` | `move_::pit_check_line` | dtmc (whole-body) | catalog entry-1 / G1 site: guarded spechit push + unbounded counter + emulation trigger; bbox reject runs BEFORE the push; shim + pin; upstream `p_map.c:206` |
 //! | `PIT_CheckThing` | `move_::pit_check_thing` | dtmc (whole-body; RNG draws stay at call site) | skull slam + missile damage rolls at two arms: draw COUNT and ORDER are the demo surface; shim + pin; upstream `p_map.c:275` |
 //! | `P_CheckPosition` | `move_::check_position` | dtmc (whole-body) | scratchpad init + two-pass blockmap sweep order; `tmbbox` re-initialization closes the G1 trample window; shim + pin; upstream `p_map.c:401` |

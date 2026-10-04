@@ -17,9 +17,8 @@
 use std::ffi::{c_int, c_uint};
 use std::ptr;
 
-use crate::doom::c_ffi::{
-    line_t, mobj_t, sector_t, subsector_t, LinedefFlag, MAPBLOCKSHIFT,
-};
+use crate::doom::c_ffi::{line_t, mobj_t, sector_t, subsector_t, LinedefFlag, MAPBLOCKSHIFT};
+use crate::doom::compat::queries::telefrag_bosses;
 use crate::doom::g_game::gamemap;
 use crate::doom::info::MobjInfo;
 use crate::doom::m_bbox::BBox;
@@ -42,23 +41,38 @@ use super::consts::{
 use super::state::deh_species_infighting;
 use super::spechit::spechit_overrun;
 use super::state::{
-    blockline, ceilingline, felldown, floorline, floatok, numspechit, spechit, tmbbox, tmceilingz,
-    tmdropoffz, tmflags, tmfloorz, tmthing, tmunstuck, tmx, tmy, TeleptMobj,
+    blockline, ceilingline, felldown, floorline, floatok, numspechit, spechit, telefrag, tmbbox,
+    tmceilingz, tmdropoffz, tmflags, tmfloorz, tmthing, tmunstuck, tmx, tmy, TeleptMobj,
 };
+
+/// The teleport stomp decision (`mbf p_map.c:212-214`, killough 8/9/98):
+/// players always telefrag; with the comp[0] vanilla-restore byte set --
+/// and everywhere below the Mbf tier, where the gate-C query is false --
+/// the vanilla `gamemap == 30` arm stands, else the caller's `boss`
+/// intent decides. Pure so the tier/comp select is drivable without map
+/// geometry; `teleport_move` latches it into [`telefrag`] verbatim.
+fn telefrag_latch(player_is_null: bool, boss: c_uint) -> c_int
+{
+    (!player_is_null || if telefrag_bosses() { boss != 0 } else { unsafe { gamemap == 30 } })
+        as c_int
+}
 
 /// Blockmap iterator callback used by `teleport_move` to stomp any thing
 /// occupying the teleport destination.
 ///
 /// Returns 1 (true) to continue iteration in most cases; returns 0 (false)
-/// only when a non-boss monster would need to stomp something it is not
-/// allowed to stomp, aborting the teleport.
+/// only when the in-flight teleport is not allowed to stomp the thing,
+/// aborting the teleport.
 ///
 /// ## Technical Details
 ///
-/// The 10000-damage stomp decision is demo-visible: the
-/// `gamemap != 30` gate (boss-brain maps only) and the player-null check
-/// decide which things get stomped, and the damage lands in the demo
-/// state hash via health and thing removal.
+/// The 10000-damage stomp decision is demo-visible: the latch
+/// (`mbf p_map.c:118-119` -- killough 8/9/98 made the gate the single
+/// `telefrag` latch "consistent across all levels") decides which things
+/// get stomped, and the damage lands in the demo state hash via health
+/// and thing removal. Vanilla's inline `!player && gamemap != 30` abort
+/// is the same predicate: at that tier the latch reduces to the
+/// conjunction byte-identically.
 ///
 /// ## On Calling
 ///
@@ -80,7 +94,10 @@ pub unsafe extern "C" fn pit_stomp_thing(thing: *mut mobj_t) -> c_uint
     let blockdist = thing.radius + (*tmthing).radius;
     if(thing.x - tmx).wrapping_abs() >= blockdist || (thing.y - tmy).wrapping_abs() >= blockdist { return 1; }
     if std::ptr::eq(thing, tmthing) { return 1; }
-    if(*tmthing).player.is_null() && gamemap != 30 { return 0; }
+    // killough 8/9/98 (mbf p_map.c:118-119): the whole decision is the
+    // `telefrag` latch now; vanilla's inline `!player && gamemap != 30`
+    // shape is what the latch evaluates to below the Mbf tier.
+    if telefrag == 0 { return 0; }
     P_DamageMobj(
         thing as *const _ as *mut TeleptMobj,
         tmthing as *mut TeleptMobj,
@@ -94,8 +111,11 @@ pub unsafe extern "C" fn pit_stomp_thing(thing: *mut mobj_t) -> c_uint
 ///
 /// Unlike `try_move`, this function does not check line-of-sight,
 /// step height, or dropoff constraints — it is intended for teleporter
-/// effects and spawn placement. Returns 1 on success, 0 if a non-boss
-/// monster cannot stomp the occupant.
+/// effects and spawn placement. `boss` is the caller's stomp intent
+/// (`mbf p_map.c:206` -- `A_SpawnFly` passes true, `EV_Teleport` false);
+/// at the Mbf tier with the demo's comp[0] byte clear it decides whether
+/// monsters stomp. Returns 1 on success, 0 if the occupant may not be
+/// stomped.
 ///
 /// ## Technical Details
 ///
@@ -117,8 +137,16 @@ pub unsafe extern "C" fn pit_stomp_thing(thing: *mut mobj_t) -> c_uint
 /// Raw `mobj_t` and map-structure dereferences throughout; see On Calling.
 #[doc(alias = "P_TeleportMove")]
 #[export_name = "P_TeleportMove"]
-pub unsafe extern "C" fn teleport_move(thing: *mut mobj_t, x: fixed_t, y: fixed_t) -> c_uint
+pub unsafe extern "C" fn teleport_move(
+    thing: *mut mobj_t,
+    x: fixed_t,
+    y: fixed_t,
+    boss: c_uint,
+) -> c_uint
 {
+    // killough 8/9/98 (mbf p_map.c:212-214): latch the stomp decision
+    // before touching anything -- see `telefrag_latch` for the select.
+    telefrag = telefrag_latch((*thing).player.is_null(), boss);
     tmthing = thing;
     tmflags = (*thing).flags;
     tmx = x;
@@ -818,16 +846,20 @@ pub unsafe fn check_sides(actor: *mut mobj_t, x: fixed_t, y: fixed_t) -> c_int
 #[cfg(test)]
 mod tests
 {
-    use std::ffi::c_int;
+    use std::ffi::{c_int, c_uint};
 
     use crate::doom::c_ffi::{line_t, mobj_t, sector_t, vertex_t, LinedefFlag};
     use crate::doom::compat::complevel::{set_live_complevel, Complevel};
+    use crate::doom::compat::demo::{
+        clear_boom_demo_state, latch_mbf_demo_state, MbfDemoState, MbfKnobs,
+    };
+    use crate::doom::g_game::gamemap;
     use crate::doom::m_bbox::BBox;
     use crate::doom::m_fixed::FRACUNIT;
     use crate::doom::violations::ENGINE_STATICS_TEST_LOCK;
 
-    use super::super::state::{tmbbox, tmthing, tmx, tmy};
-    use super::pit_check_line;
+    use super::super::state::{tmbbox, telefrag, tmthing, tmx, tmy};
+    use super::{pit_check_line, pit_stomp_thing, telefrag_latch};
 
     /// The F3-B friend/blockmonsters exclusion (killough 8/9/98, `mbf
     /// p_map.c:358-361`): `PIT_CheckLine` blocks a `ML_BLOCKMONSTERS`
@@ -907,6 +939,120 @@ mod tests
             assert_eq!(drive(crate::doom::info::MF_FRIEND), 1, "mbf friend passes the blocker");
 
             set_live_complevel(Complevel::Vanilla);
+        }
+    }
+
+    /// The F3-B telefrag-bosses consumption site (killough 8/9/98, `mbf
+    /// p_map.c:97, 212-214`): `P_TeleportMove` latches the stomp decision
+    /// into `telefrag` -- players always; with the demo's comp_telefrag
+    /// byte clear at the Mbf tier the caller's `boss` intent decides,
+    /// otherwise (and everywhere below Mbf) the vanilla `gamemap == 30`
+    /// arm stands -- and `PIT_StompThing`'s whole gate becomes that
+    /// single latch (`mbf p_map.c:118-119`). The pure matrix pins the
+    /// select for every (tier, comp, boss, gamemap) arm, including the
+    /// consistency change (a boss-less teleport no longer stomps on the
+    /// boss map at the Mbf tier); the callback half drives
+    /// `pit_stomp_thing` through the wired latch with a shootable
+    /// occupant -- blocked (health untouched) where the vanilla arm
+    /// stands, damaged (return 1) where the MBF arm does. The occupant
+    /// rides 20000 health so the death state machine stays out of the
+    /// fixture, and carries MF_NOCLIP so the knockback block (whose
+    /// 10000-damage thrust multiply overflows in the debug profile) is
+    /// skipped -- the only roll left is the pain roll, and every
+    /// RNG-sensitive consumer in the suite self-seeds, so it is inert.
+    #[test]
+    fn telefrag_latch_and_stomp_follow_tier_and_comp()
+    {
+        let _g = ENGINE_STATICS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+
+        let gamemap_before = unsafe { gamemap };
+        let vanilla = |boss: c_uint| -> c_int
+        {
+            set_live_complevel(Complevel::Vanilla);
+            clear_boom_demo_state();
+            telefrag_latch(true, boss)
+        };
+        let mbf = |comp_telefrag: u8, boss: c_uint| -> c_int
+        {
+            set_live_complevel(Complevel::Mbf);
+            let mut comp = [0u8; 32];
+            comp[0] = comp_telefrag; // comp_telefrag
+            latch_mbf_demo_state(MbfDemoState
+            {
+                knobs: MbfKnobs::default(),
+                comp,
+            });
+            telefrag_latch(true, boss)
+        };
+
+        // Players always telefrag, every tier.
+        assert_eq!(telefrag_latch(false, 0), 1, "vanilla player telefrags");
+        set_live_complevel(Complevel::Mbf);
+        assert_eq!(telefrag_latch(false, 0), 1, "mbf player telefrags");
+
+        // Vanilla arm below Mbf and at Mbf-with-comp: the boss map only;
+        // the boss intent is ignored.
+        unsafe { gamemap = 1 };
+        assert_eq!(vanilla(1), 0, "vanilla monster cannot stomp off-map30");
+        assert_eq!(mbf(1, 1), 0, "comp_telefrag = 1 ignores the boss intent");
+        unsafe { gamemap = 30 };
+        assert_eq!(vanilla(1), 1, "vanilla monster stomps on the boss map");
+        assert_eq!(mbf(1, 1), 1, "comp_telefrag = 1 stomps on the boss map");
+
+        // The MBF arm: the boss intent decides -- including the
+        // consistency change, a boss-less teleport NOT stomping on the
+        // boss map.
+        assert_eq!(mbf(0, 1), 1, "mbf boss intent stomps");
+        assert_eq!(mbf(0, 0), 0, "mbf boss-less teleport does not stomp on map30");
+
+        // The callback half: wire the latch like `teleport_move` does,
+        // then drive `pit_stomp_thing` with a shootable occupant. The
+        // occupant carries MF_NOCLIP so the knockback block (whose
+        // 10000-damage thrust multiply overflows in the debug profile)
+        // is skipped -- the gate under test is the latch, not the
+        // thrust.
+        unsafe
+        {
+            let mut mover: Box<mobj_t> = Box::new(std::mem::zeroed());
+            mover.radius = 16 * FRACUNIT;
+            let mut minfo: Box<crate::doom::info::MobjInfo> = Box::new(std::mem::zeroed());
+            minfo.mass = 100;
+            let mut target: Box<mobj_t> = Box::new(std::mem::zeroed());
+            target.radius = 16 * FRACUNIT;
+            target.info = &mut *minfo as *mut crate::doom::info::MobjInfo as *mut _;
+
+            let target_ptr: *mut mobj_t = &mut *target;
+            let mover_ptr: *mut mobj_t = &mut *mover;
+            let drive = |latched: c_int| -> c_int
+            {
+                telefrag = latched;
+                (*target_ptr).flags =
+                    crate::doom::info::MF_SHOOTABLE | crate::doom::info::MF_NOCLIP;
+                (*target_ptr).health = 20000;
+                tmthing = mover_ptr;
+                tmx = 0;
+                tmy = 0;
+                (*target_ptr).x = 0;
+                (*target_ptr).y = 0;
+                pit_stomp_thing(target_ptr) as c_int
+            };
+
+            // Vanilla arm, off the boss map: the teleport aborts, the
+            // occupant is untouched.
+            gamemap = 1;
+            assert_eq!(drive(vanilla(1)), 0, "vanilla blocks the monster teleport");
+            assert_eq!(target.health, 20000, "blocked teleport leaves the occupant");
+
+            // MBF arm with the boss intent: the 10000-damage stomp lands
+            // (the occupant survives on 20000 health so the death state
+            // machine stays out of the crafted fixture).
+            set_live_complevel(Complevel::Mbf);
+            assert_eq!(drive(mbf(0, 1)), 1, "mbf boss teleport stomps");
+            assert_eq!(target.health, 10000, "the stomp dealt its 10000 damage");
+
+            set_live_complevel(Complevel::Vanilla);
+            clear_boom_demo_state();
+            gamemap = gamemap_before;
         }
     }
 }

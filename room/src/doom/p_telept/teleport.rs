@@ -97,7 +97,9 @@ pub extern "C" fn EV_Teleport(line: *mut line_t, side: c_int, thing: *mut mobj_t
                 let oldy = (*thing).y;
                 let oldz = (*thing).z;
 
-                if P_TeleportMove(thing as *mut CffiMobj, (*m).x, (*m).y) == 0 { return 0; }
+                // killough 8/9/98 (mbf p_telept.c:76): the teleporter line
+                // itself never claims the boss stomp intent.
+                if P_TeleportMove(thing as *mut CffiMobj, (*m).x, (*m).y, 0) == 0 { return 0; }
 
                 // Final Doom quirk: don't set z
                 if gameversion != EXE_FINAL { (*thing).z = (*thing).floorz; }

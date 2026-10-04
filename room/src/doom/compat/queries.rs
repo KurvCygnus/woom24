@@ -417,7 +417,8 @@ pub fn friend_distance() -> u16
 /// when the mover carries the boss flag, instead of vanilla's
 /// MAP30-only telefrag (`mbf p_map.c:207-218`: comp_telefrag, whose 0
 /// unlocks the `boss` arm at demo_version 203). The P_TeleportMove site
-/// is F2-M4-T5.
+/// landed in F3-B (`p_map/move.rs`'s `telefrag_latch` + `teleport_move`
+/// latch write).
 pub fn telefrag_bosses() -> bool { gate_c(Feature::MbfCompVector, COMP_TELEFRAG) }
 
 /// Whether monsters take controlled dropoffs: `P_AvoidDropoff` steers

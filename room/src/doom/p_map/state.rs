@@ -49,6 +49,15 @@ pub static mut tmx: fixed_t = 0;
 #[no_mangle]
 pub static mut tmy: fixed_t = 0;
 
+/// Whether the teleport in flight may stomp (kill anything occupying the
+/// destination), latched once by `teleport_move` before the blockmap
+/// walk (`mbf p_map.c:97, 212-214` -- killough 8/9/98). The vanilla
+/// inline `player || gamemap == 30` conjunction feeds the same latch
+/// below the Mbf tier, so the gate the stomp callback reads is
+/// observably identical there.
+#[no_mangle]
+pub static mut telefrag: c_int = 0; // boolean
+
 /// Set to non-zero by `try_move` when the gap between floor and ceiling
 /// is large enough for the thing to fit, even if other constraints still
 /// block the move.

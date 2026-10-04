@@ -259,7 +259,10 @@ pub unsafe extern "C" fn action_spawn_fly(mo: *mut mobj_t)
             (*((*newmobj).info as *mut MobjInfo)).seestate as statenum_t,
         );
     }
-    P_TeleportMove(newmobj as *mut CffiMobj, (*newmobj).x, (*newmobj).y);
+    // killough 8/9/98 (mbf p_enemy.c:2459): the cube spawn claims the
+    // boss stomp intent -- with the comp[0] byte clear at the Mbf tier
+    // the spawned monster telefrags its destination.
+    P_TeleportMove(newmobj as *mut CffiMobj, (*newmobj).x, (*newmobj).y, 1);
     P_RemoveMobj(mo);
 }
 
