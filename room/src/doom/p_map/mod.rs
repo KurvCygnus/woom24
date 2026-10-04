@@ -20,7 +20,9 @@
 //!   movement/collision core: `pit_stomp_thing`, `teleport_move`,
 //!   `pit_check_line` (the catalog entry-1 guarded store + emulation
 //!   trigger), `pit_check_thing`, `check_position`, `try_move` (the
-//!   bounded spechit drain), `thing_height_clip`
+//!   bounded spechit drain), `thing_height_clip`, and the MBF
+//!   ledge-torque engine (`pit_apply_torque` / `apply_torque`, F3-B
+//!   item 2)
 //! - `slide.rs` -- the slide statics plus `hit_slide_line`,
 //!   `ptr_slide_traverse`, `slide_move`
 //! - `attack.rs` -- the attack statics plus `ptr_aim_traverse`,
@@ -86,7 +88,9 @@
 //! | `PIT_CheckThing` | `move_::pit_check_thing` | dtmc (whole-body; RNG draws stay at call site) | skull slam + missile damage rolls at two arms: draw COUNT and ORDER are the demo surface; shim + pin; upstream `p_map.c:275` |
 //! | `P_CheckPosition` | `move_::check_position` | dtmc (whole-body) | scratchpad init + two-pass blockmap sweep order; `tmbbox` re-initialization closes the G1 trample window; shim + pin; upstream `p_map.c:401` |
 //! | `P_TryMove` | `move_::try_move` | dtmc (whole-body) | height/dropoff gate ladder, re-link order, then the bounded spechit drain -> `P_CrossSpecialLine` ordering; shim + pin; upstream `p_map.c:477` |
-//! | `P_ThingHeightClip` | `move_::thing_height_clip` | dtmc (whole-body) | crush-support predicate (`ceilingz - floorz < height`); shim + pin; upstream `p_map.c:557` |
+//! | `P_ThingHeightClip` | `move_::thing_height_clip` | dtmc (whole-body) | crush-support predicate (`ceilingz - floorz < height`); the MBF dropoffz write + max-gear reset ride the friend side-car (F3-B, `mbf p_map.c:975, 980-982`); shim + pin; upstream `p_map.c:557` |
+//! | `PIT_ApplyTorque` (MBF, F3-B item 2) | `move_::pit_apply_torque` | dtmc (whole-body) | the ledge-torque line callback: lever-arm cross product + dropoff-direction sector test + gear-scaled momentum; `tmbbox`/`tmthing` scratch reused outside any position-check window; file-private (MBF keeps it static); upstream `mbf p_map.c:787-880` |
+//! | `P_ApplyTorque` (MBF, F3-B item 2) | `move_::apply_torque` | dtmc (whole-body) | the blockmap walk feeding the callback, then the `MIF_FALLING` mark + gear ladder on the friend side-car (layout-pin fields); consumed by the thinker's at-rest arm behind `things_fall_off_ledges()`; shim + pin; upstream `mbf p_map.c:885-930` |
 //! | `P_HitSlideLine` | `slide::hit_slide_line` | dtmc (whole-body) | velocity projection via finetables -- exact trig indexing; shim + pin; upstream `p_map.c:611` |
 //! | `PTR_SlideTraverse` | `slide::ptr_slide_traverse` | dtmc (whole-body) | opening accept predicate + best/second swap order; the not-a-line `i_error!` stays unchanged; shim + pin; upstream `p_map.c:663` |
 //! | `P_SlideMove` | `slide::slide_move` | dtmc (whole-body) | three-trace order, `-= 0x800` fudge, stairstep fallback; statement order is the surface; shim + pin; upstream `p_map.c:722` |
@@ -165,7 +169,7 @@ pub mod use_lines;
 //* freeze zone.
 pub use attack::{aim_line_attack as P_AimLineAttack, line_attack as P_LineAttack};
 pub use move_::{
-    check_position as P_CheckPosition, pit_check_line as PIT_CheckLine,
+    apply_torque as P_ApplyTorque, check_position as P_CheckPosition, pit_check_line as PIT_CheckLine,
     pit_check_thing as PIT_CheckThing, pit_stomp_thing as PIT_StompThing,
     teleport_move as P_TeleportMove, thing_height_clip as P_ThingHeightClip,
     try_move as P_TryMove,

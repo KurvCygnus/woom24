@@ -55,6 +55,27 @@ pub(super) const PST_REBORN: c_int = 2;
 /// corrected (corresponds to Ultimate Doom / `exe_ultimate`).
 pub(super) const exe_ultimate: c_int = 6;
 
+/// Engine-internal mobj flag: the object is falling off a ledge (killough
+/// 9/12/98, `mbf p_mobj.h:213`). Consumed by the ledge-torque engine
+/// (`p_map/move.rs`'s `apply_torque`) and the XY slide-through arm. In this
+/// tree it is side-car state (`p_enemy/friends.rs`'s record): the vanilla
+/// `mobj_t` layout pin has no `intflags` field to embed it in.
+pub const MIF_FALLING: c_int = 1;
+/// Engine-internal mobj flag: the object is armed, for `MF_TOUCHY` objects
+/// (`mbf p_mobj.h:214`). Written by the thinker's at-rest arm every tic a
+/// non-sentient thing rests. Stock MBF 2.03 has no consumer (no mine actors
+/// ship); the write is carried for reference fidelity and the `MF_TOUCHY`
+/// impact consumer stays the DEH window (compat/mod.rs).
+pub const MIF_ARMED: c_int = 2;
+
+/// Ledge-torque overdrive gear (`mbf p_mobj.h:366`): torque momentum is
+/// scaled by `2^(OVERDRIVE - gear)` while the gear is below it, decaying
+/// toward equilibrium as a thing keeps hanging.
+pub const OVERDRIVE: c_int = 6;
+/// Ledge-torque gear ceiling (`mbf p_mobj.h:367`): the gear stops climbing
+/// here, and `P_ThingHeightClip` resets it for a landed max-gear faller.
+pub const MAXGEAR: c_int = OVERDRIVE + 16;
+
 #[cfg(test)]
 mod tests
 {

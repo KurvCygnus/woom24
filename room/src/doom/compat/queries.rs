@@ -429,7 +429,13 @@ pub fn controlled_dropoffs() -> bool { gate_c(Feature::MbfCompVector, COMP_DROPO
 
 /// Whether gravity-affected things walk off ledges in `P_ZMovement`
 /// (`mbf p_mobj.c:626-640`: `!comp[comp_falloff] && demo_version >=
-/// 203`). The site is F2-M4-T4/T5.
+/// 203`). The site landed F3-B item 2's z half: the thinker's at-rest
+/// arm (`p_mobj/lifecycle.rs`, the block right after the `P_ZMovement`
+/// call -- the hand-off's "P_ZMovement" attribution) arms non-sentient
+/// resters and drives the torque engine (`p_map/move.rs`'s
+/// `P_ApplyTorque`, `mbf p_map.c:787-930`); the XY slide-through arm
+/// (`p_mobj/movement.rs`, `mbf p_mobj.c:283-292`) keeps the faller
+/// sliding.
 pub fn things_fall_off_ledges() -> bool { gate_c(Feature::MbfCompVector, COMP_FALLOFF) }
 
 /// Whether monsters gain the 60-tick pursuit threshold toward players

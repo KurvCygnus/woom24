@@ -23,7 +23,7 @@ use crate::doom::sounds::Sfx;
 type CffiMobj = crate::doom::c_ffi::mobj_t;
 
 use super::consts::{
-    exe_ultimate, FLOATSPEED, FRICTION, GRAVITY, MAXMOVE, STOPSPEED, VIEWHEIGHT,
+    exe_ultimate, FLOATSPEED, FRICTION, GRAVITY, MAXMOVE, MIF_FALLING, STOPSPEED, VIEWHEIGHT,
 };
 use super::lifecycle::remove_mobj;
 use super::state::{explode_missile, set_mobj_state};
@@ -163,7 +163,15 @@ pub unsafe extern "C" fn xy_movement(mo: *mut mobj_t)
 
     if mo.z > mo.floorz { return; }
 
-    if mo.flags & MF_CORPSE != 0
+    // killough 9/15/98 (mbf p_mobj.c:283-292): things falling off ledges
+    // (the `MIF_FALLING` torque mark) join the corpse slide-through;
+    // below the Mbf tier the query is false and the disjunction reduces
+    // to the vanilla corpse arm byte-identically. `MF_BOUNCES` (the
+    // reference's third disjunct) is the DEH-only window -- no stock
+    // info table carries the bit (report §3.7).
+    let falling_off_ledge = crate::doom::compat::queries::things_fall_off_ledges()
+        && crate::doom::p_enemy::friends::mbf_intflags(mo as *mut mobj_t) & MIF_FALLING != 0;
+    if (mo.flags & MF_CORPSE != 0 || falling_off_ledge)
         && (mo.momx > FRACUNIT / 4
             || mo.momx < -FRACUNIT / 4
             || mo.momy > FRACUNIT / 4

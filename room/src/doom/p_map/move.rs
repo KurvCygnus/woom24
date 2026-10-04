@@ -22,7 +22,7 @@ use crate::doom::compat::queries::telefrag_bosses;
 use crate::doom::g_game::gamemap;
 use crate::doom::info::MobjInfo;
 use crate::doom::m_bbox::BBox;
-use crate::doom::m_fixed::{fixed_t, FixedMul, FRACUNIT};
+use crate::doom::m_fixed::{fixed_t, FixedDiv, FixedMul, FRACBITS, FRACUNIT};
 use crate::doom::m_random::{P_Random_class, PrClass};
 use crate::doom::p_inter::{P_DamageMobj, P_TouchSpecialThing};
 use crate::doom::p_maputl::{
@@ -30,9 +30,11 @@ use crate::doom::p_maputl::{
     P_LineOpening, P_PointOnLineSide, P_SetThingPosition, P_UnsetThingPosition,
 };
 use crate::doom::p_mobj::P_SetMobjState;
+use crate::doom::p_mobj::consts::{MAXGEAR, MIF_FALLING, OVERDRIVE};
 use crate::doom::p_setup::{bmaporgx, bmaporgy, lines};
 use crate::doom::p_spec::P_CrossSpecialLine;
 use crate::doom::r_main::{validcount, R_PointInSubsector};
+use crate::doom::tables::{finesine, tantoangle, ANG90, ANGLETOFINESHIFT};
 
 use super::consts::{
     MAXRADIUS, MAXSPECIALCROSS_ORIGINAL, MF_DROPOFF, MF_FLOAT, MF_MISSILE, MF_NOCLIP, MF_PICKUP,
@@ -704,6 +706,199 @@ pub(crate) unsafe fn try_move_dropoff(
     1
 }
 
+// ! killough 9/12/98 (mbf p_map.c:787-930): the ledge-torque engine --
+// ! the consumption behind `things_fall_off_ledges()`. It reuses the
+// ! movement-check `tmbbox`/`tmthing` scratch exactly like the reference
+// ! (it runs from the thinker's at-rest arm, never nested inside a
+// ! `P_CheckPosition` window, so no in-flight move can observe the
+// ! overwrite). The `intflags`/`gear` state rides the friend side-car
+// ! (`p_enemy/friends.rs`): the vanilla `mobj_t` layout pin has no room
+// ! for them, and the vanilla path never reads them.
+
+/// The `FixedDiv` slope-shift (`DBITS`, `mbf tables.h:69-70` --
+/// `FRACBITS - SLOPEBITS`, SLOPEBITS 11). Bounds the `tantoangle` index:
+/// `FixedDiv(y, x)` here is at most `FRACUNIT`, so the shift lands in
+/// `0..=SLOPERANGE` by construction.
+const DBITS: u32 = FRACBITS - 11;
+
+/// Blockmap linedef callback for `apply_torque`: for every two-sided
+/// pivot linedef the at-rest thing straddles, accumulate momentum away
+/// from the side that floors below it -- killough's fake "torque" that
+/// lets objects hanging off ledges fall (`mbf p_map.c:787-880`).
+///
+/// Returns 1 (true) unconditionally: torque never blocks iteration.
+///
+/// ## Technical Details
+///
+/// The lever arm is the raw integer cross product of the line direction
+/// with `v1 -> center` (shift-truncated terms, NOT fixed-point). Its
+/// sign selects the dropoff side, and the sector-floor conjunction then
+/// demands the dropoff side to floor below the thing while the other
+/// side supports it -- the "hanging more than halfway off" state. The
+/// momentum magnitude is the lever arm times the slope sine (from
+/// `tantoangle`/`finesine`), gear-scaled by `2^(OVERDRIVE - gear)`; the
+/// overdrive loop halves an oversized impulse while stepping the gear
+/// toward `MAXGEAR`. Multiple contacted linedefs are cumulative.
+///
+/// ## On Calling
+///
+/// C ABI callback passed to `P_BlockLinesIterator` by [`apply_torque`]
+/// (file-private: MBF keeps `PIT_ApplyTorque` static). `tmbbox` and
+/// `tmthing` must have been set by `apply_torque`.
+///
+/// # Safety
+///
+/// `ld` must point into the loaded lines array; `tmthing` must be a
+/// valid, non-null `mobj_t` linked into the map.
+unsafe extern "C" fn pit_apply_torque(ld: *mut line_t) -> c_uint
+{
+    let ld = &*ld;
+    if !ld.backsector.is_null()
+        && tmbbox[BBox::RIGHT] > ld.bbox[BBox::LEFT]
+        && tmbbox[BBox::LEFT] < ld.bbox[BBox::RIGHT]
+        && tmbbox[BBox::TOP] > ld.bbox[BBox::BOTTOM]
+        && tmbbox[BBox::BOTTOM] < ld.bbox[BBox::TOP]
+        && P_BoxOnLineSide(ptr::addr_of_mut!(tmbbox[0]), ld as *const _ as *mut _) == -1
+    {
+        let mo = &mut *tmthing;
+
+        // Lever arm (`mbf p_map.c:805-809`): the raw cross product, in
+        // shift-truncated integer units. C multiplies `int` terms; the
+        // wrapping ops mirror that.
+        let mut dist = (ld.dx >> FRACBITS)
+            .wrapping_mul(mo.y >> FRACBITS)
+            .wrapping_sub((ld.dy >> FRACBITS).wrapping_mul(mo.x >> FRACBITS))
+            .wrapping_sub((ld.dx >> FRACBITS).wrapping_mul((*ld.v1).y >> FRACBITS))
+            .wrapping_add((ld.dy >> FRACBITS).wrapping_mul((*ld.v1).x >> FRACBITS));
+
+        let front = (*(ld.frontsector as *mut sector_t)).floorheight;
+        let back = (*(ld.backsector as *mut sector_t)).floorheight;
+
+        // Dropoff direction (`:812-817`): the thing's center of mass
+        // must be above ground on one side while that side floors below
+        // it -- i.e. it straddles the pivot over a drop.
+        let dropoff_toward = if dist < 0 { front < mo.z && back >= mo.z } else { back < mo.z && front >= mo.z };
+
+        if dropoff_toward
+        {
+            let mut x = ld.dx.wrapping_abs();
+            let mut y = ld.dy.wrapping_abs();
+
+            if y > x { std::mem::swap(&mut x, &mut y); }
+
+            // Slope sine: the line's slope through tantoangle + 90
+            // degrees back through finesine (`:845-846`).
+            y = finesine[((tantoangle[(FixedDiv(y, x) >> DBITS) as usize] as u32)
+                .wrapping_add(ANG90)
+                >> ANGLETOFINESHIFT) as usize];
+
+            // Momentum is proportional to the lever arm, scaled by
+            // 2^(OVERDRIVE - gear) (`:851-858`) -- the gear decays the
+            // impulse as the thing keeps hanging, preventing
+            // oscillation.
+            let torque_ptr = tmthing as *mut crate::doom::p_telept::mobj_t;
+            let mut gear = crate::doom::p_enemy::friends::mbf_gear(torque_ptr);
+            let scaled = if gear < OVERDRIVE { y << (OVERDRIVE - gear) as u32 } else { y >> (gear - OVERDRIVE) as u32 };
+            dist = FixedDiv(FixedMul(dist, scaled), x);
+
+            // Apply momentum away from the pivot linedef (`:863-864`).
+            x = FixedMul(ld.dy, dist);
+            y = FixedMul(ld.dx, dist);
+
+            // Avoid moving too fast all of a sudden: step into
+            // "overdrive" (`:868-871`).
+            let mut mag = FixedMul(x, x).wrapping_add(FixedMul(y, y));
+            while mag > FRACUNIT * 4 && gear < MAXGEAR
+            {
+                gear += 1;
+                crate::doom::p_enemy::friends::mbf_set_gear(torque_ptr, gear);
+                x >>= 1;
+                y >>= 1;
+                mag >>= 1;
+            }
+
+            mo.momx = mo.momx.wrapping_sub(x);
+            mo.momy = mo.momy.wrapping_add(y);
+        }
+    }
+    1
+}
+
+/// Apply "torque" to an object hanging off a ledge: walk the thing's
+/// contacted blockmap cells feeding [`pit_apply_torque`], then update
+/// the falling mark and the gear from the resulting momentum (killough
+/// 9/12/98, `mbf p_map.c:885-930`). The `things_fall_off_ledges`
+/// consumption engine -- called from the thinker's at-rest arm
+/// (`p_mobj/lifecycle.rs`) at the MBF tier.
+///
+/// ## Technical Details
+///
+/// The scratch reuse is the demo surface: `tmbbox`/`tmthing` carry the
+/// thing's extents into the blockmap walk exactly like the reference,
+/// `validcount` bumps under the shared stamp protocol so a line spanning
+/// cells is torqued once, and the falling mark / gear ladder
+/// (`MIF_FALLING`, `2^(OVERDRIVE - gear)` decay) ride the friend
+/// side-car (no-op below the MBF tier where nothing is tracked).
+///
+/// ## On Calling
+///
+/// `mo` must be a valid, non-null `mobj_t` linked into the map, at rest
+/// in the thinker's sense (`z == floorz`, no momentum). The blockmap
+/// must be loaded.
+///
+/// # Safety
+///
+/// Raw `mobj_t`/`line_t` dereferences and the shared movement scratchpad
+/// throughout; single-threaded sim only.
+#[doc(alias = "P_ApplyTorque")]
+#[export_name = "P_ApplyTorque"]
+pub unsafe extern "C" fn apply_torque(mo: *mut mobj_t)
+{
+    tmbbox[BBox::LEFT] = (*mo).x.wrapping_sub((*mo).radius);
+    tmbbox[BBox::RIGHT] = (*mo).x.wrapping_add((*mo).radius);
+    tmbbox[BBox::BOTTOM] = (*mo).y.wrapping_sub((*mo).radius);
+    tmbbox[BBox::TOP] = (*mo).y.wrapping_add((*mo).radius);
+
+    let xl = (tmbbox[BBox::LEFT] - bmaporgx) >> MAPBLOCKSHIFT;
+    let xh = (tmbbox[BBox::RIGHT] - bmaporgx) >> MAPBLOCKSHIFT;
+    let yl = (tmbbox[BBox::BOTTOM] - bmaporgy) >> MAPBLOCKSHIFT;
+    let yh = (tmbbox[BBox::TOP] - bmaporgy) >> MAPBLOCKSHIFT;
+
+    let torque_ptr = mo as *mut crate::doom::p_telept::mobj_t;
+    let flags = crate::doom::p_enemy::friends::mbf_intflags(torque_ptr); // remember the current state, for gear-change
+
+    tmthing = mo;
+    validcount = validcount.wrapping_add(1); // prevents checking same line twice
+
+    let mut bx = xl;
+    while bx <= xh
+    {
+        let mut by = yl;
+        while by <= yh
+        {
+            P_BlockLinesIterator(bx, by, Some(pit_apply_torque));
+            by += 1;
+        }
+        bx += 1;
+    }
+
+    // If any momentum, mark object as 'falling' using engine-internal
+    // flags (`:905-909`).
+    let intflags = crate::doom::p_enemy::friends::mbf_intflags(torque_ptr);
+    if (*mo).momx != 0 || (*mo).momy != 0
+        { crate::doom::p_enemy::friends::mbf_set_intflags(torque_ptr, intflags | MIF_FALLING); }
+    else
+        { crate::doom::p_enemy::friends::mbf_set_intflags(torque_ptr, intflags & !MIF_FALLING); }
+
+    // If the object has been moving, step up the gear. This helps reach
+    // equilibrium and avoid oscillations (`:915-921`).
+    let intflags = crate::doom::p_enemy::friends::mbf_intflags(torque_ptr);
+    if (intflags | flags) & MIF_FALLING == 0
+        { crate::doom::p_enemy::friends::mbf_set_gear(torque_ptr, 0); }
+    else if crate::doom::p_enemy::friends::mbf_gear(torque_ptr) < MAXGEAR
+        { crate::doom::p_enemy::friends::mbf_set_gear(torque_ptr, crate::doom::p_enemy::friends::mbf_gear(torque_ptr) + 1); }
+}
+
 /// Clip a thing's z-position after a nearby sector floor or ceiling has moved.
 ///
 /// Re-runs `check_position` at the thing's current x/y to refresh
@@ -737,7 +932,32 @@ pub unsafe extern "C" fn thing_height_clip(thing: *mut mobj_t) -> c_uint
     check_position(thing, (*thing).x, (*thing).y);
     (*thing).floorz = tmfloorz;
     (*thing).ceilingz = tmceilingz;
-    if onfloor { (*thing).z = (*thing).floorz; }
+    // killough 11/98 (mbf p_map.c:975): remember dropoffs -- the side-car
+    // mirror of `mobj->dropoffz`; a no-op below the MBF tier. Without it a
+    // thing riding a moving floor would torque against a stale ledge.
+    crate::doom::p_enemy::friends::mbf_set_dropoffz(
+        thing as *mut crate::doom::p_telept::mobj_t,
+        tmdropoffz,
+    );
+    if onfloor
+    {
+        (*thing).z = (*thing).floorz;
+        // killough 11/98 (mbf p_map.c:980-982): possibly upset the balance
+        // of objects hanging off ledges -- a max-gear faller that rides the
+        // floor regains full torque strength (side-car mirror; the
+        // untracked read is 0, so the arm is dead below the MBF tier).
+        if crate::doom::p_enemy::friends::mbf_intflags(thing as *mut crate::doom::p_telept::mobj_t)
+            & MIF_FALLING
+            != 0
+            && crate::doom::p_enemy::friends::mbf_gear(thing as *mut crate::doom::p_telept::mobj_t)
+                >= MAXGEAR
+        {
+            crate::doom::p_enemy::friends::mbf_set_gear(
+                thing as *mut crate::doom::p_telept::mobj_t,
+                0,
+            );
+        }
+    }
     else if(*thing).z + (*thing).height > (*thing).ceilingz { (*thing).z = (*thing).ceilingz - (*thing).height; }
     if(*thing).ceilingz - (*thing).floorz < (*thing).height { return 0; }
     1
@@ -851,7 +1071,7 @@ mod tests
     use crate::doom::c_ffi::{line_t, mobj_t, sector_t, vertex_t, LinedefFlag};
     use crate::doom::compat::complevel::{set_live_complevel, Complevel};
     use crate::doom::compat::demo::{
-        clear_boom_demo_state, latch_mbf_demo_state, MbfDemoState, MbfKnobs,
+        clear_boom_demo_state, latch_boom_demo_state, latch_mbf_demo_state, MbfDemoState, MbfKnobs,
     };
     use crate::doom::g_game::gamemap;
     use crate::doom::m_bbox::BBox;
@@ -1053,6 +1273,225 @@ mod tests
             set_live_complevel(Complevel::Vanilla);
             clear_boom_demo_state();
             gamemap = gamemap_before;
+        }
+    }
+
+    /// The F3-B item 2 z half (killough 9/12/98, mbf `p_mobj.c:621-636`
+    /// and `p_map.c:787-930`): the thinker's at-rest arm drives a
+    /// non-sentient thing hanging over a ledge to the torque. The crafted
+    /// map is one pivot linedef (vertical, pointing north) between a
+    /// support floor 0 (back/west) and a pit floor -64 (front/east), one
+    /// blockmap cell, and a corpse-class thing resting on the lip with
+    /// its center just over the drop and `dropoffz` tracked to the pit
+    /// floor. Outcomes: at the Mbf tier with comp_falloff clear the thing
+    /// is armed, pushed 2 map units/tic away from the support toward the
+    /// drop, and marked `MIF_FALLING`; vanilla and Boom take the vanilla
+    /// shape byte-identically (no arm, no momentum); comp_falloff = 1
+    /// restores it at Mbf. The drop-side selection is pinned from the
+    /// other edge: the same thing with its center on the support side
+    /// takes the arm (`MIF_ARMED`) but no push -- the reference's
+    /// dropoff-direction conjunction -- leaving the torque state reset.
+    #[test]
+    fn falloff_torque_follows_tier_and_comp()
+    {
+        use std::ffi::c_short;
+
+        use crate::doom::info::MobjInfo;
+        use crate::doom::p_enemy::friends::{
+            mbf_attach_mobj, mbf_detach_mobj, mbf_gear, mbf_init_thinkers, mbf_intflags,
+            mbf_set_dropoffz,
+        };
+        use crate::doom::p_mobj::consts::{MIF_ARMED, MIF_FALLING};
+        use crate::doom::p_mobj::P_MobjThinker;
+        use crate::doom::p_setup::{
+            bmapheight, bmaporgx, bmaporgy, bmapwidth, blockmap, blockmaplump, lines,
+        };
+        use crate::doom::p_telept::mobj_t;
+        use crate::doom::r_main::validcount;
+
+        let _g = ENGINE_STATICS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        mbf_init_thinkers();
+
+        unsafe
+        {
+            // The ledge geometry (fixed-point throughout).
+            let mut v1: Box<vertex_t> = Box::new(std::mem::zeroed());
+            let mut v2: Box<vertex_t> = Box::new(std::mem::zeroed());
+            let mut front: Box<sector_t> = Box::new(std::mem::zeroed());
+            let mut back: Box<sector_t> = Box::new(std::mem::zeroed());
+            let mut line: Box<line_t> = Box::new(std::mem::zeroed());
+            v1.x = 0;
+            v1.y = -128 * FRACUNIT;
+            v2.x = 0;
+            v2.y = 128 * FRACUNIT;
+            front.floorheight = -64 * FRACUNIT; // the pit (east, the line's front)
+            front.ceilingheight = 256 * FRACUNIT;
+            back.floorheight = 0; // the support platform (west)
+            back.ceilingheight = 256 * FRACUNIT;
+            let ld = &mut *line;
+            ld.v1 = &mut *v1;
+            ld.v2 = &mut *v2;
+            ld.dx = 0;
+            ld.dy = 256 * FRACUNIT;
+            ld.slopetype = 1; // ST_VERTICAL
+            ld.bbox = [
+                128 * FRACUNIT,   // TOP
+                -128 * FRACUNIT,  // BOTTOM
+                0,                // LEFT
+                0,                // RIGHT
+            ];
+            ld.frontsector = &mut *front as *mut sector_t as *mut _;
+            ld.backsector = &mut *back as *mut sector_t as *mut _;
+            let mut lines_array: [line_t; 1] = [*ld];
+
+            // One blockmap cell at (0, 0) listing linedef 0. The lump's
+            // leading delimiter keeps both iterator flavors (the Mbf tier
+            // skips it, vanilla reads it as linedef 0 and the validcount
+            // dedupe collapses the double visit) on the same single visit.
+            let mut lump: [c_short; 3] = [0, 0, -1];
+            let mut offsets: [c_short; 1] = [0];
+
+            // Save/restore the engine statics the drive touches.
+            let lines_before = std::ptr::addr_of!(lines).read();
+            let bm_before = std::ptr::addr_of!(blockmap).read();
+            let bml_before = std::ptr::addr_of!(blockmaplump).read();
+            let w_before = std::ptr::addr_of!(bmapwidth).read();
+            let h_before = std::ptr::addr_of!(bmapheight).read();
+            let orgx_before = std::ptr::addr_of!(bmaporgx).read();
+            let orgy_before = std::ptr::addr_of!(bmaporgy).read();
+            let vc_before = std::ptr::addr_of!(validcount).read();
+            let tmthing_before = std::ptr::addr_of!(tmthing).read();
+            let tmbbox_before = tmbbox;
+
+            lines = lines_array.as_mut_ptr();
+            blockmap = offsets.as_mut_ptr();
+            blockmaplump = lump.as_mut_ptr();
+            bmapwidth = 1;
+            bmapheight = 1;
+            bmaporgx = 0;
+            bmaporgy = 0;
+
+            // The hanger: corpse-class (health 0, no seestate -> not
+            // sentient), at rest on the lip floor with its center 8 units
+            // over the drop, radius overhanging the pit, and the tracked
+            // `dropoffz` at the pit floor (the P_TryMove / height-clip
+            // mirror state).
+            let mut minfo: Box<MobjInfo> = Box::new(std::mem::zeroed());
+            let mut mo: Box<mobj_t> = Box::new(std::mem::zeroed());
+            let mo_ptr: *mut mobj_t = &mut *mo;
+            (*mo_ptr).x = 8 * FRACUNIT;
+            (*mo_ptr).y = 0;
+            (*mo_ptr).z = 0;
+            (*mo_ptr).floorz = 0;
+            (*mo_ptr).ceilingz = 256 * FRACUNIT;
+            (*mo_ptr).radius = 16 * FRACUNIT;
+            (*mo_ptr).height = 56 * FRACUNIT;
+            (*mo_ptr).health = 0;
+            (*mo_ptr).flags = 0; // gravity applies, no count-kill, no skull
+            (*mo_ptr).tics = -1;
+            (*mo_ptr).info = &mut *minfo as *mut MobjInfo as *mut _;
+
+            set_live_complevel(Complevel::Mbf);
+            latch_mbf_demo_state(MbfDemoState::default()); // all comp zero
+            mbf_attach_mobj(mo_ptr); // seeds dropoffz = floorz = 0
+            mbf_set_dropoffz(mo_ptr, -64 * FRACUNIT); // slid halfway off: the pit below
+
+            let reset_at_rest = |x: c_int|
+            {
+                (*mo_ptr).x = x;
+                (*mo_ptr).momx = 0;
+                (*mo_ptr).momy = 0;
+                (*mo_ptr).momz = 0;
+                validcount += 1;
+            };
+
+            // Mbf, comp_falloff clear: the torque pushes the thing east,
+            // toward the drop, ~2 map units/tic (the gear-0 impulse --
+            // 130816 = FixedMul chain through finesine[2048] = 65535, the
+            // table's truncated sine peak), and marks it falling + armed.
+            reset_at_rest(8 * FRACUNIT);
+            P_MobjThinker(mo_ptr);
+            assert_eq!((*mo_ptr).momx, 130816, "mbf torque pushes toward the drop");
+            assert_eq!((*mo_ptr).momy, 0, "mbf torque is perpendicular to the pivot");
+            assert_eq!(
+                mbf_intflags(mo_ptr) & MIF_FALLING,
+                MIF_FALLING,
+                "the torque marks the thing falling"
+            );
+            assert_eq!(mbf_intflags(mo_ptr) & MIF_ARMED, MIF_ARMED, "the at-rest arm arms the thing");
+            assert_eq!(
+                mbf_gear(mo_ptr),
+                1,
+                "the first falling pass steps the gear (mbf p_map.c:915-921)"
+            );
+
+            // Vanilla: the arm is skipped wholesale -- the vanilla thinker
+            // shape, byte-identically (no momentum, no side state).
+            set_live_complevel(Complevel::Vanilla);
+            clear_boom_demo_state();
+            reset_at_rest(8 * FRACUNIT);
+            P_MobjThinker(mo_ptr);
+            assert_eq!((*mo_ptr).momx, 0, "vanilla keeps the thing resting");
+            assert_eq!((*mo_ptr).momy, 0, "vanilla keeps the thing resting");
+
+            // Boom: the comp bit exists only in the MBF comp vector -- the
+            // Boom tier keeps the vanilla arm (the reference gates the
+            // branch on `demo_version >= 203`).
+            set_live_complevel(Complevel::Boom);
+            latch_boom_demo_state(false, Default::default());
+            reset_at_rest(8 * FRACUNIT);
+            P_MobjThinker(mo_ptr);
+            assert_eq!((*mo_ptr).momx, 0, "boom keeps the vanilla arm");
+
+            // Mbf with comp_falloff = 1: the query is dead, the whole
+            // at-rest arm is skipped, and the thing rests. The comp bits
+            // latch at demo load, so this arm models a FRESH thing under
+            // a comp_falloff latch -- re-attach its side-car record.
+            set_live_complevel(Complevel::Mbf);
+            let mut comp = [0u8; 32];
+            comp[9] = 1; // comp_falloff
+            latch_mbf_demo_state(MbfDemoState { knobs: MbfKnobs::default(), comp });
+            mbf_detach_mobj(mo_ptr);
+            mbf_attach_mobj(mo_ptr);
+            mbf_set_dropoffz(mo_ptr, -64 * FRACUNIT);
+            reset_at_rest(8 * FRACUNIT);
+            P_MobjThinker(mo_ptr);
+            assert_eq!((*mo_ptr).momx, 0, "comp_falloff = 1 restores the vanilla arm");
+            assert_eq!(mbf_intflags(mo_ptr), 0, "no arm, no torque state at comp_falloff");
+
+            // The drop-side selection from the other edge: the same thing
+            // with its center on the SUPPORT side (dist > 0, support floor
+            // at its z) takes the arm but no push -- the reference's
+            // dropoff-direction conjunction -- leaving the falling bit
+            // cleared and the gear reset.
+            latch_mbf_demo_state(MbfDemoState::default());
+            reset_at_rest(-8 * FRACUNIT);
+            P_MobjThinker(mo_ptr);
+            assert_eq!((*mo_ptr).momx, 0, "a supported center takes no torque");
+            assert_eq!((*mo_ptr).momy, 0, "a supported center takes no torque");
+            assert_eq!(mbf_intflags(mo_ptr) & MIF_ARMED, MIF_ARMED, "still armed at rest");
+            assert_eq!(
+                mbf_intflags(mo_ptr) & MIF_FALLING,
+                0,
+                "no momentum clears the falling mark"
+            );
+            assert_eq!(mbf_gear(mo_ptr), 0, "the torque reset zeroes the gear");
+
+            // Cleanup: the side-car record goes, the engine statics and
+            // the session defaults come back.
+            mbf_init_thinkers();
+            lines = lines_before;
+            blockmap = bm_before;
+            blockmaplump = bml_before;
+            bmapwidth = w_before;
+            bmapheight = h_before;
+            bmaporgx = orgx_before;
+            bmaporgy = orgy_before;
+            validcount = vc_before;
+            tmthing = tmthing_before;
+            tmbbox = tmbbox_before;
+            set_live_complevel(Complevel::Vanilla);
+            clear_boom_demo_state();
         }
     }
 }

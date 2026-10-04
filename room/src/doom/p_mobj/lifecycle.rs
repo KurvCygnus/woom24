@@ -31,7 +31,7 @@ type CffiMobj = crate::doom::c_ffi::mobj_t;
 //* module consumes (`sentinel_ac` has no direct caller here).
 use crate::doom::p_tick::dtmc::is_sentinel;
 
-use super::consts::{MTF_AMBUSH, ONCEILINGZ, ONFLOORZ};
+use super::consts::{MIF_ARMED, MIF_FALLING, MTF_AMBUSH, ONCEILINGZ, ONFLOORZ};
 use super::dtmc::{mapthing_angle_quantize, respawn_queue_step};
 use super::movement::{xy_movement, z_movement};
 use super::spawn::spawn_mobj;
@@ -65,6 +65,17 @@ pub static mut iquehead: c_int = 0;
 #[no_mangle]
 pub static mut iquetail: c_int = 0;
 
+/// `sentient` (`mbf p_mobj.h:370-371`): whether the thing thinks for
+/// itself -- alive and carrying a chase state. The thinker's at-rest arm
+/// excludes sentient things from the ledge torque (their movement is the
+/// AI's business, not gravity's).
+fn sentient(mo: &mobj_t) -> bool
+{
+    // SAFETY: `mo.info` is set to the shared `mobjinfo` table entry at
+    // spawn and never reassigned; the reference is always valid.
+    mo.health > 0 && unsafe { (*(mo.info as *mut MobjInfo)).seestate != 0 }
+}
+
 /// Per-tic thinker for every active map object.
 ///
 /// Runs XY and Z movement, advances the state machine, and initiates
@@ -83,7 +94,11 @@ pub static mut iquetail: c_int = 0;
 /// `respawnmonsters` is set, after `movecount` reaches `12 * TICRATE`,
 /// `leveltime & 31 == 0`, and `P_Random() > 4` fails -- draw count and
 /// cadence pinned (one draw per eligible corpse-tic, drawn ONLY on
-/// tics that pass every earlier gate).
+/// tics that pass every earlier gate). The MBF at-rest arm (killough
+/// 9/12/98, `mbf p_mobj.c:621-636`, landed F3-B item 2) lives in the
+/// Z-movement else: non-sentient things at rest arm and, behind
+/// `things_fall_off_ledges()`, take the ledge torque (`P_ApplyTorque`);
+/// at every other tier the arm is skipped and the vanilla shape stands.
 ///
 /// ## On Calling
 ///
@@ -110,6 +125,43 @@ pub unsafe extern "C" fn mobj_thinker(mobj: *mut mobj_t)
     {
         z_movement(mobj as *mut mobj_t);
         if is_sentinel(mobj.thinker.function) { return; }
+    }
+    else if crate::doom::compat::queries::things_fall_off_ledges()
+        && mobj.momx == 0
+        && mobj.momy == 0
+        && !sentient(mobj)
+    {
+        // killough 9/12/98 (mbf p_mobj.c:621-636): non-sentient objects
+        // at rest -- arm the thing, then push it off a ledge it hangs
+        // over ("slightly push off of ledge if hanging more than halfway
+        // off"). The reference folds `!comp[comp_falloff] && demo_version
+        // >= 203` into the torque conjunction; the query carries both
+        // (gate-C + Mbf tier), so the arm exists only where the query is
+        // live and the vanilla thinker shape stands byte-identically
+        // everywhere else. At Mbf-with-comp_falloff the reference's else
+        // arm only resets torque state that can never be set (comp
+        // latches at demo load, so the torque engine is unreachable) and
+        // the `MIF_ARMED` write has no stock-MBF consumer (no mines ship;
+        // MF_TOUCHY is the DEH window) -- skipping the arm there is
+        // observably identical.
+        let mobj_ptr = mobj as *mut mobj_t;
+        crate::doom::p_enemy::friends::mbf_set_intflags(
+            mobj_ptr,
+            crate::doom::p_enemy::friends::mbf_intflags(mobj_ptr) | MIF_ARMED,
+        );
+        if mobj.z > crate::doom::p_enemy::friends::mbf_dropoffz(mobj_ptr)
+            && mobj.flags & MF_NOGRAVITY == 0
+        {
+            crate::doom::p_map::P_ApplyTorque(mobj_ptr as *mut CffiMobj);
+        }
+        else
+        {
+            crate::doom::p_enemy::friends::mbf_set_intflags(
+                mobj_ptr,
+                crate::doom::p_enemy::friends::mbf_intflags(mobj_ptr) & !MIF_FALLING,
+            );
+            crate::doom::p_enemy::friends::mbf_set_gear(mobj_ptr, 0);
+        }
     }
 
     if mobj.tics != -1

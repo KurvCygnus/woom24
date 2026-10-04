@@ -99,9 +99,11 @@ const BOXLEFT: usize = 3;
 /// all contacted sectors, `mbf p_mobj.h:265`; `strafecount` --
 /// backing-away strafe tics, `mbf p_enemy.c:649, 685`; `pursuecount` --
 /// the chase pursuit countdown, `mbf p_enemy.c:1141-1145`;
-/// `lastenemy` -- the remember-last-enemy slot, `mbf p_inter.c:899`)
-/// plus the class-thread links (`thinker.cprev`/`cnext` in the
-/// reference, `mbf p_tick.h:37-43`).
+/// `lastenemy` -- the remember-last-enemy slot, `mbf p_inter.c:899`;
+/// `intflags` -- the MIF_FALLING/MIF_ARMED engine bits, `mbf
+/// p_mobj.h:213-215`; `gear` -- the ledge-torque state, `mbf
+/// p_mobj.h:366-367`) plus the class-thread links
+/// (`thinker.cprev`/`cnext` in the reference, `mbf p_tick.h:37-43`).
 pub(super) struct MbfMobjRecord
 {
     /// The owning mobj (back-link; the map is keyed by the same
@@ -115,6 +117,10 @@ pub(super) struct MbfMobjRecord
     pub pursuecount: c_int,
     /// `mobj->lastenemy`.
     pub lastenemy: *mut mobj_t,
+    /// `mobj->intflags` (the `MIF_FALLING`/`MIF_ARMED` engine bits).
+    pub intflags: c_int,
+    /// `mobj->gear` (the ledge-torque decaying-strength state).
+    pub gear: c_int,
     /// Class-thread previous link (`thinker.cprev`).
     pub cprev: *mut MbfMobjRecord,
     /// Class-thread next link (`thinker.cnext`).
@@ -147,6 +153,8 @@ const fn empty_cap() -> MbfMobjRecord
         strafecount: 0,
         pursuecount: 0,
         lastenemy: ptr::null_mut(),
+        intflags: 0,
+        gear: 0,
         cnext: ptr::null_mut(),
         cprev: ptr::null_mut(),
     }
@@ -297,6 +305,8 @@ pub unsafe fn mbf_attach_mobj(mobj: *mut mobj_t)
         strafecount: 0,
         pursuecount: 0,
         lastenemy: ptr::null_mut(),
+        intflags: 0,
+        gear: 0,
         cnext: ptr::null_mut(),
         cprev: ptr::null_mut(),
     }));
@@ -360,6 +370,35 @@ pub unsafe fn mbf_dropoffz(mobj: *mut mobj_t) -> fixed_t
 pub unsafe fn mbf_set_dropoffz(mobj: *mut mobj_t, z: fixed_t)
 {
     if let Some(r) = record_of(mobj) { (*r).dropoffz = z; }
+}
+
+/// `mobj->intflags` (0 when untracked -- below the MBF tier, where the
+/// MIF bit readers reduce to "not falling" without touching the map).
+pub unsafe fn mbf_intflags(mobj: *mut mobj_t) -> c_int
+{
+    record_of(mobj).map(|r| (*r).intflags).unwrap_or(0)
+}
+
+/// Write `mobj->intflags` (the at-rest arm's `MIF_ARMED` set +
+/// `MIF_FALLING` clear pair, `mbf p_mobj.c:625, 635`, and the torque
+/// engine's falling mark, `mbf p_map.c:905-909`). No-op when untracked.
+pub unsafe fn mbf_set_intflags(mobj: *mut mobj_t, value: c_int)
+{
+    if let Some(r) = record_of(mobj) { (*r).intflags = value; }
+}
+
+/// `mobj->gear` (0 when untracked).
+pub unsafe fn mbf_gear(mobj: *mut mobj_t) -> c_int
+{
+    record_of(mobj).map(|r| (*r).gear).unwrap_or(0)
+}
+
+/// Write `mobj->gear` (the torque engine's gear ladder, `mbf
+/// p_map.c:869-870, 918-921`, and the height-clip reset, `mbf
+/// p_map.c:980-982`). No-op when untracked.
+pub unsafe fn mbf_set_gear(mobj: *mut mobj_t, value: c_int)
+{
+    if let Some(r) = record_of(mobj) { (*r).gear = value; }
 }
 
 /// `mobj->strafecount` (0 when untracked).
