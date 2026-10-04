@@ -53,24 +53,29 @@
 //!   p_map.c:157-159`) is carried statically false -- Boom's water
 //!   engine does not exist in this tree.
 //!
-//! ## Generalized-specials deferment (F2-M3-T5)
+//! ## Generalized-specials deferment (F2-M3-T5) -- CLOSED (F3-B item 1b)
 //!
 //! `Feature::GeneralizedSpecials` is enabled at the Boom tier (Boom demos
-//! carry generalized lines) with the p_genlin port deferred -- same shape
-//! as the two structural windows above: Boom's generalized line specials
-//! (`P_GenLine`/`genlin` family) have no port in this tree, so a Boom demo
-//! recorded on a map using generalized lines (e.g. some 1996+ PWADs)
-//! DESYNCES at the first such line. The window is documented here, in
-//! `docs/DESIGN.md`'s F2 row, and in the F2-M3 spec. The p_genlin port is
-//! an explicit follow-up (rides F3 planning); when it lands, the
-//! capability activates behind the existing query seam.
+//! carry generalized lines). The F2-M3-T5 window documented the desync:
+//! without the `p_genlin` port, a Boom demo recorded on a map using
+//! generalized lines (e.g. some 1996+ PWADs) DESYNCED at the first such
+//! line. Item 1a landed the pure decode (`genlin`); item 1b landed the
+//! integration -- the walk/use/shoot dispatch ladders
+//! (`doom/p_genlin/dispatch.rs`) behind the `generalized_specials()`
+//! query, the seven mover spawners (`doom/p_genlin/events.rs`) driving
+//! the graduated mover thinkers, the Boom-only finder sweeps
+//! (`p_spec/geometry.rs`), the generalized thinker completion arms in
+//! p_floor/p_ceilng/p_plats/p_doors, and the stair-chain lock side-car
+//! (`p_floor/stairlock.rs`). The window is closed at the line-special
+//! surface.
 //!
-//! F3-B item 1a landed the DECODE half of the port as pure code
-//! (`genlin` -- the bit-packed layout decoded to a typed descriptor, the
-//! encode inverse, and the conformance tables); the dispatch integration
-//! (the walk/use/shoot/push arms behind the capability query, item 1b)
-//! is still outstanding, so the desync window itself is unchanged until
-//! then.
+//! Residual windows the 1b ride disclosed (each cited in the module):
+//! the generalized spawners keep the single-`specialdata` busy check
+//! (the `BoomSectorActive` class-split window above covers the delta),
+//! the generalized SECTOR types (boomref §6) were never in this
+//! window's scope, and the F2-M4 roundtrip goldens verified no drive
+//! demo exercises generalized lines (the vanilla goldens carry none by
+//! construction).
 //!
 //! ## MBF structural windows (F2-M4-T4)
 //!

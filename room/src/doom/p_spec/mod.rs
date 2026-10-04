@@ -185,7 +185,14 @@ pub use geometry::{
     lowest_ceiling_surrounding as P_FindLowestCeilingSurrounding,
     lowest_floor_surrounding as P_FindLowestFloorSurrounding,
     min_surrounding_light as P_FindMinSurroundingLight,
+    model_ceiling_sector as P_FindModelCeilingSector,
+    model_floor_sector as P_FindModelFloorSector,
+    next_highest_ceiling as P_FindNextHighestCeiling,
     next_highest_floor as P_FindNextHighestFloor,
+    next_lowest_ceiling as P_FindNextLowestCeiling,
+    next_lowest_floor as P_FindNextLowestFloor,
+    shortest_texture_around as P_FindShortestTextureAround,
+    shortest_upper_around as P_FindShortestUpperAround,
     sector_from_line_tag as P_FindSectorFromLineTag, two_sided as twoSided,
 };
 pub use player_sector::player_in_special_sector as P_PlayerInSpecialSector;

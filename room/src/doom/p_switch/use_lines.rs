@@ -76,6 +76,16 @@ pub unsafe extern "C" fn P_UseSpecialLine(
         }
     }
 
+    // jff 02/04/98 (boom p_switch.c:230-331): the generalized use/push
+    // ladder sits after the front-side test and ahead of the monster
+    // door list; `Some(false)` = refused, `Some(true)` = consumed,
+    // `None` = fall through to the classic dispatch.
+    if let Some(result) =
+        crate::doom::p_genlin::use_generalized(thing as *mut CffiMobj, line)
+    {
+        return result as c_int;
+    }
+
     // Switches that other things can activate.
     let mobj = thing as *mut crate::doom::c_ffi::mobj_t;
     if (*mobj).player.is_null()

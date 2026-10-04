@@ -14,7 +14,9 @@ use std::os::raw::c_int;
 
 use super::state::{
     result_crushed, result_pastdest, vld_blazeClose, vld_blazeOpen, vld_blazeRaise, vld_close,
-    vld_close30ThenOpen, vld_normal, vld_open, vld_raiseIn5Mins, vldoor_t,
+    vld_close30ThenOpen, vld_genBlazeCdO, vld_genBlazeClose, vld_genBlazeOpen, vld_genBlazeRaise,
+    vld_genCdO, vld_genClose, vld_genOpen, vld_genRaise, vld_normal, vld_open, vld_raiseIn5Mins,
+    vldoor_t,
 };
 use crate::doom::compat::queries::door_light;
 use crate::doom::i_timer::TICRATE;
@@ -88,7 +90,7 @@ pub unsafe extern "C" fn T_VerticalDoor(door: *mut vldoor_t)
             {
                 match(*door).r#type
                 {
-                    x if x == vld_blazeRaise =>
+                    x if x == vld_blazeRaise || x == vld_genBlazeRaise =>
                     {
                         (*door).direction = -1;
                         S_StartSound(
@@ -96,12 +98,31 @@ pub unsafe extern "C" fn T_VerticalDoor(door: *mut vldoor_t)
                             Sfx::Bdcls as c_int,
                         );
                     }
-                    x if x == vld_normal =>
+                    x if x == vld_normal || x == vld_genRaise =>
                     {
                         (*door).direction = -1;
                         S_StartSound(
                             &(*(*door).sector).soundorg as *const [u8; 40] as *mut c_void,
                             Sfx::Dorcls as c_int,
+                        );
+                    }
+                    // The generalized close-then-open re-opens after the
+                    // spawner's own delay, not close30ThenOpen's 30s
+                    // (boom p_doors.c:161-165).
+                    x if x == vld_genCdO =>
+                    {
+                        (*door).direction = 1;
+                        S_StartSound(
+                            &(*(*door).sector).soundorg as *const [u8; 40] as *mut c_void,
+                            Sfx::Doropn as c_int,
+                        );
+                    }
+                    x if x == vld_genBlazeCdO =>
+                    {
+                        (*door).direction = 1;
+                        S_StartSound(
+                            &(*(*door).sector).soundorg as *const [u8; 40] as *mut c_void,
+                            Sfx::Bdopn as c_int,
                         );
                     }
                     x if x == vld_close30ThenOpen =>
@@ -152,7 +173,7 @@ pub unsafe extern "C" fn T_VerticalDoor(door: *mut vldoor_t)
             {
                 match(*door).r#type
                 {
-                    x if x == vld_blazeRaise || x == vld_blazeClose =>
+                    x if x == vld_blazeRaise || x == vld_blazeClose || x == vld_genBlazeRaise || x == vld_genBlazeClose =>
                     {
                         (*(*door).sector).specialdata = std::ptr::null_mut();
                         P_RemoveThinker(&mut (*door).thinker);
@@ -167,7 +188,7 @@ pub unsafe extern "C" fn T_VerticalDoor(door: *mut vldoor_t)
                             );
                         }
                     }
-                    x if x == vld_normal || x == vld_close =>
+                    x if x == vld_normal || x == vld_close || x == vld_genRaise || x == vld_genClose =>
                     {
                         (*(*door).sector).specialdata = std::ptr::null_mut();
                         P_RemoveThinker(&mut (*door).thinker);
@@ -176,6 +197,13 @@ pub unsafe extern "C" fn T_VerticalDoor(door: *mut vldoor_t)
                     {
                         (*door).direction = 0;
                         (*door).topcountdown = TICRATE * 30;
+                    }
+                    // The generalized close-then-open pair waits the
+                    // spawner's delay (boom p_doors.c:161-165).
+                    x if x == vld_genCdO || x == vld_genBlazeCdO =>
+                    {
+                        (*door).direction = 0;
+                        (*door).topcountdown = (*door).topwait;
                     }
                     _ => {}
                 }
@@ -187,7 +215,12 @@ pub unsafe extern "C" fn T_VerticalDoor(door: *mut vldoor_t)
             {
                 match (*door).r#type
                 {
-                    x if x == vld_blazeClose || x == vld_close => { /* DO NOT GO BACK UP! */ }
+                    // The close-and-stay pair does not bounce on an
+                    // obstruction (boom p_doors.c:194-200).
+                    x if x == vld_blazeClose || x == vld_close || x == vld_genClose || x == vld_genBlazeClose =>
+                    {
+                        /* DO NOT GO BACK UP! */
+                    }
                     _ =>
                     {
                         (*door).direction = 1;
@@ -207,12 +240,12 @@ pub unsafe extern "C" fn T_VerticalDoor(door: *mut vldoor_t)
             {
                 match(*door).r#type
                 {
-                    x if x == vld_blazeRaise || x == vld_normal =>
+                    x if x == vld_blazeRaise || x == vld_normal || x == vld_genRaise || x == vld_genBlazeRaise =>
                     {
                         (*door).direction = 0;
                         (*door).topcountdown = (*door).topwait;
                     }
-                    x if x == vld_close30ThenOpen || x == vld_blazeOpen || x == vld_open =>
+                    x if x == vld_close30ThenOpen || x == vld_blazeOpen || x == vld_open || x == vld_genBlazeOpen || x == vld_genOpen || x == vld_genCdO || x == vld_genBlazeCdO =>
                     {
                         (*(*door).sector).specialdata = std::ptr::null_mut();
                         P_RemoveThinker(&mut (*door).thinker);

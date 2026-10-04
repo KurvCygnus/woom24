@@ -448,6 +448,279 @@ pub unsafe extern "C" fn min_surrounding_light(sector: *mut sector_t, max: c_int
     min
 }
 
+//* --- Boom-only finders (F3-B item 1b, the p_genlin consumers) -----------
+//* These five sweeps + the two model-sector finders exist only in the
+//* Boom lineage (jff 02/03/98); vanilla never calls them, so nothing
+//* pins C symbols for them. They always run at the Boom tier (their
+//* only callers are the generalized movers), so the `compatibility`
+//* sentinels of the shared vanilla finders do not apply: the Boom
+// ! overflow-safe initial values are unconditional here, exactly as the
+// ! reference computes them when `!demo_compatibility`.
+
+/// Returns the largest floor height below `currentheight` among the
+/// neighbouring sectors, or `currentheight` itself when none qualifies.
+///
+/// Mirrors `P_FindNextLowestFloor` (`boom p_spec.c:374-392`, jff's
+/// twiddle of Lee's next-highest walk): the FIRST neighbor below the
+/// bound anchors the candidate, then the remaining lines only raise it.
+///
+/// # Safety
+///
+/// `sec` must be a valid, non-null pointer to a loaded sector.
+#[doc(alias = "P_FindNextLowestFloor")]
+pub unsafe extern "C" fn next_lowest_floor(sec: *mut sector_t, currentheight: c_int) -> c_int
+{
+    let mut i = 0;
+    while i < (*sec).linecount
+    {
+        let check = *(*sec).lines.offset(i as isize) as *mut line_t;
+        let other = get_next_sector(check, sec);
+        if !other.is_null() && (*other).floorheight < currentheight
+        {
+            let mut height = (*other).floorheight;
+            i += 1;
+            while i < (*sec).linecount
+            {
+                let check = *(*sec).lines.offset(i as isize) as *mut line_t;
+                let other = get_next_sector(check, sec);
+                if !other.is_null()
+                    && (*other).floorheight > height
+                    && (*other).floorheight < currentheight
+                {
+                    height = (*other).floorheight;
+                }
+                i += 1;
+            }
+            return height;
+        }
+        i += 1;
+    }
+    currentheight
+}
+
+/// Returns the largest ceiling height below `currentheight` among the
+/// neighbouring sectors, or `currentheight` itself when none qualifies.
+///
+/// Mirrors `P_FindNextLowestCeiling` (`boom p_spec.c:405-423`) -- the
+/// ceiling twin of [`next_lowest_floor`].
+///
+/// # Safety
+///
+/// `sec` must be a valid, non-null pointer to a loaded sector.
+#[doc(alias = "P_FindNextLowestCeiling")]
+pub unsafe extern "C" fn next_lowest_ceiling(sec: *mut sector_t, currentheight: c_int) -> c_int
+{
+    let mut i = 0;
+    while i < (*sec).linecount
+    {
+        let check = *(*sec).lines.offset(i as isize) as *mut line_t;
+        let other = get_next_sector(check, sec);
+        if !other.is_null() && (*other).ceilingheight < currentheight
+        {
+            let mut height = (*other).ceilingheight;
+            i += 1;
+            while i < (*sec).linecount
+            {
+                let check = *(*sec).lines.offset(i as isize) as *mut line_t;
+                let other = get_next_sector(check, sec);
+                if !other.is_null()
+                    && (*other).ceilingheight > height
+                    && (*other).ceilingheight < currentheight
+                {
+                    height = (*other).ceilingheight;
+                }
+                i += 1;
+            }
+            return height;
+        }
+        i += 1;
+    }
+    currentheight
+}
+
+/// Returns the smallest ceiling height above `currentheight` among the
+/// neighbouring sectors, or `currentheight` itself when none qualifies.
+///
+/// Mirrors `P_FindNextHighestCeiling` (`boom p_spec.c:436-454`) -- the
+/// ceiling twin of the vanilla next-highest floor walk, WITHOUT the
+/// vanilla adjoining-sector overrun emulation (jff's twiddled form
+/// keeps a running minimum and allocates nothing).
+///
+/// # Safety
+///
+/// `sec` must be a valid, non-null pointer to a loaded sector.
+#[doc(alias = "P_FindNextHighestCeiling")]
+pub unsafe extern "C" fn next_highest_ceiling(sec: *mut sector_t, currentheight: c_int) -> c_int
+{
+    let mut i = 0;
+    while i < (*sec).linecount
+    {
+        let check = *(*sec).lines.offset(i as isize) as *mut line_t;
+        let other = get_next_sector(check, sec);
+        if !other.is_null() && (*other).ceilingheight > currentheight
+        {
+            let mut height = (*other).ceilingheight;
+            i += 1;
+            while i < (*sec).linecount
+            {
+                let check = *(*sec).lines.offset(i as isize) as *mut line_t;
+                let other = get_next_sector(check, sec);
+                if !other.is_null()
+                    && (*other).ceilingheight < height
+                    && (*other).ceilingheight > currentheight
+                {
+                    height = (*other).ceilingheight;
+                }
+                i += 1;
+            }
+            return height;
+        }
+        i += 1;
+    }
+    currentheight
+}
+
+/// Returns the shortest lower texture height on the two-sided lines
+/// bounding sector `secnum`, or the `32000 << FRACBITS` sentinel.
+///
+/// Mirrors `P_FindShortestTextureAround` (`boom p_spec.c:536-561`): the
+/// Boom overflow-safe start is unconditional (Boom-only consumer),
+/// texture 0 is the placeholder that never counts (jff 8/14/98).
+///
+/// # Safety
+///
+/// `secnum` must index a loaded sector.
+#[doc(alias = "P_FindShortestTextureAround")]
+pub unsafe extern "C" fn shortest_texture_around(secnum: c_int) -> c_int
+{
+    let mut minsize = 32000 << crate::doom::m_fixed::FRACBITS;
+    let sec = sectors.offset(secnum as isize);
+    for i in 0..(*sec).linecount
+    {
+        if two_sided(secnum, i) != 0
+        {
+            for side_idx in 0..2
+            {
+                let side = get_side(secnum, i, side_idx);
+                if(*side).bottomtexture > 0
+                {
+                    let th = *crate::doom::r_data::textureheight
+                        .offset((*side).bottomtexture as isize);
+                    if th < minsize { minsize = th; }
+                }
+            }
+        }
+    }
+    minsize
+}
+
+/// Returns the shortest upper texture height on the two-sided lines
+/// bounding sector `secnum`, or the `32000 << FRACBITS` sentinel.
+///
+/// Mirrors `P_FindShortestUpperAround` (`boom p_spec.c:575-600`) -- the
+/// upper-texture twin of [`shortest_texture_around`] (the generalized
+/// ceiling `CbyST` target reads it).
+///
+/// # Safety
+///
+/// `secnum` must index a loaded sector.
+#[doc(alias = "P_FindShortestUpperAround")]
+pub unsafe extern "C" fn shortest_upper_around(secnum: c_int) -> c_int
+{
+    let mut minsize = 32000 << crate::doom::m_fixed::FRACBITS;
+    let sec = sectors.offset(secnum as isize);
+    for i in 0..(*sec).linecount
+    {
+        if two_sided(secnum, i) != 0
+        {
+            for side_idx in 0..2
+            {
+                let side = get_side(secnum, i, side_idx);
+                if(*side).toptexture > 0
+                {
+                    let th = *crate::doom::r_data::textureheight
+                        .offset((*side).toptexture as isize);
+                    if th < minsize { minsize = th; }
+                }
+            }
+        }
+    }
+    minsize
+}
+
+/// Returns the first neighbouring sector (across the lowest-numbered
+/// two-sided line) whose floor height equals `floordestheight`, or null.
+///
+/// Mirrors `P_FindModelFloorSector` (`boom p_spec.c:617-642`): the
+/// side-0 ownership test picks which side to cross; the
+/// `demo_compatibility` early-exit of the reference is dead here (the
+/// only caller runs at the Boom tier).
+///
+/// # Safety
+///
+/// `secnum` must index a loaded sector.
+#[doc(alias = "P_FindModelFloorSector")]
+pub unsafe extern "C" fn model_floor_sector(
+    floordestheight: c_int,
+    secnum: c_int
+) -> *mut sector_t
+{
+    let sec = sectors.offset(secnum as isize);
+    let linecount = (*sec).linecount;
+    for i in 0..linecount
+    {
+        if two_sided(secnum, i) != 0
+        {
+            let model = if(*get_side(secnum, i, 0)).sector.offset_from(sectors) as c_int == secnum
+            {
+                get_sector(secnum, i, 1)
+            }
+            else
+            {
+                get_sector(secnum, i, 0)
+            };
+            if(*model).floorheight == floordestheight { return model; }
+        }
+    }
+    ptr::null_mut()
+}
+
+/// Returns the first neighbouring sector (across the lowest-numbered
+/// two-sided line) whose ceiling height equals `ceildestheight`, or null.
+///
+/// Mirrors `P_FindModelCeilingSector` (`boom p_spec.c:660-685`) -- the
+/// ceiling twin of [`model_floor_sector`], used only by the generalized
+/// ceiling types.
+///
+/// # Safety
+///
+/// `secnum` must index a loaded sector.
+#[doc(alias = "P_FindModelCeilingSector")]
+pub unsafe extern "C" fn model_ceiling_sector(
+    ceildestheight: c_int,
+    secnum: c_int
+) -> *mut sector_t
+{
+    let sec = sectors.offset(secnum as isize);
+    let linecount = (*sec).linecount;
+    for i in 0..linecount
+    {
+        if two_sided(secnum, i) != 0
+        {
+            let model = if(*get_side(secnum, i, 0)).sector.offset_from(sectors) as c_int == secnum
+            {
+                get_sector(secnum, i, 1)
+            }
+            else
+            {
+                get_sector(secnum, i, 0)
+            };
+            if(*model).ceilingheight == ceildestheight { return model; }
+        }
+    }
+    ptr::null_mut()
+}
+
 #[cfg(test)]
 mod tests
 {

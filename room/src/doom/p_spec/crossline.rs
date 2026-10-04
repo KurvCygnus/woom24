@@ -106,7 +106,17 @@ pub unsafe extern "C" fn cross_special_line(linenum: c_int, side: c_int, thing: 
             MT_ROCKET | MT_PLASMA | MT_BFG | MT_TROOPSHOT | MT_HEADSHOT | MT_BRUISERSHOT => { return; }
             _ => {}
         }
+    }
 
+    // jff 02/04/98 (boom p_spec.c:1114-1198): the generalized ladder sits
+    // between the projectile filter and the walkable-specials monster
+    // list; it returns for every line it consumes. At the Vanilla tier
+    // the capability query is dead and generalized numbers keep the
+    // classic fall-through (the F2-M3 window closed here).
+    if crate::doom::p_genlin::cross_generalized(line as *mut LightsLine, thing) { return; }
+
+    if (*thing).player.is_null()
+    {
         let mut ok = 0;
         match (*line).special as c_int
         {
@@ -377,6 +387,11 @@ pub unsafe extern "C" fn cross_special_line(linenum: c_int, side: c_int, thing: 
 #[export_name = "P_ShootSpecialLine"]
 pub unsafe extern "C" fn shoot_special_line(thing: *mut mobj_t, line: *mut line_t)
 {
+    // jff 02/04/98 (boom p_spec.c:1978-2074): the generalized ladder is
+    // the FIRST gate of the gun dispatcher, ahead of the special-46
+    // monster gate and the classic dispatch.
+    if crate::doom::p_genlin::shoot_generalized(line as *mut LightsLine, thing) { return; }
+
     if (*thing).player.is_null()
     {
         let mut ok = 0;

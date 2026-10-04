@@ -195,12 +195,14 @@ pub enum Feature
     /// thinker arm at demo version 203 and rides
     /// [`Feature::MbfEngineFixes`] for the 203-only shapes.
     BoomFriction,
-    /// [BoomEngine, DEFERRED] Generalized line specials (Boom's
-    /// `P_GenLine`/`genlin` family): ENABLED at the Boom profile (Boom
-    /// demos carry generalized lines) with the p_genlin port deferred
-    /// behind the documented desync window (compat/mod.rs, F2-M3-T5) --
-    /// the BoomSectorCheck/BoomSectorActive pattern. Boom demos on
-    /// generalized-line maps desync until the port lands (F3 planning).
+    /// [BoomEngine, LIVE] Generalized line specials (Boom's
+    /// `P_GenLine`/`genlin` family): the decode (`compat::genlin`, item
+    /// 1a) and the dispatch (`doom::p_genlin`, item 1b) are ported; the
+    /// query `generalized_specials()` gates the walk/use/shoot ladders
+    /// exactly where the reference gates on `!demo_compatibility`
+    /// (`boom p_spec.c:1115`, `:1979`, `p_switch.c:231`). The F2-M3-T5
+    /// desync window is closed at the line-special surface (residuals
+    /// in compat/mod.rs).
     GeneralizedSpecials,
     /// MBF's RNG extension (F2-M4-T2): the 12 appended classes
     /// `pr_opendoor`..`pr_defect` widen the frozen Boom enum 50 -> 62

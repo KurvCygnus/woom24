@@ -15,6 +15,11 @@
 //! - `thinker.rs` -- `T_MoveFloor`, the per-tic floor thinker
 //! - `events.rs` -- the linedef-triggered events (`EV_DoFloor`,
 //!   `EV_BuildStairs`)
+//! - `stairlock.rs` -- the Boom stair-chain lock side-car (jff 2/26/98;
+//!   F3-B item 1b): the `sector_t` `stairlock`/`prevsec`/`nextsec`
+//!   triple generalized stairs need, held off the pinned `sector_t`
+//!   layout; written by `p_genlin`'s stair spawner, released from
+//!   `T_MoveFloor` completion
 //! - `anchor.rs` -- the link anchor keeping every `#[no_mangle]`
 //!   symbol alive
 //!
@@ -87,6 +92,7 @@ pub mod dtmc;
 pub mod events;
 pub mod mover;
 pub mod state;
+pub mod stairlock;
 pub mod thinker;
 
 //* path-stability re-export: the shared plane primitive keeps its
@@ -102,6 +108,14 @@ pub use events::{EV_BuildStairs, EV_DoFloor};
 //* path-stability re-export: the layout-pinned mover/side state keeps
 //* its module-root paths (p_saveg, p_spec type consumers).
 pub use state::{floormove_t, side_t};
+
+//* generalized floor thinker types + the movement constant, consumed by
+//* the p_genlin spawners (F3-B item 1b) alongside the completion arms
+//* in `thinker`.
+pub use state::{
+    floor_genBuildStair, floor_genFloor, floor_genFloorChg, floor_genFloorChg0,
+    floor_genFloorChgT, FLOORSPEED,
+};
 
 //* path-stability re-export: the link anchor keeps its module-root
 //* path (doomgeneric_Create).

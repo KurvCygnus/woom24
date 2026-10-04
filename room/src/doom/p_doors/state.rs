@@ -16,10 +16,14 @@ use crate::doom::p_lights::{line_t, sector_t};
 use crate::doom::p_tick::thinker_t;
 
 /// Movement speed for normal vertical doors (in fixed-point units per tic).
-pub(super) const VDOORSPEED: fixed_t = FRACUNIT * 2;
+/// Widened to `pub(crate)` for the generalized door spawners (`p_genlin`,
+/// boom p_genlin.c:968-994, 1084-1099).
+pub const VDOORSPEED: fixed_t = FRACUNIT * 2;
 
 /// Number of tics a normal door waits at the top before closing (`VDOORWAIT` in C).
-pub(super) const VDOORWAIT: c_int = 150;
+/// Widened to `pub(crate)` for the generalized locked door's `topwait`
+/// (`boom p_genlin.c:961`).
+pub const VDOORWAIT: c_int = 150;
 
 // vldoor_e enum values
 /// Normal raise-and-wait door: opens, waits `VDOORWAIT` tics, then closes.
@@ -38,6 +42,27 @@ pub(super) const vld_blazeRaise: c_int = 5;
 pub(super) const vld_blazeOpen: c_int = 6;
 /// Fast door that closes and stays closed.
 pub(super) const vld_blazeClose: c_int = 7;
+
+//* Generalized door thinker types (boom p_spec.h:372-379) -- the
+//* completion arms `T_VerticalDoor` gained for the p_genlin movers
+//* (F3-B item 1b). Values continue the local enum; nothing serializes
+//* or index-matches them.
+/// `genRaise`: open, wait, close (generalized).
+pub const vld_genRaise: c_int = 8;
+/// `genBlazeRaise`: open, wait, close at blaze speed.
+pub const vld_genBlazeRaise: c_int = 9;
+/// `genOpen`: open and stay open (generalized).
+pub const vld_genOpen: c_int = 10;
+/// `genBlazeOpen`: open and stay at blaze speed.
+pub const vld_genBlazeOpen: c_int = 11;
+/// `genClose`: close and stay closed (generalized).
+pub const vld_genClose: c_int = 12;
+/// `genBlazeClose`: close and stay at blaze speed.
+pub const vld_genBlazeClose: c_int = 13;
+/// `genCdO`: close, wait, re-open (generalized).
+pub const vld_genCdO: c_int = 14;
+/// `genBlazeCdO`: close, wait, re-open at blaze speed.
+pub const vld_genBlazeCdO: c_int = 15;
 
 // result_e enum values
 /// `T_MovePlane` return: plane moved without reaching destination or crushing.
@@ -84,9 +109,11 @@ const PD_YELLOWK: *mut c_char = c"You need a yellow key to open this door".
 
 /// DeHackEd string-table lookup (`doom::deh::texttable`): an exact hit
 /// returns the installed replacement, everything else -- including the
-/// default patch-free boot -- passes `s` through unchanged.
+/// default patch-free boot -- passes `s` through unchanged. Shared with
+/// the p_genlin locked-door messages (F3-B item 1b) so every player
+/// message rides the same `[STRINGS]` seam.
 #[inline(always)]
-pub(super) unsafe fn DEH_String(s: *mut c_char) -> *mut c_char { texttable::lookup(s.cast_const()).cast_mut() }
+pub unsafe fn DEH_String(s: *mut c_char) -> *mut c_char { texttable::lookup(s.cast_const()).cast_mut() }
 
 #[inline(always)]
 pub(super) unsafe fn locked_object_message(special: c_int) -> *mut c_char

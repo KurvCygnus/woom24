@@ -14,7 +14,9 @@ use crate::doom::p_lights::sector_t;
 use crate::doom::p_tick::thinker_t;
 
 /// Movement speed for floors: 1 unit per tic in fixed-point (`FRACUNIT`).
-pub(super) const FLOORSPEED: fixed_t = FRACUNIT;
+/// Widened to `pub(crate)` for the generalized floor/stair spawners
+/// (`p_genlin`, boom p_genlin.c:127-136, 690-700).
+pub const FLOORSPEED: fixed_t = FRACUNIT;
 
 // result_e enum values
 /// `T_MovePlane` return: plane moved without reaching destination or crushing.
@@ -51,6 +53,23 @@ pub(super) const floor_raiseFloorTurbo: c_int = 10;
 pub(super) const floor_donutRaise: c_int = 11;
 /// Raise floor 512 units.
 pub(super) const floor_raiseFloor512: c_int = 12;
+
+//* Generalized floor thinker types (boom p_spec.h:456-462) -- the
+//* completion arms `T_MoveFloor` gained for the p_genlin movers (F3-B
+//* item 1b). Values are local (the C enum order continues past
+//* `floor_raiseFloor512`); nothing serializes them (no Boom savegames)
+//* and nothing matches them by index.
+/// `genFloor`: a plain generalized floor (no completion changes).
+pub const floor_genFloor: c_int = 13;
+/// `genFloorChg`: generalized floor, texture-only change on arrival.
+pub const floor_genFloorChg: c_int = 14;
+/// `genFloorChg0`: generalized floor, texture change + type zeroed.
+pub const floor_genFloorChg0: c_int = 15;
+/// `genFloorChgT`: generalized floor, texture and type copied.
+pub const floor_genFloorChgT: c_int = 16;
+/// `genBuildStair`: a generalized stair step (no completion changes,
+/// participates in the stair-chain lock, boom p_genlin.c:726).
+pub const floor_genBuildStair: c_int = 17;
 
 // stair_e enum values
 /// Build an 8-unit staircase at quarter speed (`FLOORSPEED / 4`).

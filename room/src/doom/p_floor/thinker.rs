@@ -9,7 +9,11 @@
 use std::ffi::{c_int, c_void};
 
 use super::mover::T_MovePlane;
-use super::state::{floor_donutRaise, floor_lowerAndChange, floormove_t, result_pastdest};
+use super::state::{
+    floor_donutRaise, floor_genFloorChg, floor_genFloorChg0, floor_genFloorChgT,
+    floor_lowerAndChange, floormove_t, result_pastdest,
+};
+use super::stairlock;
 use crate::doom::p_tick::{leveltime, thinker_t, P_RemoveThinker};
 use crate::doom::s_sound::S_StartSound;
 use crate::doom::sounds::Sfx;
@@ -49,20 +53,42 @@ pub unsafe extern "C" fn T_MoveFloor(floor: *mut floormove_t)
     {
         (*(*floor).sector).specialdata = std::ptr::null_mut();
 
-        if (*floor).direction == 1
-        {
-            if (*floor).r#type == floor_donutRaise
-            {
-                (*(*floor).sector).special = (*floor).newspecial as i16;
-                (*(*floor).sector).floorpic = (*floor).texture;
-            }
-        }
-        else if (*floor).direction == -1 && (*floor).r#type == floor_lowerAndChange
+        // jff's generalized completion arms (boom p_floor.c:245-287):
+        // the C lists ChgT/Chg0 (special + texture) and Chg (texture) in
+        // BOTH the up and down switches with identical bodies, so the
+        // port folds them into one transfer decision; donutRaise is the
+        // up-only vanilla arm and lowerAndChange the down-only one. The
+        // C's `sec->oldspecial = floor->oldspecial` transfer (:257/:280)
+        // is a dead store in this tree -- the reader is Boom's
+        // generalized SECTOR-type decoder (boomref §6), which this port
+        // does not carry (the F3-B item is the LINE specials), so the
+        // `floormove_t.oldspecial` field itself is not modeled.
+        let t = (*floor).r#type;
+        let transfer_special = (t == floor_donutRaise && (*floor).direction == 1)
+            || (t == floor_lowerAndChange && (*floor).direction == -1)
+            || t == floor_genFloorChgT
+            || t == floor_genFloorChg0;
+        let transfer_texture = transfer_special || t == floor_genFloorChg;
+        if transfer_special
         {
             (*(*floor).sector).special = (*floor).newspecial as i16;
             (*(*floor).sector).floorpic = (*floor).texture;
         }
+        else if transfer_texture
+        {
+            (*(*floor).sector).floorpic = (*floor).texture;
+        }
         P_RemoveThinker(&mut (*floor).thinker as *mut thinker_t);
+
+        // jff 2/26/98 (boom p_floor.c:796-818): the stair retrigger
+        // lockout -- a generalized stair step promotes its lock and, when
+        // the whole chain is done, releases it. Only generalized stairs
+        // ever hold locks in this tree (the side-car starts empty), so
+        // the lookup is a no-op for every vanilla mover. Runs before the
+        // stop sound, the C's completion order.
+        let sector_index = ((*floor).sector as *mut crate::doom::c_ffi::sector_t)
+            .offset_from(crate::doom::p_setup::sectors) as usize;
+        stairlock::release_on_completion(sector_index);
 
         S_StartSound(
             &(*(*floor).sector).soundorg as *const [u8; 40] as *mut c_void,

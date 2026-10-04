@@ -5,7 +5,7 @@
 
 #![allow(non_upper_case_globals, non_snake_case, non_camel_case_types)]
 
-use std::os::raw::c_int;
+use std::os::raw::{c_int, c_short};
 
 use crate::doom::m_fixed::{fixed_t, FRACUNIT};
 use crate::doom::p_lights::sector_t;
@@ -15,7 +15,9 @@ use crate::doom::p_tick::thinker_t;
 ///
 /// Crusher ceilings slow to `CEILSPEED / 8` when they hit something, and fast
 /// crushers move at `CEILSPEED * 2`.  Matches `CEILSPEED` in `p_ceilng.c`.
-pub(super) const CEILSPEED: fixed_t = FRACUNIT;
+/// Widened to `pub(crate)` for the generalized ceiling/crusher spawners
+/// (`p_genlin`, boom p_genlin.c:328-344, 875-891).
+pub const CEILSPEED: fixed_t = FRACUNIT;
 
 /// Maximum number of simultaneously active ceiling movers.
 ///
@@ -46,6 +48,24 @@ pub(super) const fastCrushAndRaise: c_int = 4;
 /// Like [`crushAndRaise`] but does not play the movement sound each tic.
 pub(super) const silentCrushAndRaise: c_int = 5;
 
+//* Generalized ceiling thinker types (boom p_spec.h:396-403) -- the
+//* completion arms `T_MoveCeiling` gained for the p_genlin movers (F3-B
+//* item 1b). Values continue the local enum; nothing serializes them
+//* (the vanilla save format carries none -- the appended fields below
+//* are likewise not serialized) and nothing matches them by index.
+/// `genCeiling`: a plain generalized ceiling (no completion changes).
+pub const genCeiling: c_int = 6;
+/// `genCeilingChg`: generalized ceiling, texture-only change on arrival.
+pub const genCeilingChg: c_int = 7;
+/// `genCeilingChg0`: generalized ceiling, texture change + type zeroed.
+pub const genCeilingChg0: c_int = 8;
+/// `genCeilingChgT`: generalized ceiling, texture and type copied.
+pub const genCeilingChgT: c_int = 9;
+/// `genCrusher`: a generalized crusher (bounces, slows on crush).
+pub const genCrusher: c_int = 10;
+/// `genSilentCrusher`: the completely-quiet generalized crusher.
+pub const genSilentCrusher: c_int = 11;
+
 /// Per-sector thinker for an active ceiling mover.
 ///
 /// Allocated via `Z_Malloc` and linked into the thinker list.  The `thinker`
@@ -54,7 +74,14 @@ pub(super) const silentCrushAndRaise: c_int = 5;
 /// `*mut thinker_t`.
 ///
 /// Layout matches the C `ceiling_t` struct.  Padding (`_pad0`, `_pad1`)
-/// preserves C alignment on 64-bit targets.
+/// preserves C alignment on 64-bit targets. The three fields after
+/// `olddirection` are Boom's generalized-ceiling extensions
+/// (`boom p_spec.h:536-551`): the completion texture/special the
+/// `genCeilingChg*` arms apply and the crusher's speed memory the
+/// `genCrusher` arms restore (`boom p_ceilng.c:166-170, 216-219`) -- they
+/// grew the struct 72 -> 80 bytes (F3-B item 1b); the vanilla save
+/// records in `p_saveg` are field-wise and carry none of them (the
+/// shape of `vldoor_t.line`).
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct ceiling_t
@@ -80,14 +107,24 @@ pub struct ceiling_t
     pub tag: c_int,
     /// Saved direction used to resume a ceiling that was put into stasis.
     pub olddirection: c_int,
-    _pad1: [u8; 4],
+    /// Flat (texture) to apply when a `genCeilingChg*` mover completes
+    /// (`boom p_genlin.c:403/:428`).
+    pub texture: c_short,
+    _pad2: [u8; 2],
+    /// Sector special to apply when a `genCeilingChgT`/`Chg0` mover
+    /// completes (`boom p_ceilng.c:110/:187`).
+    pub newspecial: c_int,
+    /// The crusher's original speed, restored when the down stroke ends
+    /// and used to gate the crush slow-down (`boom p_ceilng.c:166-170,
+    /// 216-219`).
+    pub oldspeed: fixed_t,
 }
 
 #[cfg(target_pointer_width = "64")]
 mod layout_checks
 {
     use super::*;
-    const _: () = assert!(size_of::<ceiling_t>() == 72);
+    const _: () = assert!(size_of::<ceiling_t>() == 80);
     const _: () = assert!(std::mem::offset_of!(ceiling_t, thinker) == 0);
     const _: () = assert!(std::mem::offset_of!(ceiling_t, r#type) == 24);
     const _: () = assert!(std::mem::offset_of!(ceiling_t, sector) == 32);
@@ -98,6 +135,9 @@ mod layout_checks
     const _: () = assert!(std::mem::offset_of!(ceiling_t, direction) == 56);
     const _: () = assert!(std::mem::offset_of!(ceiling_t, tag) == 60);
     const _: () = assert!(std::mem::offset_of!(ceiling_t, olddirection) == 64);
+    const _: () = assert!(std::mem::offset_of!(ceiling_t, texture) == 68);
+    const _: () = assert!(std::mem::offset_of!(ceiling_t, newspecial) == 72);
+    const _: () = assert!(std::mem::offset_of!(ceiling_t, oldspeed) == 76);
 }
 
 /// Table of all currently active ceiling thinkers.
@@ -119,7 +159,7 @@ mod tests
 
     static LOCK: Mutex<()> = Mutex::new(());
 
-    const CEILING_T_SIZEOF: usize = 72;
+    const CEILING_T_SIZEOF: usize = 80;
     const CEILING_T_THINKER: usize = 0;
     const CEILING_T_TYPE: usize = 24;
     const CEILING_T_SECTOR: usize = 32;
@@ -130,6 +170,9 @@ mod tests
     const CEILING_T_DIRECTION: usize = 56;
     const CEILING_T_TAG: usize = 60;
     const CEILING_T_OLDDIRECTION: usize = 64;
+    const CEILING_T_TEXTURE: usize = 68;
+    const CEILING_T_NEWSPECIAL: usize = 72;
+    const CEILING_T_OLDSPEED: usize = 76;
 
     /// `ceiling_t` must keep the exact C layout (72 bytes): the thinker
     /// state is `Z_Malloc`-allocated by `size_of` and `p_saveg` reads
@@ -162,5 +205,11 @@ mod tests
             std::mem::offset_of!(ceiling_t, olddirection),
             CEILING_T_OLDDIRECTION
         );
+        assert_eq!(std::mem::offset_of!(ceiling_t, texture), CEILING_T_TEXTURE);
+        assert_eq!(
+            std::mem::offset_of!(ceiling_t, newspecial),
+            CEILING_T_NEWSPECIAL
+        );
+        assert_eq!(std::mem::offset_of!(ceiling_t, oldspeed), CEILING_T_OLDSPEED);
     }
 }

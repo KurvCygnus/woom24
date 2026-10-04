@@ -97,8 +97,13 @@ pub use events::{EV_DoDoor, EV_DoLockedDoor, EV_VerticalDoor};
 pub use spawners::{P_SpawnDoorCloseIn30, P_SpawnDoorRaiseIn5Mins};
 
 //* path-stability re-export: the layout-pinned door state keeps its
-//* module-root path (p_saveg type consumer).
-pub use state::vldoor_t;
+//* module-root path (p_saveg type consumer). The generalized door
+//* types, the speed/wait constants, and the DEH string seam serve the
+//* p_genlin door spawners (F3-B item 1b).
+pub use state::{
+    DEH_String, vld_genBlazeCdO, vld_genBlazeClose, vld_genBlazeOpen, vld_genBlazeRaise,
+    vld_genCdO, vld_genClose, vld_genOpen, vld_genRaise, vldoor_t, VDOORSPEED, VDOORWAIT,
+};
 
 //* path-stability re-export: the link anchor keeps its module-root
 //* path (doomgeneric_Create).

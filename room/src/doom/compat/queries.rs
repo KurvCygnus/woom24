@@ -336,6 +336,18 @@ pub fn boom_friction() -> bool { enabled(Feature::BoomFriction) }
 /// `sectors[].friction/movefactor`, dsda p_spec.c:4264-4265).
 pub fn friction_thinkers() -> bool { enabled(Feature::BoomFriction) && !enabled(Feature::MbfEngineFixes) }
 
+/// Whether Boom's generalized line specials are live (F3-B item 1b): a
+/// linedef type in one of the seven generalized base ranges dispatches
+/// through the `p_genlin` family at the special-line sites (walk/use/
+/// shoot, `boom p_spec.c:1114-1198`, `:1978-2074`, `p_switch.c:230-331`)
+/// instead of falling through to the regular/extended switch. Vanilla:
+/// false -- a generalized number is an ordinary unmatched special (the
+/// F2-M3 desync window; it closed exactly here). The upstream gate is
+/// Boom's `demo_compatibility` (`boom p_spec.c:1115`), so the query is a
+/// plain capability and the decode itself (`compat::genlin`) stays
+/// ungated pure code.
+pub fn generalized_specials() -> bool { enabled(Feature::GeneralizedSpecials) }
+
 //* --- Gate-C: the MBF comp[32] + AI knob queries (F2-M4-T3) --------------
 //* The comp vector is DATA latched at demo load (`compat::demo::mbf_comp`,
 //* `mbf_demo_state`), never 32 Complevel variants (report §3.8): these
@@ -524,6 +536,8 @@ mod tests
                 // F3-B item 8: the friction engine (the runtime gates are
                 // data-keyed, this is the capability itself).
                 ("boom_friction", boom_friction),
+                // F3-B item 1b: the generalized line-special dispatch.
+                ("generalized_specials", generalized_specials),
             ];
         // The gate-B queries: additionally keyed to the demo header's
         // compatibility byte.
@@ -609,8 +623,9 @@ mod tests
 
         // Every T3 capability is represented by exactly one query above
         // (F3-B: slide_round_guard joined the plain set, 21 -> 22; item 8:
-        // boom_friction joined it, 22 -> 23).
-        assert_eq!(plain.len() + gate_b.len(), 23);
+        // boom_friction joined it, 22 -> 23; item 1b: generalized_specials
+        // joined it, 23 -> 24).
+        assert_eq!(plain.len() + gate_b.len(), 24);
         for cap in ALL
         {
             assert!(
@@ -645,9 +660,9 @@ mod tests
                         // is in the plain list above (live at Boom+Mbf,
                         // false at Vanilla).
                         | Feature::BoomFriction
-                        // GeneralizedSpecials: enabled at Boom, deferred at
-                        // the call sites until the p_genlin port (mod.rs
-                        // F2-M3-T5) -- no query exists for it yet.
+                        // F3-B item 1b: `generalized_specials` is in the
+                        // plain list above (the p_genlin dispatch is live
+                        // at Boom+Mbf, dead at Vanilla).
                         | Feature::GeneralizedSpecials
                         // MbfRngClasses: enabled at Mbf (F2-M4-T2); its
                         // query is `mbf_rng_classes`, exercised by the

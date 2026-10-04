@@ -90,8 +90,10 @@ pub use events::{
 };
 
 //* path-stability re-export: the layout-pinned plat state keeps its
-//* module-root paths (p_saveg, p_doors type consumers).
-pub use state::{activeplats, plat_t};
+//* module-root paths (p_saveg, p_doors type consumers). The generalized
+//* plat types + speed/wait constants + the motion-state values serve the
+//* p_genlin lift spawner (F3-B item 1b).
+pub use state::{activeplats, down, genLift, genPerpetual, plat_t, PLATSPEED, PLATWAIT};
 
 //* path-stability re-export: the link anchor keeps its module-root
 //* path (doomgeneric_Create).

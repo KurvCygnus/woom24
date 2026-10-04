@@ -12,24 +12,26 @@
 //! double as the monster-enable bit when no change is selected,
 //! `boom p_spec.c:1125-1126`), and the locked door's key fields.
 //!
-//! The module is pure data + pure decisions (the `demo` codec pattern): no
-//! engine state, no sector access, no dispatch. [`decode`] classifies with
+//! The module is pure data + pure decisions (the `demo` codec pattern):
+//! no engine state, no sector access, no dispatch. [`decode`] classifies with
 //! Boom's exact base-range ladder (the dispatch walk at
 //! `boom p_spec.c:1122-1183` / `:1986-2057` / `p_switch.c:238-306`) and
 //! extracts the per-kind fields with the C's own masks/shifts; [`encode`]
 //! repacks a descriptor to the canonical special. The dispatch integration
-//! (which trigger classes reach `P_CrossSpecialLine` /
-//! `P_UseSpecialLine` / `P_ShootSpecialLine` / the push dispatcher, the
-//! tag and `ML_SECRET` gates) is F3-B item 1b -- nothing here is called
-//! by the special dispatch yet, and the [`Feature::GeneralizedSpecials`]
-//! desync window (compat/mod.rs, F2-M3-T5) stays open until 1b lands.
+//! itself lives in `doom/p_genlin` (F3-B item 1b): the walk/use/shoot
+//! ladders call [`decode`] at the special sites behind
+//! [`Feature::GeneralizedSpecials`], and the dispatch-layer gates (the
+//! tag rules, the `ML_SECRET` door bar, the locked-door trigger-class
+//! restrictions, the raw-special stairs direction flip) live there --
+//! this module stays the pure codec layer.
 //!
 //! ## Tier gating
 //!
 //! Like the demo codecs, the codec itself is ungated pure code: generalized
 //! specials EXIST only at the Boom tier and the capability query
-//! (`enabled(Feature::GeneralizedSpecials)`) belongs to the 1b dispatch
-//! arms, exactly as upstream gates them behind `!demo_compatibility`
+//! (`enabled(Feature::GeneralizedSpecials)`) gates the 1b dispatch
+//! ladders (`doom/p_genlin/dispatch.rs`), exactly as upstream gates them
+//! behind `!demo_compatibility`
 //! (`boom p_spec.c:1115`, `:1979`, `p_switch.c:231`).
 //!
 //! ## The negative-special artifact
@@ -198,8 +200,10 @@ pub const LOCKED_NKEYS_SHIFT: u32 = 9;
 pub const LOCKED_KEY: u16 = 0x01C0;
 pub const LOCKED_KEY_SHIFT: u32 = 6;
 /// `LockedKind` (`boom p_spec.h:183`): bit 5 -- the only kind bit a
-/// locked door has: open-wait-close vs open-and-stay
-/// (`boom p_genlin.c:972-987`; a locked door never closes, boomref §1.3).
+/// locked door has: open-wait-close vs open-and-stay (boomref §1.3
+/// lists the function; the C maps Kind=0 to `genRaise`, which opens,
+/// waits `topwait`, then closes, `boom p_genlin.c:972-987` +
+/// `T_VerticalDoor`'s genRaise arm).
 pub const LOCKED_KIND: u16 = 0x0020;
 pub const LOCKED_KIND_SHIFT: u32 = 5;
 /// `LockedSpeed` (`boom p_spec.h:184`): bits 3-4.
@@ -1133,7 +1137,16 @@ mod tests
         // value with all other bits clear (the direction/model/target
         // slices requested by the brief).
         for (raw, target) in
-            [(0u16, FloorTarget::ToHighestNeighborFloor), (1, FloorTarget::ToLowestNeighborFloor), (2, FloorTarget::ToNextNeighborFloor), (3, FloorTarget::ToLowestNeighborCeiling), (4, FloorTarget::ToCeiling), (5, FloorTarget::ByShortestLowerTexture), (6, FloorTarget::By24), (7, FloorTarget::By32)]
+            [
+                (0u16, FloorTarget::ToHighestNeighborFloor),
+                (1, FloorTarget::ToLowestNeighborFloor),
+                (2, FloorTarget::ToNextNeighborFloor),
+                (3, FloorTarget::ToLowestNeighborCeiling),
+                (4, FloorTarget::ToCeiling),
+                (5, FloorTarget::ByShortestLowerTexture),
+                (6, FloorTarget::By24),
+                (7, FloorTarget::By32),
+            ]
         {
             let line = decode((0x6000 | (raw << 7)) as i16).expect("floor target slice");
             let GenKind::Floor(f) = line.kind else { panic!("floor slice decoded {:?}", line.kind) };
@@ -1310,9 +1323,9 @@ mod tests
     /// Every legal special in the canonical generalized range
     /// `0x2F80..=0x7FFF` roundtrips exactly: `encode(decode(x)) == x`.
     /// Each kind's fields plus its fixed prefix cover all 16 bits, so
-    /// this is simultaneously the full kind x direction x model x range x
-    /// speed cross product (8192 floors + 8192 ceilings + 4x1024 + 128 =
-    /// 21632 specials).
+    /// this is simultaneously the full kind x direction x model x range
+    /// x speed cross product (8192 floors + 8192 ceilings + 4x1024 +
+    /// 128 = 20608 specials, boomref §13's stated total).
     #[test]
     fn roundtrip_is_identity_across_the_canonical_range()
     {

@@ -180,14 +180,21 @@ pub extern "C" fn P_RemoveActiveCeiling(c: *mut ceiling_t)
 /// Called by [`EV_DoCeiling`] for crusher types, and corresponds to
 /// `P_ActivateInStasisCeiling` in `p_ceilng.c`.
 ///
+/// Returns 1 if a ceiling reactivated, 0 otherwise (the C's `int`
+/// return; jff 4/5/98 makes `EV_DoGenCrusher` consume it as its seed
+/// `rtn` -- the vanilla `EV_DoCeiling` callers ignore it). Widened from
+/// the port's `()` shape by F3-B item 1b; the wasm symbol surface is
+/// unchanged (no compiled C unit declares it).
+///
 /// # Safety
 ///
 /// `line` must be a valid, non-null pointer.
 #[no_mangle]
-pub extern "C" fn P_ActivateInStasisCeiling(line: *mut line_t)
+pub extern "C" fn P_ActivateInStasisCeiling(line: *mut line_t) -> c_int
 {
     unsafe
     {
+        let mut rtn: c_int = 0;
         for i in 0..MAXCEILINGS
         {
             if !activeceilings[i].is_null() &&
@@ -201,8 +208,10 @@ pub extern "C" fn P_ActivateInStasisCeiling(line: *mut line_t)
                             unsafe extern "C" fn(*mut c_void),
                         >(T_MoveCeiling)
                     );
+                    rtn = 1;
                 }
         }
+        rtn
     }
 }
 

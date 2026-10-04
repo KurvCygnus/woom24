@@ -108,6 +108,10 @@ pub unsafe extern "C" fn spawn_specials()
     // The Boom-tier grown plat table rewinds with the level (capacity
     // persists); no-op at Vanilla (F2-M3-T4).
     crate::doom::p_plats::state::activeplats_pool_reset();
+    // The stair-chain lock side-car rewinds with the level: stale sector
+    // indices must never leak into the next map's busy gates (F3-B item
+    // 1b; the friction side-car's reset site).
+    crate::doom::p_floor::stairlock::reset();
     for i in 0..MAXBUTTONS { buttonlist[i] = std::mem::zeroed(); }
 
     // F3-B item 8 (boom p_spec.c:2490): the friction thinkers spawn

@@ -100,4 +100,11 @@ pub use state::{activeceilings, ceiling_t, MAXCEILINGS};
 
 //* path-stability re-export: the link anchor keeps its module-root
 //* path (doomgeneric_Create).
+//* generalized ceiling types + the speed constant: the p_genlin
+//* spawner's vocabulary (F3-B item 1b).
+pub use state::{
+    genCeiling, genCeilingChg, genCeilingChg0, genCeilingChgT, genCrusher, genSilentCrusher,
+    CEILSPEED,
+};
+
 pub use anchor::P_Ceilng_Link_Anchor;

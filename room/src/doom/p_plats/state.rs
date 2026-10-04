@@ -16,11 +16,15 @@ use crate::doom::p_tick::thinker_t;
 /// Individual platform types multiply or divide this value:
 /// `downWaitUpStay` uses `PLATSPEED * 4`, `blazeDWUS` uses `PLATSPEED * 8`,
 /// and `raiseAndChange`/`raiseToNearestAndChange` use `PLATSPEED / 2`.
-pub(super) const PLATSPEED: fixed_t = FRACUNIT;
+/// Widened to `pub(crate)` for the generalized lift spawner
+/// (`p_genlin`, boom p_genlin.c:562-578: 2/4/8/16).
+pub const PLATSPEED: fixed_t = FRACUNIT;
 
 /// Unitless platform wait count; multiplied by `TICRATE` at call sites to give
 /// the actual wait duration in tics (3 × 35 = 105 tics ≈ 3 s at 35 Hz).
-pub(super) const PLATWAIT: c_int = 3;
+/// Widened to `pub(crate)` for the generalized lift spawner's delay table
+/// (`boom p_genlin.c:581-595`).
+pub const PLATWAIT: c_int = 3;
 
 /// Maximum number of simultaneously active platform thinkers.
 ///
@@ -41,7 +45,7 @@ pub(super) const result_pastdest: c_int = 2;
 /// Platform is moving upward toward `high`.
 pub(super) const up: c_int = 0;
 /// Platform is moving downward toward `low`.
-pub(super) const down: c_int = 1;
+pub const down: c_int = 1;
 /// Platform has reached a target and is counting down before reversing.
 pub(super) const waiting: c_int = 2;
 /// Platform has been suspended; its thinker callback is suppressed.
@@ -60,6 +64,16 @@ pub(super) const raiseAndChange: c_int = 2;
 pub(super) const raiseToNearestAndChange: c_int = 3;
 /// Like [`downWaitUpStay`] but at twice the speed (`PLATSPEED * 8`).
 pub(super) const blazeDWUS: c_int = 4;
+
+//* Generalized plat thinker types (boom p_spec.h:352-353) -- consumed by
+//* the p_genlin lift spawner (F3-B item 1b); `genLift` joins
+//* `T_PlatRaise`'s remove-at-top list, `genPerpetual` rides the vanilla
+//* oscillation state machine unchanged (`boom p_plats.c:98-108`). Values
+//* continue the local enum; nothing serializes or index-matches them.
+/// `genLift`: a generalized lift (one down-wait-up stroke).
+pub const genLift: c_int = 5;
+/// `genPerpetual`: a generalized perpetual lift (oscillates).
+pub const genPerpetual: c_int = 6;
 
 /// Per-sector thinker for an active platform mover.
 ///

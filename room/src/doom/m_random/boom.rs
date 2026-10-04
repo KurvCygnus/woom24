@@ -55,10 +55,10 @@ use crate::doom::g_game::levelstarttic;
 /// entries breaks every Boom demo ever recorded -- MBF's own header
 /// comment pins the same discipline ("Keep all current entries ... the
 /// same", `mbf m_random.h:50-58`) and appends strictly at the end, which
-/// is what keeps the seed chain prefix-stable. `pr_genlift` has no
-/// callsite in this port (it belongs to Boom's generalized lifts,
-/// `boom p_genlin.c:555` -- the deferred p_genlin window) and is kept
-/// solely to preserve the order.
+/// is what keeps the seed chain prefix-stable. `pr_genlift` belonged to
+/// Boom's generalized lifts (`boom p_genlin.c:555`) and had no callsite
+/// in this port until F3-B item 1b landed the p_genlin lift spawner;
+/// the class was kept in the frozen order throughout.
 ///
 /// Note the cursor split vs vanilla: every class EXCEPT `pr_misc` ticks
 /// `rndindex`; `pr_misc` (the presentation/miscellaneous class, what
@@ -74,8 +74,10 @@ pub enum PrClass
     Damage = 1,
     /// `pr_crush` (#2) -- crusher victim momentum.
     Crush = 2,
-    /// `pr_genlift` (#3) -- Boom generalized lift status coin (no ported
-    /// callsite; order placeholder, `boom p_genlin.c:555`).
+    /// `pr_genlift` (#3) -- Boom generalized lift status coin
+    /// (`P_Random(pr_genlift)&1` seeds the perpetual lift's start
+    /// direction, `boom p_genlin.c:555`; consumed by the p_genlin lift
+    /// spawner since F3-B item 1b).
     GenLift = 3,
     /// `pr_killtics` (#4) -- corpse death-tic jitter.
     Killtics = 4,

@@ -10,8 +10,8 @@ use std::ffi::{c_int, c_void};
 
 use super::events::P_RemoveActivePlat;
 use super::state::{
-    blazeDWUS, down, downWaitUpStay, in_stasis, plat_t, raiseAndChange, raiseToNearestAndChange,
-    result_crushed, result_pastdest, up, waiting,
+    blazeDWUS, down, downWaitUpStay, genLift, in_stasis, plat_t, raiseAndChange,
+    raiseToNearestAndChange, result_crushed, result_pastdest, up, waiting,
 };
 use crate::doom::p_floor::T_MovePlane;
 use crate::doom::p_tick::leveltime;
@@ -90,7 +90,10 @@ pub unsafe extern "C" fn T_PlatRaise(plat: *mut plat_t)
 
                 match (*plat).r#type
                 {
-                    x if x == blazeDWUS || x == downWaitUpStay || x == raiseAndChange || x == raiseToNearestAndChange => { P_RemoveActivePlat(plat); }
+                    // genLift joins the one-stroke list (boom p_plats.c:104);
+                    // genPerpetual intentionally falls to the default arm --
+                    // the oscillation below brings it back up.
+                    x if x == blazeDWUS || x == downWaitUpStay || x == raiseAndChange || x == raiseToNearestAndChange || x == genLift => { P_RemoveActivePlat(plat); }
                     _ => {}
                 }
             }
