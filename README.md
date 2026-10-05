@@ -23,7 +23,9 @@ deployment: the engine is a pure library crate and every platform is a thin shel
   raster resolution, widescreen frustum with an adjustable 4:3-equivalent FOV (60..=120, default
   90; web `?aspect=wide&fov=N` / `woom24_set_video()`, native `-aspect wide -fov N`).
 - **Compatibility roadmap**: Vanilla → Limit-Removing → Boom → MBF → MBF21 → ID24
-  (spec-first; see `docs/DESIGN.md`).
+  (spec-first; see `docs/DESIGN.md`). Vanilla through MBF are complete (demo playback, recording
+  and per-tier roundtrip goldens); MBF21 landed its demo format spine (221 demos play and record,
+  `-complevel mbf21`) with its behaviors still landing.
 
 The deterministic simulation is load-bearing: demo playback must be bit-exact, and render-side
 features (interpolation, resolution, widescreen) are structurally forbidden from touching
