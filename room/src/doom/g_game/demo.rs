@@ -25,9 +25,11 @@ use std::ffi::{CStr, c_char, c_int, c_uint, c_void};
 
 use crate::doom::compat::demo::{
     boom_bug_compat, clear_boom_demo_state, detect_outcome, explicit_format, latch_boom_demo_state,
-    latch_mbf_demo_state, parse_boom_header, parse_mbf_header, strict_demo, BoomOptions,
-    DetectOutcome, DetectionPolicy, DemoFormat, BOOM_GAME_OPTION_SIZE, BOOM_PLAYERS_TOTAL,
-    BOOM_SIGNATURE, BOOM_VERSION, MBF_SIGNATURE, MBF_VERSION, MbfDemoState,
+    latch_mbf_demo_state, parse_boom_header, parse_mbf21_header, parse_mbf_header, strict_demo,
+    BoomOptions, DetectOutcome, DetectionPolicy, DemoFormat, Mbf21HeaderError, MbfDemoState,
+    BOOM_GAME_OPTION_SIZE, BOOM_PLAYERS_TOTAL, BOOM_SIGNATURE, BOOM_VERSION, MBF21_COMP_TOTAL,
+    MBF21_COMP_TRANSLATION, MBF21_GAME_OPTION_SIZE, MBF21_SIGNATURE, MBF21_VERSION, MBF_SIGNATURE,
+    MBF_VERSION,
 };
 use crate::doom::compat::{live_complevel, set_live_complevel, Complevel};
 use crate::doom::crt::{c_printf3, c_snprintf1, c_snprintf2};
@@ -47,7 +49,7 @@ use super::consts::{boolean, byte, ga_nothing, ga_playdemo, skill_t, DEMOMARKER}
 use super::state::{
     consoleplayer, deathmatch, defdemoname, demobuffer, demoname, demoend, demo_p, demoplayback,
     demorecording, gameaction, gameepisode, gamemap, gameskill, longtics, lowres_turn,
-    mbf_demo_load_basetic, netdemo, netgame, nodrawers, playeringame, players, precache,
+    mbf_demo_load_basetic, netdemo, netgame, nodrawers, playeringame, players, precache, shorttics,
     singledemo, starttime, timingdemo, usergame, vanilla_demo_limit,
 };
 
@@ -288,6 +290,12 @@ pub unsafe extern "C" fn write_demo_ticcmd(cmd: *mut TiccmdT)
 /// -- the M3-T6 precedent (recorded header options equal the session
 /// values) carried to the wider block.
 ///
+/// F3-C C1 extends the same arming to `-complevel mbf21` (dsda's own
+/// `-complevel` value, `dsda/settings.c:71-73`): the MBF21 session state
+/// ([`session_mbf21_state`], the `default_latest_options` store) and the
+/// forced-trio prefix ([`session_boom21_options`]) are latched and the
+/// `Complevel::Mbf21` tier armed -- the 221 recording arming.
+///
 /// # Safety
 /// `name` must be a valid NUL-terminated C string. The C symbol is pinned
 /// (`G_RecordDemo`) so the wasm export set stays byte-identical.
@@ -310,6 +318,18 @@ pub unsafe extern "C" fn record_demo(name: *mut c_char)
         latch_boom_demo_state(false, session_boom_options());
         latch_mbf_demo_state(session_mbf_state());
         set_live_complevel(Complevel::Mbf);
+    }
+    //* F3-C C1: the MBF21 arm extends the same arming shape. The tier is
+    //* latched before boot's `G_InitNew` (the M3/M4 boot-order
+    //* discipline), the session state is exactly what
+    //* [`begin_recording_mbf21`] writes into the 90-byte header, and
+    //* `mbf_demo_load_basetic`'s write gate (the RNG-class query) is
+    //* live through the Mbf21 profile row.
+    if explicit_format() == Some(DemoFormat::Mbf21)
+    {
+        latch_boom_demo_state(false, session_boom21_options());
+        latch_mbf_demo_state(session_mbf21_state());
+        set_live_complevel(Complevel::Mbf21);
     }
 
     let name_len = libc::strlen(name);
@@ -380,6 +400,11 @@ pub unsafe extern "C" fn begin_recording()
     if live_complevel() == Complevel::Mbf
     {
         begin_recording_mbf();
+        return;
+    }
+    if live_complevel() == Complevel::Mbf21
+    {
+        begin_recording_mbf21();
         return;
     }
 
@@ -688,6 +713,153 @@ unsafe fn begin_recording_mbf()
     }
 }
 
+/// The MBF21 recording-session options prefix (F3-C C1, the
+/// [`session_boom_options`] precedent carried to the 221 wire): the
+/// values the recorded session actually runs with, plus the reference's
+/// forced trio -- `variable_friction = 1`, `allow_pushers = 1`,
+/// `demo_insurance = 0` ("not configurable in mbf21", `dsda
+/// options.c:415-417`): the values are NOT on the 221 wire, but the
+/// latched latch ([`latch_boom_demo_state`]) feeds the friction
+/// engine's runtime gate and the demo-insurance reads, so the latch
+/// must carry what the reference forces. The wire-carried flags follow
+/// the engine-effective constants (`monsters_remember` /
+/// `weapon_recoil` 0 -- no port at any tier; `player_bobbing` 1) and
+/// the live session latches; `rngseed` is the engine seed.
+///
+/// # Safety
+/// Reads the `d_main` session latches; both callers run inside the
+/// boot-driven record path, after the parm pass initialized them.
+unsafe fn session_boom21_options() -> BoomOptions
+{
+    BoomOptions
+    {
+        monsters_remember: 0,
+        variable_friction: 1,
+        weapon_recoil: 0,
+        allow_pushers: 1,
+        player_bobbing: 1,
+        respawnparm: respawnparm as u8,
+        fastparm: fastparm as u8,
+        nomonsters: nomonsters as u8,
+        demo_insurance: 0,
+        rngseed: crate::doom::m_random::boom::default_rng_seed(),
+    }
+}
+
+/// The MBF21 recording-session state (F3-C C1, the
+/// [`session_mbf_state`] precedent carried to the 221 wire): the knobs
+/// and comp row the recorded session actually runs with --
+/// [`crate::doom::compat::options::mbf21_cfg_state`], the dsda
+/// `default_latest_options` store (dsda options.c:105-151) overlaid by
+/// the OPTIONS-lump rows parsed at boot and the parm-pass argv overlay
+/// (`init_from_cfg_and_argv`, the G_ReloadDefaults `dogs` derivation,
+/// dsda g_game.c:2792). The comp row's five flipped flags (pursuit/
+/// zombie/ledgeblock/friendlyspawn/reservedlineflag = 1) are the mbf21
+/// defaults (`mbf21/docs/options.md:44-86`); R7 discipline: the writer
+/// needs these defaults NOW, before any C3 consumer lands, or
+/// self-recorded demos disagree with the reference on replay.
+///
+/// # Safety
+/// Reads the compat cfg store; both callers run inside the boot-driven
+/// record path, after the parm-pass latch initialized it.
+unsafe fn session_mbf21_state() -> MbfDemoState { crate::doom::compat::options::mbf21_cfg_state() }
+
+/// Write the MBF21-format demo header at the start of the demo buffer
+/// (F3-C C1, the writer mirror of [`read_mbf21_header_fields`] /
+/// `G_BeginRecording`'s mbf21 case, dsda g_game.c:3384-3424): version
+/// 221, the 6-byte MBF signature, NO compatibility byte (dropped at
+/// 221, `:3402-3405`), the five gameplay bytes, the 46-byte options
+/// block (`dsda_WriteOptions21`, dsda options.c:371-411 -- the 21-byte
+/// prefix, the count byte 25, the comp bytes written `!= 0` through
+/// [`MBF21_COMP_TRANSLATION`]), the four playeringame bytes and the
+/// 28-byte `FUTURE_MAXPLAYERS` pad -- 90 bytes, then the continuous
+/// 5-byte tic stream (the existing longtics writer branch --
+/// `longtics` is FORCED 1 here, dsda g_game.c:3386) ending in the
+/// single `DEMOMARKER`.
+///
+/// The record-side input quantization (`shorttics`, dsda g_game.c:3387):
+/// `shorttics = !(-longtics)` -- without the parm, [`super::ticcmd`]'s
+/// builder rounds the built turn to 8-bit precision inside the 5-byte
+/// envelope; with it, full 16-bit turns. `lowres_turn` is cleared
+/// (the 4-byte-writer bias has no 221 role).
+///
+/// # Safety
+/// Mutates `longtics`, `lowres_turn`, `shorttics`, the demo cursor and
+/// the demo buffer; the caller guarantees the recording buffer
+/// (>= 90 bytes).
+unsafe fn begin_recording_mbf21()
+{
+    longtics = 1;
+    lowres_turn = 0;
+    shorttics = (M_CheckParm(c"-longtics".as_ptr().cast_mut()) == 0) as boolean;
+
+    demo_p = demobuffer;
+
+    *demo_p = MBF21_VERSION as byte;
+    demo_p = demo_p.add(1);
+    for b in MBF21_SIGNATURE
+    {
+        *demo_p = b as byte;
+        demo_p = demo_p.add(1);
+    }
+    *demo_p = gameskill as byte;
+    demo_p = demo_p.add(1);
+    *demo_p = gameepisode as byte;
+    demo_p = demo_p.add(1);
+    *demo_p = gamemap as byte;
+    demo_p = demo_p.add(1);
+    *demo_p = deathmatch as byte;
+    demo_p = demo_p.add(1);
+    *demo_p = consoleplayer as byte;
+    demo_p = demo_p.add(1);
+
+    // The 46-byte options block (offsets 12..58): the 21-byte prefix in
+    // the `dsda_WriteOptions21` order, the count byte, the comp bytes
+    // through the translation table written `!= 0` (dsda
+    // options.c:376-404).
+    let options = session_boom21_options();
+    let state = session_mbf21_state();
+    let mut block = [0u8; MBF21_GAME_OPTION_SIZE];
+    block[0] = options.monsters_remember;
+    block[1] = options.weapon_recoil;
+    block[2] = options.player_bobbing;
+    block[3] = options.respawnparm;
+    block[4] = options.fastparm;
+    block[5] = options.nomonsters;
+    block[6..10].copy_from_slice(&options.rngseed.to_be_bytes());
+    block[10] = state.knobs.monster_infighting;
+    block[11] = state.knobs.dogs;
+    block[12] = (state.knobs.distfriend >> 8) as u8;
+    block[13] = (state.knobs.distfriend & 0xff) as u8;
+    block[14] = state.knobs.monster_backing;
+    block[15] = state.knobs.monster_avoid_hazards;
+    block[16] = state.knobs.monster_friction;
+    block[17] = state.knobs.help_friends;
+    block[18] = state.knobs.dog_jumping;
+    block[19] = state.knobs.monkeys;
+    block[20] = MBF21_COMP_TOTAL as u8;
+    for (i, slot) in MBF21_COMP_TRANSLATION.iter().enumerate()
+    {
+        block[21 + i] = u8::from(state.comp[*slot] != 0);
+    }
+    for b in block
+    {
+        *demo_p = b as byte;
+        demo_p = demo_p.add(1);
+    }
+
+    for i in 0..MAXPLAYERS
+    {
+        *demo_p = playeringame[i] as byte;
+        demo_p = demo_p.add(1);
+    }
+    for _ in MAXPLAYERS..BOOM_PLAYERS_TOTAL
+    {
+        *demo_p = 0;
+        demo_p = demo_p.add(1);
+    }
+}
+
 // ---------------------------------------------------------------------------
 // G_DeferedPlayDemo / DemoVersionDescription / G_DoPlayDemo
 // ---------------------------------------------------------------------------
@@ -922,6 +1094,80 @@ unsafe fn read_mbf_header_fields(demo: &[u8]) -> (skill_t, c_int, c_int)
     (header.skill as skill_t, header.episode as c_int, header.map as c_int)
 }
 
+/// The MBF21-format header decode (the `G_DoPlayDemo` new-versions
+/// branch's 221 case, dsda g_game.c:3807-3870, with
+/// `dsda_ReadOptions21`): parse via `compat::demo::parse_mbf21_header`,
+/// latch the demo-scoped state (the forced Boom-options trio + the
+/// 21-byte prefix flags; the translated knobs + comp[32] in the SAME
+/// `MbfDemoState` store the MBF codec latches) and the
+/// `Complevel::Mbf21` tier, apply the gameplay fields the engine owns
+/// today, and advance `demo_p` onto the first tic of the always-5-byte
+/// stream (the caller sets `longtics` -- dsda forces it at this route,
+/// g_game.c:3808-3809).
+///
+/// Error mapping (the reference's two hard aborts at this format): the
+/// comp-list count byte over 25 raises the exact
+/// `I_Error("Encountered unknown mbf21 compatibility options!")`
+/// (`dsda options.c:448-452` -- the forward-compat armor, never a
+/// guess), a truncated header the codec's truncated-header `I_Error`
+/// (the Boom/MBF policy). The gameplay fields reload
+/// respawnparm / fastparm / nomonsters as at Boom/MBF; `playeringame`
+/// reads 4 slots + skips the 28-byte `FUTURE_MAXPLAYERS` pad
+/// (`:3856-3870`). The MBF re-read of the options after `G_InitNew`
+/// exists for the OPTIONS lump's live re-apply -- this port applies the
+/// lump rows at boot into the cfg store (compat::options), the
+/// documented shape for C1.
+///
+/// # Safety
+/// Reads and advances `demo_p` and mutates the demo-start globals;
+/// `demo` must alias the cached demo lump (guaranteed for the
+/// detection-routed 221 case; the explicitly forced case is the user's
+/// command, and a too-short buffer aborts).
+unsafe fn read_mbf21_header_fields(demo: &[u8]) -> (skill_t, c_int, c_int)
+{
+    let header = match parse_mbf21_header(demo)
+    {
+        Ok(h) => h,
+        Err(Mbf21HeaderError::UnknownCompOptions) =>
+        {
+            I_Error(c"Encountered unknown mbf21 compatibility options!".as_ptr());
+        }
+        Err(Mbf21HeaderError::Truncated) =>
+        {
+            I_Error(c"G_DoPlayDemo: MBF21 demo header truncated".as_ptr());
+        }
+    };
+    // The Boom-side latch carries the 221 prefix flags + the forced
+    // values (`variable_friction = 1`, `allow_pushers = 1`,
+    // `demo_insurance = 0`, dsda options.c:415-417): the Boom RNG reads
+    // `boom_options().rngseed` during MBF21 playback too, and the
+    // friction engine's runtime gate reads the forced byte. No bug-compat
+    // byte exists at 221 -- the latch receives `false` (the fixes arm).
+    latch_boom_demo_state(false, header.options);
+    latch_mbf_demo_state(header.extension);
+    set_live_complevel(Complevel::Mbf21);
+    deathmatch = header.deathmatch as c_int;
+    respawnparm = header.options.respawnparm as c_int;
+    fastparm = header.options.fastparm as c_int;
+    nomonsters = header.options.nomonsters as c_int;
+    consoleplayer = header.consoleplayer as c_int;
+    if consoleplayer < 0 || consoleplayer >= MAXPLAYERS as c_int { I_Error(c"G_DoPlayDemo: consoleplayer %d out of range\n".as_ptr()); }
+
+    for i in 0..MAXPLAYERS
+    {
+        playeringame[i] = header.playeringame[i] as boolean;
+    }
+    // The version byte is already consumed; land on the first tic.
+    demo_p = demo_p.add(header.header_len - 1);
+
+    for i in 0..MAXPLAYERS
+    {
+        players[i].cheats = 0;
+    }
+
+    (header.skill as skill_t, header.episode as c_int, header.map as c_int)
+}
+
 /// Execute the deferred `ga_playdemo` action: cache the demo lump, parse
 /// its header, configure netgame / netdemo / game parameters, then call
 /// `G_InitNew` and flip `demoplayback = 1`.
@@ -940,6 +1186,11 @@ unsafe fn read_mbf_header_fields(demo: &[u8]) -> (skill_t, c_int, c_int)
 ///   `read_mbf_header_fields` (which latches the demo-scoped MBF state
 ///   and writes the `Complevel::Mbf` tier), then feeds the SAME vanilla
 ///   4-byte tic loop.
+/// * MBF21 format (F3-C): sets `longtics` (the forced 5-byte tic shape,
+///   dsda g_game.c:3808-3809), decodes the 90-byte header through
+///   `read_mbf21_header_fields` (which latches the demo-scoped state and
+///   writes the `Complevel::Mbf21` tier), then feeds the SAME vanilla
+///   5-byte longtics tic loop -- no button extensions exist at 221.
 /// * Unrecognized header: with `-strict-demo` the same message the C
 ///   source printed is raised through `I_Error`; otherwise the message is
 ///   printed via `printf` (not `I_Error`) and playback continues as
@@ -1010,6 +1261,20 @@ pub unsafe extern "C" fn do_play_demo()
             //* 12/98, the savegame-during-playback byte at `:1363`) is
             //* vacuous in this drain: only `ga_playdemo` reaches
             //* `do_play_demo`.
+            mbf_demo_load_basetic();
+            fields
+        }
+        DetectOutcome::Format(DemoFormat::Mbf21) =>
+        {
+            //* dsda forces `longtics = 1` at the 221 route (dsda
+            //* g_game.c:3808-3809): the tic stream is the longtics
+            //* 5-byte shape, no button extensions (the EXcmd surface is
+            //* dsda-format-only and disabled for classic playback,
+            //* `:3606`). The basetic anchor rides the same latch-order
+            //* reasoning as the MBF arm: the `MbfRngClasses` gate turns
+            //* live inside the header decode's latch.
+            longtics = 1;
+            let fields = read_mbf21_header_fields(demo);
             mbf_demo_load_basetic();
             fields
         }

@@ -277,6 +277,16 @@ pub static mut longtics: boolean = 0;
 #[no_mangle]
 pub static mut lowres_turn: boolean = 0;
 
+/// dsda's record-side input quantization flag (`shorttics`,
+/// `reference/dsda-doom/prboom2/src/g_game.c:198`): set by the MBF21
+/// recording arming (`shorttics = !longtics-parm`, `:3387`) so
+/// `G_BuildTiccmd` rounds the built turn to 8-bit precision INSIDE the
+/// always-5-byte 221 envelope (`:1093-1106`) -- human-playable turn
+/// resolution without a wire change. Playback never reads it. Same
+/// lifecycle as the vanilla record-path statics: written at recording
+/// start, inert otherwise.
+pub static mut shorttics: boolean = 0;
+
 /// Non-zero while a `.lmp` demo is being played back.
 /// Exported as `#[no_mangle]` for C callers.
 #[no_mangle]

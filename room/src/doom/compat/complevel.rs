@@ -1,7 +1,7 @@
 //! The compatibility tier. M1 carried exactly one tier (Vanilla); F2-M3
-//! adds Boom and F2-M4 adds MBF, with MBF21 and ID24 landing additively
-//! in F3/F4 -- the profile match in `profiles.rs` is exhaustive, so each
-//! new tier is compiler-forced to answer every capability.
+//! adds Boom, F2-M4 adds MBF and F3-C adds MBF21, with ID24 landing
+//! additively in F4 -- the profile match in `profiles.rs` is exhaustive,
+//! so each new tier is compiler-forced to answer every capability.
 
 /// A compatibility tier: which reference executable's behavior the engine
 /// reproduces for this session.
@@ -49,6 +49,22 @@ pub enum Complevel
     /// demos may flip any flag per demo. The 203-`B` (LxDoom) header
     /// byte stays outside this tier.
     Mbf,
+    /// MBF21 (complevel 21, `reference/mbf21` docs/spec.md v1.4; demo
+    /// version byte 221, `mbf21/docs/developer_spec.md:516-517`).
+    /// Demo-load-scoped like Boom/Mbf: a 221 header byte routes
+    /// unconditionally (dsda g_game.c:3807-3810 -- no signature look,
+    /// 221 is exclusively MBF21's byte) and an explicit
+    /// `-complevel mbf21` forces the tier; playback end clears it.
+    /// MBF21 is "full boom & mbf spec, plus the following"
+    /// (`mbf21/docs/spec.md:3`), so the profile row carries every MBF
+    /// capability; the tier's own additions (comp translation rules,
+    /// deh-driven data, the 28 codepointers) land in F3-C's later
+    /// dispatches. The demo-carried configuration rides the SAME
+    /// `MbfDemoState` latch as MBF -- the 221 codec translates the
+    /// 25-byte comp wire set into MBF's comp[32] index space
+    /// (`compat::demo` `MBF21_COMP_TRANSLATION`), so every gate-C query
+    /// reads one index space at both tiers.
+    Mbf21,
 }
 
 static mut LIVE_COMPLEVEL: Complevel = Complevel::Vanilla;

@@ -529,6 +529,22 @@ pub extern "C" fn doom_main() {
         // -statdump
         if M_CheckParmWithArgs(c"-statdump".as_ptr().cast_mut(), 1) > 0 { println!("External statistics registered."); }
 
+        // OPTIONS lump (F3-C C1): the mbf21 map-author option rows, the
+        // dsda position -- once at boot, after the WAD directory is
+        // complete and before any session starts (`dsda_ParseOptionsLump`,
+        // d_main.c:2093, the "G_ReloadDefaults: Checking OPTIONS." slot).
+        // The parse writes only the MBF21 session store (compat::options),
+        // which nothing reads before an MBF21 recording -- a WAD without
+        // the lump (every golden fixture) leaves the seed row untouched.
+        let options_lump = W_CheckNumForName(c"OPTIONS".as_ptr());
+        if options_lump >= 0
+        {
+            let len = crate::doom::w_wad::W_LumpLength(options_lump as u32).max(0) as usize;
+            let lump = W_CacheLumpName(c"OPTIONS".as_ptr(), PU_STATIC) as *const u8;
+            let scan = crate::doom::compat::options::parse_options_lump(std::slice::from_raw_parts(lump, len));
+            println!("Detected OPTIONS lump: {} option(s) applied, {} line(s) skipped.", scan.applied, scan.skipped);
+        }
+
         // -record
         let p = M_CheckParmWithArgs(c"-record".as_ptr().cast_mut(), 1);
         if p > 0 {

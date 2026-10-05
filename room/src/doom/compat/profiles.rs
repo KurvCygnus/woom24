@@ -123,5 +123,57 @@ pub fn profile(c: Complevel) -> &'static [Feature]
                 Feature::MbfEngineFixes,
                 Feature::MbfDoorStuck,
             ],
+        Complevel::Mbf21 =>
+            &[
+                //* Interim arm (F3-C C1): the Mbf row copied verbatim -- the
+                //* M4-T1 interim-arm precedent. MBF21 is "full boom & mbf
+                //* spec, plus the following" (`mbf21/docs/spec.md:3`), so
+                //* every MBF capability is live at 21 from the start; the
+                //* tier's own additions (`Mbf21*` capabilities: sector/line
+                //* features, thing/weapon extensions, codepointers, comp
+                //* rules) land in F3-C's C2/C3 dispatches and extend this
+                //* arm. The comp-vector gate-C queries read the SAME
+                //* `MbfDemoState` latch the MBF codec latches -- the 221
+                //* codec translates the wire bytes into MBF's comp[32]
+                //* index space at codec time (compat::demo), so no query
+                //* is tier-dispatched for the format itself.
+                Feature::LimitRemoval,
+                Feature::BoomRng,
+                Feature::BoomSectorCheck,
+                Feature::BoomBlockmapSkip,
+                Feature::BoomSkyHit,
+                Feature::BoomPassUse,
+                Feature::BoomSlideRound,
+                Feature::BoomTrueTwoSided,
+                Feature::BoomHeightInits,
+                Feature::BoomVileGhostFix,
+                Feature::BoomPainSkulls,
+                Feature::BoomSkullWall,
+                Feature::BoomDoorLight,
+                Feature::BoomGodMode,
+                Feature::BoomFloorClamp,
+                Feature::BoomDoorStuck,
+                Feature::BoomStairs,
+                Feature::BoomStairCrush,
+                Feature::BoomZeroTags,
+                Feature::BoomSectorActive,
+                Feature::BoomCheckAmmoNoSwitch,
+                Feature::BoomFastParms,
+                Feature::BoomFinale,
+                //* The friction engine rides the Boom row at MBF21 too
+                //* (boom ships it at 2.02; the forced `variable_friction = 1`
+                //* at 21, `dsda options.c:415-417`, keeps the demo's
+                //* runtime gate on).
+                Feature::BoomFriction,
+                Feature::GeneralizedSpecials,
+                Feature::MbfRngClasses,
+                Feature::MbfCompVector,
+                Feature::MbfDogs,
+                Feature::MbfDogJump,
+                Feature::MbfAiOptions,
+                Feature::MbfFriends,
+                Feature::MbfEngineFixes,
+                Feature::MbfDoorStuck,
+            ],
     }
 }

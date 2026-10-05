@@ -163,7 +163,7 @@ mod tests
     #[test]
     fn capability_profile_matrix_is_complete()
     {
-        let tiers = [Complevel::Vanilla, Complevel::Boom, Complevel::Mbf];
+        let tiers = [Complevel::Vanilla, Complevel::Boom, Complevel::Mbf, Complevel::Mbf21];
         for tier in tiers
         {
             let row = profile(tier);
@@ -215,6 +215,48 @@ mod tests
         //* the rows are distinct statics again).
         assert_eq!(
             profile(Complevel::Mbf),
+            &[
+                Feature::LimitRemoval,
+                Feature::BoomRng,
+                Feature::BoomSectorCheck,
+                Feature::BoomBlockmapSkip,
+                Feature::BoomSkyHit,
+                Feature::BoomPassUse,
+                Feature::BoomSlideRound,
+                Feature::BoomTrueTwoSided,
+                Feature::BoomHeightInits,
+                Feature::BoomVileGhostFix,
+                Feature::BoomPainSkulls,
+                Feature::BoomSkullWall,
+                Feature::BoomDoorLight,
+                Feature::BoomGodMode,
+                Feature::BoomFloorClamp,
+                Feature::BoomDoorStuck,
+                Feature::BoomStairs,
+                Feature::BoomStairCrush,
+                Feature::BoomZeroTags,
+                Feature::BoomSectorActive,
+                Feature::BoomCheckAmmoNoSwitch,
+                Feature::BoomFastParms,
+                Feature::BoomFinale,
+                Feature::BoomFriction,
+                Feature::GeneralizedSpecials,
+                Feature::MbfRngClasses,
+                Feature::MbfCompVector,
+                Feature::MbfDogs,
+                Feature::MbfDogJump,
+                Feature::MbfAiOptions,
+                Feature::MbfFriends,
+                Feature::MbfEngineFixes,
+                Feature::MbfDoorStuck,
+            ] as &[Feature]
+        );
+        //* Mbf21's arm (F3-C C1): "full boom & mbf spec, plus the
+        //* following" (`mbf21/docs/spec.md:3`) -- the Mbf row copied
+        //* verbatim at C1; the tier's own `Mbf21*` capabilities land in
+        //* the C2/C3 dispatches and extend this row.
+        assert_eq!(
+            profile(Complevel::Mbf21),
             &[
                 Feature::LimitRemoval,
                 Feature::BoomRng,

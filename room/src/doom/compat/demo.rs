@@ -1,19 +1,21 @@
 //! The demo format layer (F2-M1 detection policy + F2-M3 Boom codec +
-//! F2-M4 MBF codec): the playback detection policy and the Boom 2.02 /
-//! MBF 2.03 header codecs.
+//! F2-M4 MBF codec + F3-C MBF21 codec): the playback detection policy and
+//! the Boom 2.02 / MBF 2.03 / MBF21 221 header codecs.
 //!
 //! [`detect_outcome`] decides how a demo buffer parses, in strict
 //! priority order: explicit selection (`-complevel`) >
 //! header version byte (109 vanilla, 111 longtics, 200-202 Boom,
-//! 203+`M`-signature MBF) > block-structure heuristic probe. The module
-//! is pure data + pure decisions -- no engine simulation state, no WAD
-//! access, no message formatting: the caller (`g_game/demo.rs`)
-//! reproduces its own exact messages from the [`DetectOutcome`] payload.
-//! [`init_from_argv`] latches the policy from the process command line
-//! once at boot (`d_main`'s bind-variables-adjacent pass, strictly
-//! before any playback detection); until that pass runs, the accessors
-//! answer the inert defaults. The Boom-format state (bug-compat byte,
-//! options block) and the MBF-format state (v203 options extension) are
+//! 203+`M`-signature MBF, 221 MBF21) > block-structure heuristic probe.
+//! The module is pure data + pure decisions -- no engine simulation
+//! state, no WAD access, no message formatting: the caller
+//! (`g_game/demo.rs`) reproduces its own exact messages from the
+//! [`DetectOutcome`] payload. [`init_from_argv`] latches the policy from
+//! the process command line once at boot (`d_main`'s
+//! bind-variables-adjacent pass, strictly before any playback
+//! detection); until that pass runs, the accessors answer the inert
+//! defaults. The Boom-format state (bug-compat byte, options block), the
+//! MBF-format state (v203 options extension) and the MBF21 state (the
+//! translated comp/knob latch -- the SAME `MbfDemoState` store) are
 //! demo-load-scoped like `longtics`: written at demo load, cleared at
 //! playback end.
 
@@ -43,6 +45,18 @@ pub enum DemoFormat
     /// (LxDoom) and other 203 buffers keep the pre-M4 Unknown-warn
     /// continuation.
     Mbf,
+    /// MBF21-format (F3-C, complevel 21): the 90-byte header (version
+    /// byte 221 + the same 6-byte MBF signature, UNVERIFIED on read --
+    /// the compatibility byte is DROPPED) with the 46-byte options
+    /// block (the 21-byte prefix + the comp-list count byte + the
+    /// 25 comp bytes translated into MBF's comp[32] index space), then
+    /// the continuous **5-byte-per-tic** longtics stream: `longtics = 1`
+    /// is forced at both write (`dsda g_game.c:3386`) and read
+    /// (`:3808-3809`); the tic body is the longtics shape
+    /// (`G_ReadOneTick`, dsda g_game.c:3128-3136) and carries NO button
+    /// extensions (the dsda EXcmd surface is dsda's own demo format,
+    /// disabled for classic playback, `dsda g_game.c:3606`).
+    Mbf21,
 }
 
 const DEMOMARKER: u8 = 0x80;
@@ -247,10 +261,12 @@ pub(crate) fn latch_boom_demo_state(bug_compat: bool, options: BoomOptions)
 }
 
 /// Clear the demo-load-scoped Boom state (playback end). Also the shared
-/// playback-end extension point for the MBF latch (F2-M4): the caller
-/// (`g_game/demo.rs` `check_demo_status`) clears every demo-scoped
-/// format state here, so a Boom demo played after an MBF demo can never
-/// inherit MBF knobs (report R2).
+/// playback-end extension point for the MBF and MBF21 latches (F2-M4 /
+/// F3-C): the caller (`g_game/demo.rs` `check_demo_status`) clears every
+/// demo-scoped format state here, so a Boom demo played after an MBF or
+/// MBF21 demo can never inherit its knobs (report R2) -- the MBF21
+/// codec latches the SAME `MBF_DEMO_STATE` store, so this one clear
+/// covers all three formats.
 pub(crate) fn clear_boom_demo_state()
 {
     unsafe
@@ -528,6 +544,266 @@ pub(crate) fn latch_mbf_demo_state(state: MbfDemoState)
     unsafe { MBF_DEMO_STATE = Some(state); }
 }
 
+//* --- MBF21 221 header codec (F3-C C1) ------------------------------------
+//* Byte-exact layout per `G_BeginRecording` / `G_DoPlayDemo`'s
+//* new-versions branch (`reference/dsda-doom/prboom2/src/g_game.c:3384-3424`
+//* write, `:3807-3870` read; `mbf21/docs/developer_spec.md:516-578`):
+//* 1 version byte (221) + the 6-byte MBF signature (written, SKIPPED
+//* unverified on read, `dsda g_game.c:3608`) + 5 gameplay bytes -- the
+//* Boom/MBF compatibility byte is DROPPED ("has no meaning in mbf+",
+//* `dsda g_game.c:3402-3405`) -- + the 46-byte options block
+//* (`MBF21_GAME_OPTION_SIZE = 21 + MBF21_COMP_TOTAL`, `dsda
+//* options.c:365`) + 4 playeringame bytes + 28 pad (`FUTURE_MAXPLAYERS`
+//* 32 minus g_maxplayers 4, `dsda g_game.c:3423-3424`,
+//* `doomdef.h:139`) = 90 bytes, then ONE continuous 5-byte-per-tic
+//* longtics stream ending in a single `0x80`. The comp wire bytes are
+//* NOT MBF's comp[32] order: the 25-byte list rides
+//* [`MBF21_COMP_TRANSLATION`] into MBF's comp[32] index space, so every
+//* gate-C query (`mbf_comp(i)`) reads one index space at both tiers.
+
+/// The version byte an MBF21 recording writes (demo version 221,
+/// `mbf21/docs/developer_spec.md:516-517`; dsda `G_BeginRecording`,
+/// g_game.c:3387-3388).
+pub const MBF21_VERSION: u8 = 221;
+
+/// The signature bytes after the version byte -- MBF's own
+/// (`G_BeginRecording`, dsda g_game.c:3390-3396). Skipped, never
+/// verified on read (`:3608` advances 6 bytes blindly).
+pub const MBF21_SIGNATURE: [u8; 6] = [0x1d, b'M', b'B', b'F', 0xe6, 0x00];
+
+/// `MBF21_COMP_TOTAL` (`dsda options.c:320`): the comp-list length the
+/// count byte carries and the writer writes.
+pub const MBF21_COMP_TOTAL: usize = 25;
+
+/// `MBF21_GAME_OPTION_SIZE` = 21 + [`MBF21_COMP_TOTAL`] (`dsda
+/// options.c:365`): the 21-byte gameplay prefix + the count byte + the
+/// 25 comp bytes.
+pub const MBF21_GAME_OPTION_SIZE: usize = 21 + MBF21_COMP_TOTAL;
+
+/// The MBF21-format header length: 1 version byte + 6 signature + 5
+/// gameplay + [`MBF21_GAME_OPTION_SIZE`] + 4 playeringame + 28 pad
+/// (dsda g_game.c:3384-3424 write / :3807-3870 read).
+pub const MBF21_HEADER_LEN: usize = 12 + MBF21_GAME_OPTION_SIZE + BOOM_PLAYERS_TOTAL;
+
+/// The comp wire-byte -> MBF comp[32] index translation
+/// (`mbf21_comp_translation`, `dsda options.c:335-363`). The wire order
+/// is NOT the enum order: wire[19]/[20] are comp_respawn(20)/
+/// comp_soul(23), and comp_moveblock(19)/comp_sound(21)/comp_666(22)/
+/// comp_maskedanim(24)/comp_ouchface(25)/comp_maxhealth(26)/
+/// comp_translucency(27) have NO wire byte at all -- they are
+/// deoptionalized at 21 (forced 0, `dsda g_game.c:2716-2726`), which a
+/// fresh zeroed comp array reproduces by construction. Public: the
+/// recording writer walks the same table in reverse.
+pub const MBF21_COMP_TRANSLATION: [usize; MBF21_COMP_TOTAL] =
+[
+    0, // comp_telefrag
+    1, // comp_dropoff
+    2, // comp_vile
+    3, // comp_pain
+    4, // comp_skull
+    5, // comp_blazing
+    6, // comp_doorlight
+    7, // comp_model
+    8, // comp_god
+    9, // comp_falloff
+    10, // comp_floors
+    11, // comp_skymap
+    12, // comp_pursuit
+    13, // comp_doorstuck
+    14, // comp_staylift
+    15, // comp_zombie
+    16, // comp_stairs
+    17, // comp_infcheat
+    18, // comp_zerotags
+    20, // comp_respawn
+    23, // comp_soul
+    28, // comp_ledgeblock
+    29, // comp_friendlyspawn
+    30, // comp_voodooscroller
+    31, // comp_reservedlineflag
+];
+
+/// Why a [`parse_mbf21_header`] call declined to produce a header.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Mbf21HeaderError
+{
+    /// The buffer is shorter than [`MBF21_HEADER_LEN`] -- the caller
+    /// raises its truncated-header `I_Error` (the Boom/MBF codec
+    /// `None` shape, typed so the count gate stays distinguishable).
+    Truncated,
+    /// The options block's comp-list count byte exceeds
+    /// [`MBF21_COMP_TOTAL`] -- the reference aborts unconditionally
+    /// (`I_Error("Encountered unknown mbf21 compatibility options!")`,
+    /// `dsda options.c:448-452`, `mbf21/docs/developer_spec.md:528`):
+    /// the count byte is forward-compat armor, never a guess prompt.
+    UnknownCompOptions,
+}
+
+/// The decoded MBF21-format demo header: the 90-byte fixed prefix of a
+/// 221 demo. Field order is pinned by the writer (`G_BeginRecording`,
+/// dsda g_game.c:3384-3424); [`parse_mbf21_header`] is the reader half.
+/// The gameplay fields sit one byte EARLIER than Boom/MBF (the
+/// compatibility byte is dropped at 221).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Mbf21Header
+{
+    /// The version byte (221 for a detected MBF21 demo; a forced parse
+    /// reads the bytes it is given -- routing is detection's job).
+    pub version: u8,
+    /// Gameskill the demo starts on (offset 7).
+    pub skill: u8,
+    /// Episode the demo starts on.
+    pub episode: u8,
+    /// Map the demo starts on.
+    pub map: u8,
+    /// Deathmatch latch carried in the demo.
+    pub deathmatch: u8,
+    /// Viewing player.
+    pub consoleplayer: u8,
+    /// The decoded prefix options latched Boom-side ([`boom_options`]):
+    /// the 221-wire flags plus the reference's forced values --
+    /// `variable_friction = 1`, `allow_pushers = 1`,
+    /// `demo_insurance = 0` ("not configurable in mbf21", `dsda
+    /// options.c:415-417`). `rngseed` feeds the Boom RNG exactly as at
+    /// Boom/MBF.
+    pub options: BoomOptions,
+    /// The demo-carried MBF configuration: the AI knobs + distfriend
+    /// from the 21-byte prefix and the comp[32] vector translated from
+    /// the 25-byte wire list (the SAME store shape the MBF codec
+    /// latches, so the gate-C queries are format-blind).
+    pub extension: MbfDemoState,
+    /// The four playeringame slots (offsets 58..62).
+    pub playeringame: [u8; 4],
+    /// Total bytes the header occupies ([`MBF21_HEADER_LEN`], 90): the
+    /// caller advances its cursor by this many bytes to reach the
+    /// always-5-byte tic stream (the version byte is already consumed
+    /// there).
+    pub header_len: usize,
+}
+
+/// Parse the MBF21-format demo header from the front of `demo` (the
+/// reader half of `G_DoPlayDemo`'s 221 route, dsda g_game.c:3807-3870,
+/// with `dsda_ReadOptions21`, `dsda options.c:413-466`). The version
+/// byte is read but not validated -- routing is detection's
+/// ([`detect_outcome`]) job. The 6-byte signature is skipped, NOT
+/// verified (`dsda g_game.c:3608`; 221 is exclusively MBF21's byte, so
+/// unlike the 203 route no signature look exists in the reference).
+///
+/// Reader semantics reproduced byte-for-byte (`dsda_ReadOptions21`):
+///
+/// * the forced values `variable_friction = 1`, `allow_pushers = 1`,
+///   `demo_insurance = 0` before anything else (`options.c:415-417`);
+/// * the count byte (block offset 20) gates the comp list: `count >
+///   [`MBF21_COMP_TOTAL`]` declines with
+///   [`Mbf21HeaderError::UnknownCompOptions`] -- the caller raises the
+///   reference's `I_Error` (`options.c:448-452`);
+/// * the 25 comp bytes translate through [`MBF21_COMP_TRANSLATION`]
+///   into a fresh zeroed comp[32] (the deoptionalized flags not on the
+///   wire stay 0, `dsda g_game.c:2716-2726`);
+/// * the old-demo backfills: `count < 24` forces comp_voodooscroller 1
+///   and `count < 25` forces comp_reservedlineflag 0
+///   (`options.c:457-464`).
+///
+/// Returns [`Mbf21HeaderError::Truncated`] when `demo` is shorter than
+/// the 90-byte header -- input-reachable code reports, never panics.
+pub fn parse_mbf21_header(demo: &[u8]) -> Result<Mbf21Header, Mbf21HeaderError>
+{
+    if demo.len() < MBF21_HEADER_LEN
+    {
+        return Err(Mbf21HeaderError::Truncated);
+    }
+    let players_at = MBF21_HEADER_LEN - BOOM_PLAYERS_TOTAL;
+    let (options, extension) = parse_mbf21_options(&demo[12..12 + MBF21_GAME_OPTION_SIZE])?;
+    Ok(Mbf21Header
+    {
+        version: demo[0],
+        skill: demo[7],
+        episode: demo[8],
+        map: demo[9],
+        deathmatch: demo[10],
+        consoleplayer: demo[11],
+        options,
+        extension,
+        playeringame: [
+            demo[players_at],
+            demo[players_at + 1],
+            demo[players_at + 2],
+            demo[players_at + 3]
+        ],
+        header_len: MBF21_HEADER_LEN,
+    })
+}
+
+/// Decode the 46-byte MBF21 options block (demo offsets 12..58): the
+/// `dsda_ReadOptions21` byte order (`dsda options.c:413-466`), every
+/// offset mirrored against the writer `dsda_WriteOptions21`
+/// (`:371-411`). `block` is exactly [`MBF21_GAME_OPTION_SIZE`] bytes
+/// (the caller slices it). The prefix flags are [0]
+/// monsters_remember, [1] weapon_recoil, [2] player_bobbing, [3]
+/// respawnparm, [4] fastparm, [5] nomonsters, [6..10] rngseed
+/// big-endian, [10] monster_infighting, [11] dogs, [12..14] distfriend
+/// big-endian, [14] monster_backing, [15] monster_avoid_hazards, [16]
+/// monster_friction, [17] help_friends, [18] dog_jumping, [19]
+/// monkeys; [20] is the comp-list count byte and [21..46] the
+/// translated comp bytes.
+fn parse_mbf21_options(block: &[u8]) -> Result<(BoomOptions, MbfDemoState), Mbf21HeaderError>
+{
+    // Not configurable in mbf21 (dsda options.c:415-417).
+    let options = BoomOptions
+    {
+        monsters_remember: block[0],
+        weapon_recoil: block[1],
+        player_bobbing: block[2],
+        respawnparm: block[3],
+        fastparm: block[4],
+        nomonsters: block[5],
+        rngseed: u32::from_be_bytes([block[6], block[7], block[8], block[9]]),
+        variable_friction: 1,
+        allow_pushers: 1,
+        demo_insurance: 0,
+    };
+    let count = block[20] as usize;
+    if count > MBF21_COMP_TOTAL
+    {
+        return Err(Mbf21HeaderError::UnknownCompOptions);
+    }
+    let mut comp = [0u8; 32];
+    for (i, slot) in MBF21_COMP_TRANSLATION.iter().enumerate().take(count)
+    {
+        comp[*slot] = block[21 + i];
+    }
+    // Old-demo backfills (dsda options.c:457-464): a v1.0-1.2-era demo
+    // predates the voodooscroller fix (its behavior WAS the bug), a
+    // v1.3-era demo predates the reserved-line flag.
+    if count < 24
+    {
+        comp[MBF21_COMP_TRANSLATION[23]] = 1;
+    }
+    if count < 25
+    {
+        comp[MBF21_COMP_TRANSLATION[24]] = 0;
+    }
+    Ok((
+        options,
+        MbfDemoState
+        {
+            knobs: MbfKnobs
+            {
+                monster_infighting: block[10],
+                dogs: block[11],
+                distfriend: u16::from_be_bytes([block[12], block[13]]),
+                monster_backing: block[14],
+                monster_avoid_hazards: block[15],
+                monster_friction: block[16],
+                help_friends: block[17],
+                dog_jumping: block[18],
+                monkeys: block[19],
+            },
+            comp,
+        }
+    ))
+}
+
 /// The explicit demo-format selection latched from `-complevel` by
 /// [`init_from_argv`] (the only writer, at boot). `None` = no explicit
 /// selection.
@@ -546,10 +822,10 @@ pub fn explicit_format() -> Option<DemoFormat> { unsafe { EXPLICIT } }
 pub fn strict_demo() -> bool { unsafe { STRICT } }
 
 /// Parse one `-complevel` value: case-insensitive `vanilla` / `longtics`
-/// / `boom` / `mbf` (the same `strcasecmp` contract the parm-name scan
-/// uses). `None` is an unrecognized value -- [`init_from_argv`] raises
-/// it as the `I_Error`; the parse stays a pure, testable decision
-/// because the abort itself exits the process.
+/// / `boom` / `mbf` / `mbf21` (the same `strcasecmp` contract the
+/// parm-name scan uses). `None` is an unrecognized value --
+/// [`init_from_argv`] raises it as the `I_Error`; the parse stays a
+/// pure, testable decision because the abort itself exits the process.
 fn parse_complevel_value(value: *const c_char) -> Option<DemoFormat>
 {
     if crate::doom::crt::strcasecmp(value, c"vanilla".as_ptr()) == 0
@@ -568,17 +844,22 @@ fn parse_complevel_value(value: *const c_char) -> Option<DemoFormat>
     {
         return Some(DemoFormat::Mbf);
     }
+    if crate::doom::crt::strcasecmp(value, c"mbf21".as_ptr()) == 0
+    {
+        return Some(DemoFormat::Mbf21);
+    }
     None
 }
 
 /// Read the compat entry points from the process command line, once:
 ///
-/// * `-complevel vanilla|longtics|boom|mbf` (case-insensitive) latches
-///   the explicit demo-format override. The selection means BOTH the
-///   codec and the tier: `boom` forces the Boom codec + the
+/// * `-complevel vanilla|longtics|boom|mbf|mbf21` (case-insensitive)
+///   latches the explicit demo-format override. The selection means
+///   BOTH the codec and the tier: `boom` forces the Boom codec + the
 ///   `Complevel::Boom` tier at demo load, `mbf` the MBF codec + the
-///   `Complevel::Mbf` tier (the g_game caller writes the tier), even on
-///   a foreign-header buffer (dsda's forced-level shape).
+///   `Complevel::Mbf` tier, `mbf21` the MBF21 codec + the
+///   `Complevel::Mbf21` tier (the g_game caller writes the tier), even
+///   on a foreign-header buffer (dsda's forced-level shape).
 /// * `-strict-demo` latches the strict flag.
 ///
 /// An unrecognized `-complevel` value aborts through `I_Error`, listing
@@ -609,7 +890,7 @@ pub fn init_from_argv()
                 None =>
                 {
                     let shown = CStr::from_ptr(value).to_string_lossy();
-                    crate::i_error!("Unknown -complevel value \"{}\". Supported values: vanilla, longtics, boom, mbf.", shown);
+                    crate::i_error!("Unknown -complevel value \"{}\". Supported values: vanilla, longtics, boom, mbf, mbf21.", shown);
                 }
             }
         }
@@ -719,6 +1000,20 @@ pub fn detect_outcome(demo: &[u8], demoversion: c_int, policy: DetectionPolicy, 
     {
         return DetectOutcome::Format(DemoFormat::Mbf);
     }
+    //* MBF21-format route (F3-C C1; dsda g_game.c:3807-3810): demover
+    //* 221 routes UNCONDITIONALLY -- 221 is exclusively MBF21's byte and
+    //* the reference performs no signature look here (unlike its own
+    //* 203 case at :3772-3785). The slot sits AFTER the 203 route and
+    //* BEFORE the strict/probe continuation: a 221 body is a 5-byte-tic
+    //* stream, so a fall-through to the probe would self-resolve it as
+    //* Longtics and play with a vanilla 13-byte-header parse -- exactly
+    //* the misroute the header gate exists to prevent (spec §1.1).
+    //* dsda's unknown-format bound check admits 221 explicitly
+    //* (`demover == 221`, `:3636-3643`); 215-220 and 222+ stay fatal.
+    if demoversion == MBF21_VERSION as c_int
+    {
+        return DetectOutcome::Format(DemoFormat::Mbf21);
+    }
     if policy.strict { return DetectOutcome::Unknown { demoversion }; }
     match probe_longtics(demo)
     {
@@ -744,9 +1039,9 @@ mod tests
     use super::{
         boom_bug_compat, boom_options, clear_boom_demo_state, detect_outcome, explicit_format,
         init_from_argv, latch_boom_demo_state, latch_mbf_demo_state, mbf_comp, mbf_demo_state,
-        mbf_knobs, parse_boom_header, parse_complevel_value, parse_mbf_header, probe_longtics,
-        strict_demo, BoomOptions, DetectOutcome, DetectionPolicy, DemoFormat, MbfDemoState,
-        MbfKnobs, EXPLICIT, STRICT,
+        mbf_knobs, parse_boom_header, parse_complevel_value, parse_mbf21_header, parse_mbf_header,
+        probe_longtics, strict_demo, BoomOptions, DetectOutcome, DetectionPolicy, DemoFormat,
+        Mbf21HeaderError, MbfDemoState, MbfKnobs, EXPLICIT, STRICT,
     };
 
     fn vanilla_header_demo() -> Vec<u8>
@@ -1220,6 +1515,275 @@ mod tests
         assert!(!telefrag_bosses());
     }
 
+    //* --- MBF21 codec + detection (F3-C C1). The byte-exact format is
+    //* the F3-C spec §1 (cites: dsda g_game.c:3384-3424 write,
+    //* :3807-3870 read, dsda options.c:371-466 codec); the detection
+    //* slot sits between the 203 route and the strict/probe
+    //* continuation. The tests above pin 109 / 111 / 200-202 / 203
+    //* detection -- those routes are evaluated BEFORE the 221 look and
+    //* must never move.
+
+    /// Builds a synthetic MBF21-format demo: `version` byte, the 6-byte
+    /// MBF signature, fixed gameplay fields at offsets 7..12 (one byte
+    /// earlier than Boom/MBF -- the compatibility byte is dropped), a
+    /// 46-byte options block with distinctive prefix values, `count` at
+    /// block offset 20 and `comp_wire` as the 25 translated comp bytes,
+    /// the playeringame block + 28-byte pad, two neutral 5-byte
+    /// (longtics) tics and the end marker. Construction follows the
+    /// dsda writer layout (`G_BeginRecording` dsda g_game.c:3384-3424 +
+    /// `dsda_WriteOptions21` options.c:371-411) so the reader-under-test
+    /// sees writer-shaped bytes.
+    fn mbf21_header_demo(version: u8, count: u8, comp_wire: &[u8]) -> Vec<u8>
+    {
+        let mut v = vec![version];
+        v.extend([0x1d, b'M', b'B', b'F', 0xe6, 0x00]);
+        v.extend([3u8, 2, 7, 1, 2]); // skill, episode, map, deathmatch, consoleplayer
+        let mut block = [0u8; 46];
+        block[0] = 1; // monsters_remember
+        block[1] = 0; // weapon_recoil
+        block[2] = 1; // player_bobbing
+        block[3] = 0; // respawnparm
+        block[4] = 1; // fastparm
+        block[5] = 0; // nomonsters
+        block[6..10].copy_from_slice(&0xDEAD_BEEFu32.to_be_bytes()); // rngseed, big-endian
+        block[10] = 1; // monster_infighting
+        block[11] = 2; // dogs
+        block[12..14].copy_from_slice(&0x0080u16.to_be_bytes()); // distfriend, big-endian
+        block[14] = 1; // monster_backing
+        block[15] = 1; // monster_avoid_hazards
+        block[16] = 0; // monster_friction
+        block[17] = 1; // help_friends
+        block[18] = 1; // dog_jumping
+        block[19] = 1; // monkeys
+        block[20] = count; // the comp-list count byte
+        block[21..46].copy_from_slice(comp_wire);
+        v.extend(block);
+        v.extend([1u8, 0, 0, 0]); // playeringame
+        v.extend(std::iter::repeat_n(0u8, 28)); // FUTURE_MAXPLAYERS pad
+        v.extend(std::iter::repeat_n(1u8, 10)); // 2 neutral 5-byte tics
+        v.push(0x80); // DEMOMARKER
+        v
+    }
+
+    /// A 221 header detects MBF21 under the default policy,
+    /// unconditionally: 221 is exclusively MBF21's byte and the
+    /// reference performs no signature look at this route (dsda
+    /// g_game.c:3807-3810) -- the fixture deliberately carries a
+    /// corrupted signature byte 2 to pin the no-look shape.
+    #[test]
+    fn mbf21_header_221_detects_mbf21()
+    {
+        let mut demo = mbf21_header_demo(221, 25, &[0u8; 25]);
+        demo[2] = 0x00; // corrupted signature: the route must not care
+        let outcome = detect_outcome(&demo, 221, default_policy(), 109);
+        assert_eq!(outcome, DetectOutcome::Format(DemoFormat::Mbf21));
+    }
+
+    /// The 221 slot beats BOTH the strict continuation and the
+    /// structural probe: a 221 body is a 5-byte-tic stream that the
+    /// probe would self-resolve as Longtics, and `-strict-demo` must
+    /// never see it (dsda admits 221 in its unknown-format bound check,
+    /// g_game.c:3636-3643).
+    #[test]
+    fn mbf21_header_221_beats_strict_and_probe()
+    {
+        let demo = mbf21_header_demo(221, 25, &[0u8; 25]);
+        let strict = DetectionPolicy { explicit: None, strict: true };
+        let outcome = detect_outcome(&demo, 221, strict, 109);
+        assert_eq!(outcome, DetectOutcome::Format(DemoFormat::Mbf21));
+        // The mirror: with a body that walks under 5-byte tics, the
+        // non-strict probe path is equally unreachable.
+        let outcome = detect_outcome(&demo, 221, default_policy(), 109);
+        assert_eq!(outcome, DetectOutcome::Format(DemoFormat::Mbf21));
+    }
+
+    /// The routes evaluated BEFORE the 221 look are unchanged by the
+    /// insertion: a 203 + `M` header still routes MBF (version gates
+    /// first), a 202 header with an `M` signature byte still routes
+    /// Boom, and 215/220 (prboom-era, out of scope) still fall through
+    /// to the heuristic -- exactly the pre-C1 policy order.
+    #[test]
+    fn detection_order_unchanged_around_the_221_slot()
+    {
+        let mbf = mbf_header_demo(203, b'M', 0);
+        let outcome = detect_outcome(&mbf, 203, default_policy(), 109);
+        assert_eq!(outcome, DetectOutcome::Format(DemoFormat::Mbf));
+        let mut boom = boom_header_demo(202, 0);
+        boom[2] = b'M';
+        let outcome = detect_outcome(&boom, 202, default_policy(), 109);
+        assert_eq!(outcome, DetectOutcome::Format(DemoFormat::Boom));
+        for version in [215u8, 220]
+        {
+            let mut demo = longtics_header_demo();
+            demo[0] = version;
+            let outcome = detect_outcome(&demo, version as c_int, default_policy(), 109);
+            assert_eq!(outcome, DetectOutcome::Format(DemoFormat::Longtics), "version {version}");
+        }
+    }
+
+    /// The codec decodes every MBF21 header field: the gameplay bytes at
+    /// offsets 7..12, the 21-byte prefix (with the forced
+    /// friction/pushers/insurance values), the knobs at block
+    /// [10..20], the big-endian rngseed/distfriend, and the 25 comp
+    /// wire bytes translated into MBF's comp[32] index space -- the
+    /// deoptionalized flags (comp_moveblock 19, comp_sound 21,
+    /// comp_666 22, comp_maskedanim 24, comp_ouchface 25,
+    /// comp_maxhealth 26, comp_translucency 27) have NO wire byte and
+    /// stay 0 (`dsda g_game.c:2716-2726`).
+    #[test]
+    fn parse_mbf21_header_decodes_all_fields()
+    {
+        let wire: Vec<u8> = (0..25u32).map(|i| (i % 3 + 1) as u8).collect();
+        let demo = mbf21_header_demo(221, 25, &wire);
+        let h = parse_mbf21_header(&demo).expect("a full 221 demo parses");
+        assert_eq!(h.version, 221);
+        assert_eq!(h.skill, 3);
+        assert_eq!(h.episode, 2);
+        assert_eq!(h.map, 7);
+        assert_eq!(h.deathmatch, 1);
+        assert_eq!(h.consoleplayer, 2);
+        assert_eq!(h.options.monsters_remember, 1);
+        assert_eq!(h.options.weapon_recoil, 0);
+        assert_eq!(h.options.player_bobbing, 1);
+        assert_eq!(h.options.respawnparm, 0);
+        assert_eq!(h.options.fastparm, 1);
+        assert_eq!(h.options.nomonsters, 0);
+        assert_eq!(h.options.rngseed, 0xDEAD_BEEF);
+        // The forced values (dsda options.c:415-417) -- there are no
+        // wire bytes for them at 221.
+        assert_eq!(h.options.variable_friction, 1);
+        assert_eq!(h.options.allow_pushers, 1);
+        assert_eq!(h.options.demo_insurance, 0);
+        assert_eq!(h.extension.knobs.monster_infighting, 1);
+        assert_eq!(h.extension.knobs.dogs, 2);
+        assert_eq!(h.extension.knobs.distfriend, 0x0080);
+        assert_eq!(h.extension.knobs.monster_backing, 1);
+        assert_eq!(h.extension.knobs.monster_avoid_hazards, 1);
+        assert_eq!(h.extension.knobs.monster_friction, 0);
+        assert_eq!(h.extension.knobs.help_friends, 1);
+        assert_eq!(h.extension.knobs.dog_jumping, 1);
+        assert_eq!(h.extension.knobs.monkeys, 1);
+        // The translation: every wire byte lands at its comp[32] slot
+        // (`mbf21_comp_translation`, dsda options.c:335-363); the
+        // deoptionalized indexes stay 0.
+        const TRANSLATION: [usize; 25] =
+            [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 20, 23, 28, 29, 30, 31];
+        for (wire_i, comp_i) in TRANSLATION.iter().enumerate()
+        {
+            assert_eq!(h.extension.comp[*comp_i], wire[wire_i], "wire[{wire_i}] -> comp[{comp_i}]");
+        }
+        for off_wire in [19usize, 21, 22, 24, 25, 26, 27]
+        {
+            assert_eq!(
+                h.extension.comp[off_wire], 0,
+                "comp[{off_wire}] is deoptionalized -- no wire byte may reach it"
+            );
+        }
+        assert_eq!(h.playeringame, [1, 0, 0, 0]);
+        assert_eq!(h.header_len, 90);
+    }
+
+    /// The count-byte backfills (`dsda options.c:457-464`,
+    /// `mbf21/docs/developer_spec.md:576-578`): a v1.0-1.2-era demo
+    /// (count < 24) predates the voodooscroller fix -- comp_voodooscroller
+    /// forces 1; a v1.3-era demo (count < 25) predates the reserved-line
+    /// flag -- comp_reservedlineflag forces 0. At count 25 both flags
+    /// come from their wire bytes.
+    #[test]
+    fn parse_mbf21_header_backfills_short_comp_lists()
+    {
+        // count 23: voodooscroller = 1 (not on the wire), and the
+        // reservedlineflag wire byte is IGNORED (past the count).
+        let demo = mbf21_header_demo(221, 23, &[1u8; 25]);
+        let h = parse_mbf21_header(&demo).expect("count 23 parses");
+        assert_eq!(h.extension.comp[30], 1, "comp_voodooscroller backfills 1 at count < 24");
+        assert_eq!(h.extension.comp[31], 0, "comp_reservedlineflag backfills 0 at count < 25");
+        // count 24: the wire voodooscroller byte stands, the
+        // reservedlineflag forces 0.
+        let mut wire = [0u8; 25];
+        wire[23] = 1;
+        let demo = mbf21_header_demo(221, 24, &wire);
+        let h = parse_mbf21_header(&demo).expect("count 24 parses");
+        assert_eq!(h.extension.comp[30], 1, "the wire voodooscroller byte stands at count 24");
+        assert_eq!(h.extension.comp[31], 0, "comp_reservedlineflag still backfills 0 at count 24");
+        // count 25: both flags come from the wire.
+        let mut wire = [0u8; 25];
+        wire[23] = 1;
+        wire[24] = 1;
+        let demo = mbf21_header_demo(221, 25, &wire);
+        let h = parse_mbf21_header(&demo).expect("count 25 parses");
+        assert_eq!(h.extension.comp[30], 1);
+        assert_eq!(h.extension.comp[31], 1);
+        // And a count-25 wire 0 keeps both off.
+        let demo = mbf21_header_demo(221, 25, &[0u8; 25]);
+        let h = parse_mbf21_header(&demo).expect("count 25 parses");
+        assert_eq!(h.extension.comp[30], 0);
+        assert_eq!(h.extension.comp[31], 0);
+    }
+
+    /// The count byte is forward-compat armor: `count > 25` declines
+    /// with [`Mbf21HeaderError::UnknownCompOptions`] -- the caller
+    /// raises the reference's unconditional
+    /// `I_Error("Encountered unknown mbf21 compatibility options!")`
+    /// (`dsda options.c:448-452`). A future complevel-21 extension with
+    /// more comp bytes must abort here, not guess.
+    #[test]
+    fn parse_mbf21_header_count_over_25_declines_unknown_options()
+    {
+        let demo = mbf21_header_demo(221, 26, &[0u8; 25]);
+        assert_eq!(parse_mbf21_header(&demo), Err(Mbf21HeaderError::UnknownCompOptions));
+        let demo = mbf21_header_demo(221, 255, &[0u8; 25]);
+        assert_eq!(parse_mbf21_header(&demo), Err(Mbf21HeaderError::UnknownCompOptions));
+    }
+
+    /// A buffer shorter than the 90-byte header -- or empty -- declines
+    /// with [`Mbf21HeaderError::Truncated`]: input-reachable code
+    /// reports, never panics. The caller raises its truncated-header
+    /// `I_Error` on it.
+    #[test]
+    fn parse_mbf21_header_rejects_truncated_buffers()
+    {
+        let full = mbf21_header_demo(221, 25, &[0u8; 25]);
+        assert_eq!(parse_mbf21_header(&full[..89]), Err(Mbf21HeaderError::Truncated));
+        assert_eq!(parse_mbf21_header(&full[..13]), Err(Mbf21HeaderError::Truncated));
+        assert_eq!(parse_mbf21_header(&[]), Err(Mbf21HeaderError::Truncated));
+    }
+
+    /// The 221 options block drives the gate-C queries at the Mbf21
+    /// tier through the SAME `MbfDemoState` latch the MBF codec uses:
+    /// a wire byte at [9] (comp_falloff) reads `mbf_comp(9)`, the knob
+    /// bytes read the knob queries, and the playback-end clear restores
+    /// the inert defaults (the shared lifecycle, no separate mbf21
+    /// static).
+    #[test]
+    fn mbf21_options_block_drives_gate_c_queries()
+    {
+        let mut wire = [0u8; 25];
+        wire[9] = 1; // comp_falloff
+        let demo = mbf21_header_demo(221, 25, &wire);
+        let h = parse_mbf21_header(&demo).expect("a full 221 demo parses");
+        let _g = crate::doom::violations::ENGINE_STATICS_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        set_live_complevel(Complevel::Mbf21);
+        latch_boom_demo_state(false, h.options);
+        latch_mbf_demo_state(h.extension);
+
+        assert!(crate::doom::compat::queries::dogs_allowed(), "block[11] = 2");
+        assert_eq!(crate::doom::compat::queries::friend_distance(), 0x0080);
+        // comp_falloff set restores the vanilla arm: things DON'T fall
+        // off ledges (the query is the MBF arm `!comp[comp_falloff]`,
+        // mbf p_mobj.c:626-640).
+        assert!(!crate::doom::compat::queries::things_fall_off_ledges(), "wire[9] = 1 is comp_falloff on");
+        assert_eq!(boom_options().map(|o| o.variable_friction), Some(1), "the forced friction value latches");
+        assert_eq!(boom_options().map(|o| o.demo_insurance), Some(0), "the forced insurance value latches");
+
+        clear_boom_demo_state();
+        set_live_complevel(Complevel::Vanilla);
+        assert_eq!(mbf_demo_state(), None);
+        assert!(!crate::doom::compat::queries::things_fall_off_ledges(), "outside a demo the gate answers false");
+    }
+
 
     /// An unrecognized header byte (outside the mapped ranges; 213 is
     /// prboom-era, unmapped until F4) falls through to the heuristic: a
@@ -1633,6 +2197,56 @@ mod tests
                     let policy = DetectionPolicy { explicit: explicit_format(), strict: strict_demo() };
                     let outcome = detect_outcome(&vanilla_header_demo(), 109, policy, 109);
                     assert_eq!(outcome, DetectOutcome::Format(DemoFormat::Mbf));
+                }
+            );
+        }
+    }
+
+    /// `mbf21` parses as the explicit MBF21 selection (case-insensitive,
+    /// the same `strcasecmp` contract as the other values; the name is
+    /// dsda's own `-complevel` value, `dsda/settings.c:71-73`).
+    #[test]
+    fn complevel_value_parse_accepts_mbf21()
+    {
+        let value = CString::new("Mbf21").unwrap();
+        assert_eq!(parse_complevel_value(value.as_ptr()), Some(DemoFormat::Mbf21));
+    }
+
+    /// `-complevel mbf21` latches the explicit MBF21 override.
+    #[test]
+    fn init_from_argv_latches_complevel_mbf21()
+    {
+        let _g = crate::doom::violations::ENGINE_STATICS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        unsafe
+        {
+            with_argv(
+                &["woom", "-COMPLEVEL", "mbf21"],
+                | |
+                {
+                    init_from_argv();
+                    assert_eq!(explicit_format(), Some(DemoFormat::Mbf21));
+                }
+            );
+        }
+    }
+
+    /// `-complevel mbf21` forces the MBF21 codec even on a vanilla
+    /// 109-header buffer (dsda's forced-level shape): the explicit
+    /// selection wins over the header byte and over strict mode.
+    #[test]
+    fn argv_complevel_mbf21_forces_mbf21_on_vanilla_header()
+    {
+        let _g = crate::doom::violations::ENGINE_STATICS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        unsafe
+        {
+            with_argv(
+                &["woom", "-complevel", "mbf21"],
+                | |
+                {
+                    init_from_argv();
+                    let policy = DetectionPolicy { explicit: explicit_format(), strict: strict_demo() };
+                    let outcome = detect_outcome(&vanilla_header_demo(), 109, policy, 109);
+                    assert_eq!(outcome, DetectOutcome::Format(DemoFormat::Mbf21));
                 }
             );
         }

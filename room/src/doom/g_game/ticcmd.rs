@@ -37,7 +37,7 @@ use super::consts::{
 };
 use super::state::{
     angleturn, consistancy, consoleplayer, forwardmove, gamestate, lowres_turn, players, sendpause,
-    sendsave, sidemove, testcontrols_mousespeed, SAVEGAMESLOT,
+    sendsave, shorttics, sidemove, testcontrols_mousespeed, SAVEGAMESLOT,
 };
 use super::dtmc::lowres_turn_round;
 
@@ -520,6 +520,21 @@ pub unsafe extern "C" fn build_ticcmd(cmd: *mut TiccmdT, maketic: c_int)
         let (rounded, carry) = lowres_turn_round(cmd.angleturn, LOWRES_TURN_CARRY);
         cmd.angleturn = rounded;
         LOWRES_TURN_CARRY = carry;
+    }
+
+    //* MBF21 (F3-C C1): the record-side shorttics quantization. At a 221
+    //* recording without `-longtics` the arming latches `shorttics`
+    //* (`shorttics = !longtics-parm`, dsda g_game.c:3387) and this site
+    //* rounds the built turn to 8-bit precision INSIDE the always-5-byte
+    //* envelope (`:1093-1106`, the no-carry default shape -- the
+    //* mouse-carrytics config arm is dsda-only and out of scope).
+    //* Playback never reads the flag; the two quantization sites are
+    //* exclusive by construction (the 221 arming clears
+    //* `lowres_turn`) and idempotent if ever combined (an already
+    //* 256-aligned value passes through unchanged).
+    if shorttics != 0
+    {
+        cmd.angleturn = (((i32::from(cmd.angleturn) + 128) >> 8) << 8) as i16;
     }
 }
 

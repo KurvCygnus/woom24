@@ -231,21 +231,21 @@ pub use spawn::{
 pub use ticcmd::build_ticcmd as G_BuildTiccmd;
 pub use ticker::ticker as G_Ticker;
 
-//* path-stability re-export: ALL 58 engine-visible statics keep their
+//* path-stability re-export: ALL 59 engine-visible statics keep their
 //* module-root paths (`crate::doom::g_game::<name>`) -- the 27 path
 //* consumers (report SS2.1), the full-path web-shell reads
 //* (`shells/web/src/lib.rs:127`/`:322`) and every F9 harness import
-//* resolve through this block. 58 = 57 upstream-doomgeneric + MBF's
-//* `basetic` (F2-M4-T2).
+//* resolve through this block. 59 = 57 upstream-doomgeneric + MBF's
+//* `basetic` (F2-M4-T2) + dsda's `shorttics` (F3-C C1).
 pub use state::{
     basetic, bodyque, bodyqueslot, consoleplayer, consistancy, cpars, d_episode, d_map, d_skill,
     deathmatch, defdemoname, demobuffer, demoname, demoend, demo_p, demoplayback, demorecording,
     displayplayer, gameaction, gameepisode, gamemap, gameskill, gamestate, levelstarttic,
     longtics, lowres_turn, netdemo, netgame, nodrawers, oldgamestate, paused, playeringame,
-    players, precache, respawnmonsters, savename, secretexit, singledemo, starttime, testcontrols,
-    testcontrols_mousespeed, timelimit, timingdemo, totalkills, totalsecret, totalitems,
-    turbodetected, usergame, vanilla_demo_limit, vanilla_savegame_limit, viewactive, wminfo,
-    angleturn, forwardmove, pars, sendpause, sendsave, sidemove,
+    players, precache, respawnmonsters, savename, secretexit, shorttics, singledemo, starttime,
+    testcontrols, testcontrols_mousespeed, timelimit, timingdemo, totalkills, totalsecret,
+    totalitems, turbodetected, usergame, vanilla_demo_limit, vanilla_savegame_limit, viewactive,
+    wminfo, angleturn, forwardmove, pars, sendpause, sendsave, sidemove,
 };
 
 //* DeHacked-tunable misc globals (F3-A T4): consumed by `spawn`'s reborn

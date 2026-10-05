@@ -1,7 +1,10 @@
 //! The MBF cfg-option surface (F3-B item 7): the config-side values of
 //! the v203 AI knobs -- the `default_*` variables of `reference/mbf/src`
 //! m_misc.c -- plus the parm-pass latch that installs them and the one
-//! argv overlay the reference reads.
+//! argv overlay the reference reads. F3-C C1 adds the MBF21 session row
+//! (the dsda `default_latest_options` store) and the OPTIONS lump reader
+//! (the mbf21 map-author surface, `reference/mbf21/docs/options.md`;
+//! parse `dsda/options.c:250-300`).
 //!
 //! The reference chain this module mirrors (every boot-order position
 //! hash-bearing for a recording roundtrip):
@@ -43,10 +46,34 @@
 //! -- their recorded values are engine-effective constants (the M3-T6
 //! adjudication), so the boot-order note stands satisfied for them by
 //! construction.
+//!
+//! ## The MBF21 session row + the OPTIONS lump (F3-C C1)
+//!
+//! dsda seeds one options store per tier (`dsda_Options()`,
+//! `dsda/options.c:304-313`): at mbf21 the seed is
+//! `default_latest_options` (`:105-151`) and `dsda_ParseOptionsLump()`
+//! (`:263-301`, called once at boot, d_main.c:2093) overlays the found
+//! rows. The MBF21 mirror here is the [`MBF21_CFG`] store (the
+//! `default_latest_options` seed: the knob row with `help_friends` 0 --
+//! mbf21/docs/options.md:44-86 "MBF21 Defaults" -- plus the comp row
+//! with pursuit/zombie/ledgeblock/friendlyspawn/reservedlineflag = 1)
+//! and [`parse_options_lump`], the lump's pure decode: line-by-line
+//! `key value` rows, `#` comments, values clamped to the reference
+//! min/max (`BETWEEN`, `options.c:292`), unknown keys skipped, the
+//! scan stopping at a NUL byte (`dsda_ReadOption`'s while condition,
+//! `:251`). The g_game MBF21 recording writer reads the store through
+//! [`mbf21_cfg_state`]; the same argv overlay (the helper count)
+//! applies to both stores in [`init_from_cfg_and_argv`]. Deliberate
+//! C1 deviations (disclosed): the lump overlay does not reach the MBF
+//! (v203) store -- the M4 R6 deferment persists for MBF, closed for
+//! MBF21 -- and the dsda-only `mapcolor_*` config rows are not in the
+//! table (they are dsda renderer config, absent from
+//! mbf21/docs/options.md's key set).
 
 use std::ffi::{c_char, c_int};
 
 use super::demo::MbfKnobs;
+use super::demo::MbfDemoState;
 use crate::doom::crt::strcasecmp;
 
 //* --- The cfg-value store (the m_misc.c defaults row) --------------------
@@ -159,7 +186,13 @@ pub fn set_config_option(key: *const c_char, value: c_int) -> bool
 /// `G_GetHelpers` (mbf g_game.c:1817-1826): the `-dog`/`-dogs` argv
 /// overlay for the helper count -- a parm WITH a value takes the value,
 /// a BARE parm means 1, no parm means the cfg value (`default_dogs`).
-fn get_helpers() -> c_int
+fn get_helpers() -> c_int { get_helpers_with_fallback(cfg_knobs().dogs as c_int) }
+
+/// The parameterized core of [`get_helpers`]: the no-parm fallback is
+/// the caller's store value, so the MBF and MBF21 session rows overlay
+/// their own dogs (dsda's single `G_GetHelpers` reads `default_dogs`
+/// the store carried, g_game.c:2792's `options->player_helpers` shape).
+fn get_helpers_with_fallback(fallback: c_int) -> c_int
 {
     let mut j = crate::doom::m_argv::lookup::check_parm(c"-dog".as_ptr());
     if j == 0 { j = crate::doom::m_argv::lookup::check_parm(c"-dogs".as_ptr()); }
@@ -175,7 +208,7 @@ fn get_helpers() -> c_int
         }
         else { 1 }
     }
-    else { cfg_knobs().dogs as c_int }
+    else { fallback }
 }
 
 /// The parm-pass latch (F3-B item 7): install the cfg/argv option values
@@ -198,6 +231,267 @@ pub fn init_from_cfg_and_argv(netgame: bool)
     let mut knobs = cfg_knobs();
     knobs.dogs = if netgame { 0 } else { get_helpers() } as u8;
     write_cfg_knobs(knobs);
+    // The MBF21 session row takes the SAME argv overlay at its own
+    // store: dsda's G_ReloadDefaults derives dogs once per tier-selected
+    // store (`dogs = netgame ? 0 : options->player_helpers`,
+    // dsda g_game.c:2792), and the fallback is the store value the lump
+    // rows (or the seed) carry.
+    let mut state = mbf21_cfg_state();
+    state.knobs.dogs = if netgame
+    {
+        0
+    }
+    else
+    {
+        get_helpers_with_fallback(state.knobs.dogs as c_int)
+    } as u8;
+    write_mbf21_cfg(state);
+}
+
+//* --- The MBF21 session row + the OPTIONS lump (F3-C C1) ------------------
+
+//* The MBF21 cfg store: the dsda `default_latest_options` row
+//* (`dsda/options.c:105-151`), the seed an mbf21 recording session
+//* runs -- the knob set with `help_friends` 0 (MBF's own m_misc table
+//* carries 1; the mbf21 "MBF21 Defaults" row, options.md:44-86, carries
+//* 0) and the comp row with the five flipped flags (comp_pursuit 12,
+//* comp_zombie 15, comp_ledgeblock 28, comp_friendlyspawn 29,
+//* comp_reservedlineflag 31). The deoptionalized flags (comp_moveblock
+//* 19, comp_sound 21, comp_666 22, comp_maskedanim 24, comp_ouchface
+//* 25, comp_maxhealth 26, comp_translucency 27) sit at 0 by
+//* construction. Read by the g_game MBF21 recording writer; the demo
+//* latch (compat::demo) stays demo-scoped and always wins at demo
+//* load -- the two stores never mix.
+static mut MBF21_CFG: MbfDemoState = MbfDemoState
+{
+    knobs: MbfKnobs
+    {
+        monster_infighting: 1,
+        dogs: 0,
+        distfriend: 128,
+        monster_backing: 0,
+        monster_avoid_hazards: 1,
+        monster_friction: 1,
+        help_friends: 0,
+        dog_jumping: 1,
+        monkeys: 0
+    },
+    comp:
+    {
+        let mut comp = [0u8; 32];
+        comp[12] = 1; // comp_pursuit (the mbf21 default flip, developer_spec.md:512-513)
+        comp[15] = 1; // comp_zombie
+        comp[28] = 1; // comp_ledgeblock
+        comp[29] = 1; // comp_friendlyspawn
+        comp[31] = 1; // comp_reservedlineflag
+        comp
+    }
+};
+
+/// The MBF21 session row (the engine-effective values the 221 recording
+/// writer stores): the `default_latest_options` seed overlaid by any
+/// OPTIONS-lump rows parsed at boot. Read by value -- a shared
+/// reference into a mutable static is never taken.
+pub fn mbf21_cfg_state() -> MbfDemoState { unsafe { std::ptr::addr_of!(MBF21_CFG).read() } }
+
+//* The single store-writer every MBF21-row mutation funnels through
+//* (the argv overlay and the tests).
+pub(crate) fn write_mbf21_cfg(state: MbfDemoState) { unsafe { std::ptr::addr_of_mut!(MBF21_CFG).write(state); } }
+
+//* One row of the OPTIONS-lump key table: the exact reference name, the
+//* apply target, and the BETWEEN(min, max) clamp
+//* (`dsda/options.c:154-201`, the option_list rows). `Target::Knob`
+//* carries the MbfKnobs field slot, `Target::Comp` the comp[32] index;
+//* `Target::None` marks the keys the reference recognizes but this tree
+//* leaves at their engine-effective constants (`weapon_recoil`,
+//* `monsters_remember` -- no port at any tier, the M3-T6 adjudication).
+#[derive(Clone, Copy)]
+enum Target
+{
+    Knob(u8),
+    Comp(usize),
+    None,
+}
+
+const OPTION_LIST: [(&str, Target, c_int, c_int); 37] =
+[
+    ("weapon_recoil", Target::None, 0, 1),
+    ("monsters_remember", Target::None, 0, 1),
+    ("monster_infighting", Target::Knob(0), 0, 1),
+    ("monster_backing", Target::Knob(1), 0, 1),
+    ("monster_avoid_hazards", Target::Knob(2), 0, 1),
+    ("monkeys", Target::Knob(3), 0, 1),
+    ("monster_friction", Target::Knob(4), 0, 1),
+    ("help_friends", Target::Knob(5), 0, 1),
+    ("player_helpers", Target::Knob(6), 0, 3),
+    ("friend_distance", Target::Knob(7), 0, 999),
+    ("dog_jumping", Target::Knob(8), 0, 1),
+    ("comp_telefrag", Target::Comp(0), 0, 1),
+    ("comp_dropoff", Target::Comp(1), 0, 1),
+    ("comp_vile", Target::Comp(2), 0, 1),
+    ("comp_pain", Target::Comp(3), 0, 1),
+    ("comp_skull", Target::Comp(4), 0, 1),
+    ("comp_blazing", Target::Comp(5), 0, 1),
+    ("comp_doorlight", Target::Comp(6), 0, 1),
+    ("comp_model", Target::Comp(7), 0, 1),
+    ("comp_god", Target::Comp(8), 0, 1),
+    ("comp_falloff", Target::Comp(9), 0, 1),
+    ("comp_floors", Target::Comp(10), 0, 1),
+    ("comp_skymap", Target::Comp(11), 0, 1),
+    ("comp_pursuit", Target::Comp(12), 0, 1),
+    ("comp_doorstuck", Target::Comp(13), 0, 1),
+    ("comp_staylift", Target::Comp(14), 0, 1),
+    ("comp_zombie", Target::Comp(15), 0, 1),
+    ("comp_stairs", Target::Comp(16), 0, 1),
+    ("comp_infcheat", Target::Comp(17), 0, 1),
+    ("comp_zerotags", Target::Comp(18), 0, 1),
+    ("comp_respawn", Target::Comp(20), 0, 1),
+    ("comp_respawnfix", Target::Comp(20), 0, 1),
+    ("comp_soul", Target::Comp(23), 0, 1),
+    ("comp_ledgeblock", Target::Comp(28), 0, 1),
+    ("comp_friendlyspawn", Target::Comp(29), 0, 1),
+    ("comp_voodooscroller", Target::Comp(30), 0, 1),
+    ("comp_reservedlineflag", Target::Comp(31), 0, 1),
+];
+
+/// What one [`parse_options_lump`] pass recognized.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct OptionsLumpScan
+{
+    /// Rows matching a key in the table (applied or engine-constant).
+    pub applied: usize,
+    /// Lines skipped for having no `key value` pair (comments,
+    /// garbage, the dsda-only `mapcolor_*` config rows -- absent from
+    /// mbf21/docs/options.md's key set).
+    pub skipped: usize,
+}
+
+/// `BETWEEN(min, max, value)` (dsda options.c:292): the lump value
+/// clamp. `min`/`max` come from the table row.
+fn between(min: c_int, max: c_int, value: c_int) -> c_int
+{
+    if value < min { min }
+    else if value > max { max }
+    else { value }
+}
+
+/// Apply one recognized row to the [`MBF21_CFG`] store.
+fn apply_option_row(target: Target, value: c_int)
+{
+    let mut state = mbf21_cfg_state();
+    match target
+    {
+        Target::Knob(slot) =>
+        {
+            // The MbfKnobs field slots, in OPTION_LIST's declaration
+            // order (see the Knob(..) rows above).
+            match slot
+            {
+                0 => state.knobs.monster_infighting = value as u8,
+                1 => state.knobs.monster_backing = value as u8,
+                2 => state.knobs.monster_avoid_hazards = value as u8,
+                3 => state.knobs.monkeys = value as u8,
+                4 => state.knobs.monster_friction = value as u8,
+                5 => state.knobs.help_friends = value as u8,
+                6 => state.knobs.dogs = value as u8,
+                7 => state.knobs.distfriend = value as u16,
+                _ => state.knobs.dog_jumping = value as u8,
+            }
+        }
+        Target::Comp(index) => { state.comp[index] = value as u8; }
+        Target::None => { return; }
+    }
+    write_mbf21_cfg(state);
+}
+
+/// Parse the OPTIONS lump (`dsda_ParseOptionsLump`, `dsda
+/// options.c:263-301`; the lump semantics are
+/// `mbf21/docs/options.md`): line-oriented `key value` rows from `data`,
+/// `#`-prefixed comment lines skipped, values clamped to the table row's
+/// min/max, unknown keys skipped, the scan stopping at a NUL byte
+/// (`dsda_ReadOption`'s while condition, `:251`). Recognized rows write
+/// straight into the [`MBF21_CFG`] session store -- the boot caller runs
+/// this once, before the `-record` arm's argv overlay and
+/// `G_RecordDemo`'s store read. WAD-input reachable: never panics, never
+/// aborts -- malformed lines count as skipped.
+///
+/// Line fidelity: `dsda_ReadOption` copies at most 79 chars per line
+/// (`OPTIONS_LINE_LENGTH` 80) stopping at `\n`, so a longer line SPLITS
+/// and its tail parses as its own (garbage) line -- reproduced with the
+/// same window. `sscanf("%79s %d")` accepts a signed decimal integer
+/// after the key; anything else is `count != 2` -> skip.
+pub fn parse_options_lump(data: &[u8]) -> OptionsLumpScan
+{
+    let mut scan = OptionsLumpScan::default();
+    // The dsda_ReadOption walk: stop at the first NUL byte, hand out at
+    // most 79 chars up to (and including) each newline.
+    let data = match data.iter().position(|b| *b == 0)
+    {
+        Some(nul) => &data[..nul],
+        None => data,
+    };
+    let mut rest = data;
+    while !rest.is_empty()
+    {
+        let window_len = rest.
+            iter().
+            take(79).
+            position(|b| *b == b'\n').
+            unwrap_or(rest.len().min(79));
+        let line = &rest[..window_len];
+        rest = &rest[window_len..];
+        if let Some(after_nl) = rest.first()
+        {
+            if *after_nl == b'\n' { rest = &rest[1..]; }
+        }
+        parse_options_line(line, &mut scan);
+    }
+    scan
+}
+
+/// Decode one OPTIONS line into `scan` (the sscanf half of
+/// `dsda_ParseOptionsLump`, `dsda options.c:276-298`).
+fn parse_options_line(line: &[u8], scan: &mut OptionsLumpScan)
+{
+    let text = String::from_utf8_lossy(line);
+    let trimmed = text.trim_start();
+    if trimmed.is_empty() || trimmed.starts_with('#')
+    {
+        scan.skipped += 1;
+        return;
+    }
+    let mut parts = trimmed.split_whitespace();
+    let key = match parts.next()
+    {
+        Some(k) => k,
+        None =>
+        {
+            scan.skipped += 1;
+            return;
+        }
+    };
+    let value = match parts.next().and_then(|v| v.parse::<c_int>().ok())
+    {
+        Some(v) => v,
+        None =>
+        {
+            scan.skipped += 1;
+            return;
+        }
+    };
+    for (name, target, min, max) in OPTION_LIST
+    {
+        // strcasecmp's contract on byte keys: case-insensitive exact
+        // match (the strncmp(key, option_list[i].key,
+        // OPTIONS_LINE_LENGTH) shape, options.c:284).
+        if key.eq_ignore_ascii_case(name)
+        {
+            scan.applied += 1;
+            apply_option_row(target, between(min, max, value));
+            return;
+        }
+    }
+    scan.skipped += 1;
 }
 
 #[cfg(test)]
@@ -205,8 +499,11 @@ mod tests
 {
     use std::ffi::{c_char, c_int, CString};
 
-    use super::super::demo::MbfKnobs;
-    use super::{cfg_knobs, get_helpers, set_config_option, write_cfg_knobs};
+    use super::super::demo::{MbfDemoState, MbfKnobs};
+    use super::{
+        cfg_knobs, get_helpers, init_from_cfg_and_argv, mbf21_cfg_state, parse_options_lump,
+        set_config_option, write_cfg_knobs, write_mbf21_cfg,
+    };
     use crate::doom::m_argv::{myargc, myargv};
     use crate::doom::violations::ENGINE_STATICS_TEST_LOCK;
 
@@ -422,6 +719,164 @@ mod tests
             myargc = saved_argc;
             myargv = saved_argv;
         }
+        write_cfg_knobs(saved_row);
+    }
+
+    //* --- The MBF21 session row + the OPTIONS lump (F3-C C1) --------------
+
+    /// The compiled-in MBF21 row IS the dsda `default_latest_options`
+    /// table (`dsda/options.c:105-151`; the mbf21 "MBF21 Defaults",
+    /// options.md:44-86): the knob set with `help_friends` 0 (the
+    /// deliberate difference from the MBF cfg row's 1) and the comp row
+    /// with exactly the five flipped flags -- pursuit 12, zombie 15,
+    /// ledgeblock 28, friendlyspawn 29, reservedlineflag 31 -- the
+    /// deoptionalized indexes (19, 21, 22, 24..27) sitting at 0 by
+    /// construction.
+    #[test]
+    fn mbf21_cfg_row_is_the_default_latest_options_table()
+    {
+        let _g = ENGINE_STATICS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let saved = mbf21_cfg_state();
+        let expected = MbfDemoState
+        {
+            knobs: MbfKnobs
+            {
+                monster_infighting: 1,
+                dogs: 0,
+                distfriend: 128,
+                monster_backing: 0,
+                monster_avoid_hazards: 1,
+                monster_friction: 1,
+                help_friends: 0,
+                dog_jumping: 1,
+                monkeys: 0
+            },
+            comp:
+            {
+                let mut comp = [0u8; 32];
+                comp[12] = 1;
+                comp[15] = 1;
+                comp[28] = 1;
+                comp[29] = 1;
+                comp[31] = 1;
+                comp
+            }
+        };
+        assert_eq!(mbf21_cfg_state(), expected, "a fresh process answers the seed row");
+        write_mbf21_cfg(saved);
+    }
+
+    /// The lump decode writes recognized rows into the MBF21 store with
+    /// the reference's clamps and aliases (`dsda/options.c:276-298`):
+    /// knob rows land in the knobs, comp rows at their comp[32] indexes,
+    /// `comp_respawnfix` is the `comp_respawn` alias (options.c:189),
+    /// values clamp to the row's BETWEEN window (`player_helpers` 0..3,
+    /// `friend_distance` 0..999), unknown keys and comment lines are
+    /// skipped, and the engine-constant keys (`weapon_recoil`,
+    /// `monsters_remember`) are recognized but leave the store alone.
+    #[test]
+    fn parse_options_lump_writes_the_mbf21_store()
+    {
+        let _g = ENGINE_STATICS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let saved = mbf21_cfg_state();
+
+        let lump = b"\
+# a comment line
+monster_infighting 0
+player_helpers 5
+friend_distance 2000
+dog_jumping 0
+comp_pursuit 0
+comp_respawnfix 1
+comp_ledgeblock 0
+comp_reservedlineflag 0
+weapon_recoil 1
+totally_unknown_key 7
+monkeys
+";
+        let scan = parse_options_lump(lump);
+        let state = mbf21_cfg_state();
+        assert_eq!(scan.applied, 9, "the nine recognized rows");
+        assert_eq!(scan.skipped, 3, "the comment, the unknown key, the valueless line");
+        assert_eq!(state.knobs.monster_infighting, 0);
+        assert_eq!(state.knobs.dogs, 3, "player_helpers clamps to the 0..3 window");
+        assert_eq!(state.knobs.distfriend, 999, "friend_distance clamps to the 0..999 window");
+        assert_eq!(state.knobs.dog_jumping, 0);
+        assert_eq!(state.knobs.monkeys, 0, "the seed value stands: a valueless line is skipped");
+        assert_eq!(state.comp[12], 0, "comp_pursuit 0 unsets the mbf21 default");
+        assert_eq!(state.comp[20], 1, "comp_respawnfix is the comp_respawn alias");
+        assert_eq!(state.comp[28], 0);
+        assert_eq!(state.comp[31], 0);
+
+        write_mbf21_cfg(saved);
+    }
+
+    /// The reference line-windowing: `dsda_ReadOption` copies at most 79
+    /// chars per line stopping at `\n`, so an 80+ char line SPLITS and
+    /// the tail parses (as garbage) on its own; a NUL byte in the lump
+    /// ENDS the whole scan (`dsda_ReadOption`'s while condition). The
+    /// case-insensitive key match mirrors the reference strncmp.
+    #[test]
+    fn parse_options_lump_line_windowing_and_nul_stop()
+    {
+        let _g = ENGINE_STATICS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let saved = mbf21_cfg_state();
+
+        // Case-insensitive key + CRLF tolerance (the \r rides the value
+        // token's whitespace trim).
+        let scan = parse_options_lump(b"COMP_LEDGEBLOCK 0\r\n");
+        assert_eq!(scan.applied, 1);
+        assert_eq!(mbf21_cfg_state().comp[28], 0);
+
+        // A NUL byte stops the scan: the row after it never applies.
+        let scan = parse_options_lump(b"comp_staylift 1\0comp_zerotags 1\n");
+        assert_eq!(scan.applied, 1);
+        assert_eq!(mbf21_cfg_state().comp[14], 1);
+        assert_eq!(mbf21_cfg_state().comp[18], 0, "the row behind the NUL never applies");
+
+        // An overlong line splits at the 79-char window
+        // (`dsda_ReadOption`): the first window carries the whole
+        // `key value` pair (the zero run parses as 0, exactly like the
+        // reference sscanf), the 21-zero tail cannot form a pair and
+        // skips.
+        let long_line = format!("comp_stairs {}", "0".repeat(100));
+        let scan = parse_options_lump(long_line.as_bytes());
+        assert_eq!(scan.applied, 1, "the first 79-char window carries the row");
+        assert_eq!(mbf21_cfg_state().comp[16], 0);
+        assert_eq!(scan.skipped, 1, "the tail line has no value");
+
+        write_mbf21_cfg(saved);
+    }
+
+    /// The parm-pass argv overlay reaches the MBF21 row too: `-dogs 2`
+    /// writes the mbf21 store's dogs (the G_ReloadDefaults derivation,
+    /// dsda g_game.c:2792), the netgame clamp wins over argv, and a lump
+    /// `player_helpers` value is the no-parm fallback. Leave-no-trace on
+    /// both stores.
+    #[test]
+    fn parm_pass_overlays_the_mbf21_row()
+    {
+        let _g = ENGINE_STATICS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let saved_mbf21 = mbf21_cfg_state();
+        let saved_row = cfg_knobs();
+        let old_argv = unsafe { install_argv(&["room", "-dogs", "2"]) };
+        init_from_cfg_and_argv(false);
+        unsafe { restore_argv(old_argv) };
+        assert_eq!(mbf21_cfg_state().knobs.dogs, 2, "-dogs 2 reaches the mbf21 store");
+
+        let old_argv = unsafe { install_argv(&["room"]) };
+        init_from_cfg_and_argv(true);
+        unsafe { restore_argv(old_argv) };
+        assert_eq!(mbf21_cfg_state().knobs.dogs, 0, "the netgame clamp wins");
+
+        // The lump value is the no-parm fallback.
+        parse_options_lump(b"player_helpers 3\n");
+        let old_argv = unsafe { install_argv(&["room"]) };
+        init_from_cfg_and_argv(false);
+        unsafe { restore_argv(old_argv) };
+        assert_eq!(mbf21_cfg_state().knobs.dogs, 3, "the lump row is the no-parm fallback");
+
+        write_mbf21_cfg(saved_mbf21);
         write_cfg_knobs(saved_row);
     }
 }
