@@ -10,6 +10,11 @@
 //! the M3-T6 boot-order caveat's structural closure -- one knob driven
 //! off its default through the cfg/argv path must reach the recorded
 //! header AND the replayed session identically.
+//! F3-C C1: the MBF21-tier roundtrip (`demo_roundtrip_mbf21*`), the
+//! 221-format writer/reader -- the 90-byte header, the forced
+//! friction/pushers/insurance trio, the translated comp row, and the
+//! always-5-byte tics with the record-side shorttics quantization
+//! (`-complevel mbf21 -record`, dsda's own parm value).
 //!
 //! Mechanism (the plan's preferred shape, disclosed): **cross-process**, the
 //! F9 `scenario_harness` self-exec pattern. One engine per process -- the
@@ -91,6 +96,10 @@ const MBF_DEMO_STEM: &str = "rtripm";
 /// other stems so the four parents never share a file).
 const MBF_CFG_DEMO_STEM: &str = "rtripd";
 
+/// File stem of the MBF21 demo (F3-C C1; distinct from the other stems
+/// so the five parents never share a file).
+const MBF21_DEMO_STEM: &str = "rtripn";
+
 /// Longtics demo header byte (`DOOM_191_VERSION`).
 const DOOM_191_VERSION: u8 = 111;
 
@@ -99,6 +108,15 @@ const BOOM_VERSION: u8 = 202;
 
 /// MBF 2.03 demo header byte (`VERSION`, mbf version.h:32).
 const MBF_VERSION: u8 = 203;
+
+/// MBF21 demo header byte (demo version 221,
+/// `mbf21/docs/developer_spec.md:516-517`).
+const MBF21_VERSION: u8 = 221;
+
+/// The MBF21-format header length: 1 version byte + 6 signature + 5
+/// gameplay (the compatibility byte is DROPPED at 221) + the 46-byte
+/// options block + 4 playeringame + 28 pad (dsda g_game.c:3384-3424).
+const MBF21_HEADER_LEN: usize = 90;
 
 /// The MBF signature bytes a recording writes after the version byte
 /// (`G_BeginRecording`, mbf g_game.c:2256-2261).
@@ -784,6 +802,168 @@ fn demo_roundtrip_mbf_cfg_playback_child()
 }
 
 // ---------------------------------------------------------------------------
+// Child roles 7 + 8: MBF21 record / playback (F3-C C1)
+// ---------------------------------------------------------------------------
+
+/// The MBF21 session state the writer latches and the roundtrip header
+/// must carry (F3-C C1): the dsda `default_latest_options` row
+/// (`dsda/options.c:105-151`) -- the knob set with `help_friends` 0
+/// (mbf21/docs/options.md:44-86 "MBF21 Defaults", the deliberate
+/// difference from MBF's m_misc 1) and the comp row with exactly the
+/// five flipped flags (comp_pursuit 12, comp_zombie 15, comp_ledgeblock
+/// 28, comp_friendlyspawn 29, comp_reservedlineflag 31). The record
+/// child asserts the latch before tic 1; the playback child asserts the
+/// same state reconstructed from the written header bytes.
+fn expected_mbf21_state() -> room::doom::compat::demo::MbfDemoState
+{
+    room::doom::compat::demo::MbfDemoState
+    {
+        knobs: room::doom::compat::demo::MbfKnobs
+        {
+            monster_infighting: 1,
+            dogs: 0,
+            distfriend: 128,
+            monster_backing: 0,
+            monster_avoid_hazards: 1,
+            monster_friction: 1,
+            help_friends: 0,
+            dog_jumping: 1,
+            monkeys: 0,
+        },
+        comp:
+        {
+            let mut comp = [0u8; 32];
+            comp[12] = 1;
+            comp[15] = 1;
+            comp[28] = 1;
+            comp[29] = 1;
+            comp[31] = 1;
+            comp
+        }
+    }
+}
+
+/// Record `rtripn.lmp` in the MBF21 format: `-complevel mbf21` (dsda's
+/// own parm value, `dsda/settings.c:71-73`) arms BOTH the writer and
+/// the session tier before boot's `G_InitNew` (the M3/M4 arming shape),
+/// `-record` starts the recording. Same drive script as the other
+/// children: 100 held `key_right` tics then neutral, flush through the
+/// engine's own `G_CheckDemoStatus` (writes the file, then the
+/// recording arm's `I_Error` exits -- no exit-status contract; the file
+/// plus the hash stream are the proof). The session assertions pin the
+/// arming invariants before tic 1: the forced friction/pushers/
+/// insurance trio (dsda options.c:415-417), the engine seed, and the
+/// `default_latest_options` state. No `-longtics` parm: the record-side
+/// `shorttics` quantization is ON (dsda g_game.c:3387), the byte pin
+/// the file assert checks.
+#[test]
+fn demo_roundtrip_mbf21_record_child()
+{
+    if !role_matches("demo_roundtrip_mbf21_record_child") { return; }
+    let iwad = find_wad();
+    assert!(iwad.exists(), "mbf21 record child: IWAD missing at {}", iwad.display());
+
+    let key_right = room::doom::doomkeys::KEY_RIGHTARROW;
+    // Held from recorded tic 1: the boot tic's input pump pops this before
+    // the first cmd build.
+    push_key(true, key_right);
+
+    boot_engine(iwad.to_str().expect("IWAD path UTF-8"), &["-complevel", "mbf21", "-record", MBF21_DEMO_STEM]);
+
+    //* By-value reads (see the longtics record child's note).
+    let (recording, lt) = unsafe { (std::ptr::addr_of!(demorecording).read(), std::ptr::addr_of!(longtics).read()) };
+    assert_eq!(recording, 1, "mbf21 record child: -record must latch demorecording");
+    assert_eq!(lt, 1, "mbf21 record child: 221 recordings always run longtics (dsda g_game.c:3386)");
+    assert_eq!(
+        room::doom::compat::live_complevel(),
+        room::doom::compat::Complevel::Mbf21,
+        "mbf21 record child: -complevel mbf21 must arm the session tier before the boot tic"
+    );
+    assert_eq!(
+        unsafe { std::ptr::addr_of!(room::doom::g_game::shorttics).read() },
+        1,
+        "mbf21 record child: no -longtics parm, the record-side shorttics quantization must be on"
+    );
+    let options = room::doom::compat::demo::boom_options().expect("mbf21 record child: the session options must be latched");
+    assert_eq!(options.rngseed, BOOM_RNG_SEED, "mbf21 record child: the header will carry the engine seed");
+    assert_eq!(options.variable_friction, 1, "mbf21 record child: friction is forced on at 21");
+    assert_eq!(options.allow_pushers, 1, "mbf21 record child: pushers are forced on at 21");
+    assert_eq!(options.demo_insurance, 0, "mbf21 record child: insurance is forced off at 21");
+    assert_eq!(
+        room::doom::compat::demo::mbf_demo_state(),
+        Some(expected_mbf21_state()),
+        "mbf21 record child: the session state must be latched with the default_latest_options row"
+    );
+
+    // Tic 1 ran inside the boot; `G_DoLoadLevel` cleared the input latches
+    // during its action drain, so re-push the hold for tic 2 onward.
+    push_key(true, key_right);
+    println!("{HASH_TAG} 1 {:016x}", room::doom::harness_hash::state_hash());
+
+    for tic in 2..=TOTAL_TICS
+    {
+        if tic == KEY_HOLD_TICS + 1 { push_key(false, key_right); }
+        tick_and_hash(tic);
+    }
+
+    // Flush: M_WriteFile("rtripn.lmp") happens inside, then I_Error exits.
+    println!("{RECORD_FLUSH_TAG}");
+    unsafe { room::doom::g_game::G_CheckDemoStatus(); }
+}
+
+/// Replay `rtripn.lmp` through `-playdemo` with NO `-complevel`: the
+/// honest detection route -- the 221 header byte alone must route the
+/// MBF21 codec, force `longtics`, latch the Mbf21 tier and reconstruct
+/// the recorded state (the forced trio + the translated comp row). The
+/// child hashes every tic, then exits cleanly WITHOUT driving the
+/// marker tic (the 300-tic equality contract; the demo-END
+/// drive-through lives in the longtics playback child).
+#[test]
+fn demo_roundtrip_mbf21_playback_child()
+{
+    if !role_matches("demo_roundtrip_mbf21_playback_child") { return; }
+    let iwad = find_wad();
+    assert!(iwad.exists(), "mbf21 playback child: IWAD missing at {}", iwad.display());
+
+    boot_engine(iwad.to_str().expect("IWAD path UTF-8"), &["-playdemo", MBF21_DEMO_STEM]);
+
+    //* By-value reads (see the longtics record child's note).
+    let (playing, lt) = unsafe { (std::ptr::addr_of!(demoplayback).read(), std::ptr::addr_of!(longtics).read()) };
+    assert_eq!(playing, 1, "mbf21 playback child: the demo must be playing");
+    assert_eq!(lt, 1, "mbf21 playback child: the 221 header must force longtics");
+    assert_eq!(
+        room::doom::compat::demo::explicit_format(),
+        None,
+        "mbf21 playback child: no -complevel, detection must be header-driven"
+    );
+    assert_eq!(
+        room::doom::compat::live_complevel(),
+        room::doom::compat::Complevel::Mbf21,
+        "mbf21 playback child: the 221 header must route the Mbf21 tier"
+    );
+    let options = room::doom::compat::demo::boom_options().expect("mbf21 playback child: the header options must be latched");
+    assert_eq!(options.rngseed, BOOM_RNG_SEED, "mbf21 playback child: the header's rngseed must reach the RNG");
+    assert_eq!(options.variable_friction, 1, "mbf21 playback child: the forced friction value must roundtrip");
+    assert_eq!(options.allow_pushers, 1, "mbf21 playback child: the forced pushers value must roundtrip");
+    assert_eq!(options.demo_insurance, 0, "mbf21 playback child: the forced insurance value must roundtrip");
+    assert_eq!(
+        room::doom::compat::demo::mbf_demo_state(),
+        Some(expected_mbf21_state()),
+        "mbf21 playback child: the header's translated comp row must reconstruct the session state"
+    );
+
+    println!("{HASH_TAG} 1 {:016x}", room::doom::harness_hash::state_hash());
+    for tic in 2..=TOTAL_TICS
+    {
+        tick_and_hash(tic);
+    }
+
+    // Stop before the DEMOMARKER tic (see the longtics playback child).
+    println!("{PLAYBACK_END_TAG}");
+    std::process::exit(0);
+}
+
+// ---------------------------------------------------------------------------
 // Parent coordinator
 // ---------------------------------------------------------------------------
 
@@ -1289,6 +1469,145 @@ fn demo_roundtrip_mbf_cfg()
     );
 
     compare_hashes(&record.hashes, &playback.hashes, "mbf cfg roundtrip");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Structural pins on the MBF21-format recorded file (F3-C C1): the
+/// 90-byte header byte-exactly -- version 221, the MBF signature, NO
+/// compatibility byte (dropped at 221, dsda g_game.c:3402-3405), the
+/// gameplay bytes at offsets 7..12, the 46-byte options block in the
+/// `dsda_WriteOptions21` order (the forced trio is NOT on the wire; the
+/// rngseed big-endian at block [6..10]; the count byte 25 at block
+/// [20]; the comp bytes at block [21..46] in the TRANSLATED order --
+/// wire[12]/[15]/[21]/[22]/[24] carry the five default_latest_options
+/// flags, every other wire byte 0), playeringame at 58..62 and the
+/// 28-byte pad -- the exact 90 + 5*tics + 1 length, the single
+/// `DEMOMARKER` tail, and the tic shape: 5-byte (longtics) tics whose
+/// held tics carry a nonzero HIGH turn byte and a ZERO low byte --
+/// the record-side shorttics quantization (dsda g_game.c:3387) rounds
+/// the built turn to 256-BAM multiples inside the 5-byte envelope, so
+/// the low byte is structurally 0 where a `-longtics` 221 recording
+/// would carry 16-bit payload.
+fn assert_mbf21_recorded_file(dir: &Path)
+{
+    let path = dir.join(format!("{MBF21_DEMO_STEM}.lmp"));
+    let bytes = std::fs::read(&path).unwrap_or_else(|e| panic!("recorded mbf21 demo {}: {e}", path.display()));
+    assert_eq!(bytes[0], MBF21_VERSION, "recorded demo must carry the 221 MBF21 header");
+    assert_eq!(&bytes[1..7], &[0x1d, b'M', b'B', b'F', 0xe6, 0x00], "the MBF signature must be written");
+    // No compatibility byte at 221: the gameplay bytes start at offset 7
+    // (skill 2 = the boot's default skill, episode 1, map 1, no
+    // deathmatch, consoleplayer 0 -- one byte earlier than Boom/MBF,
+    // whose byte 7 is the compat byte and whose skill sits at 8).
+    assert_eq!(&bytes[7..12], &[2, 1, 1, 0, 0], "the gameplay bytes must sit at offsets 7..12");
+    let expected_len = MBF21_HEADER_LEN + 5 * TOTAL_TICS + 1;
+    assert_eq!(
+        bytes.len(),
+        expected_len,
+        "recorded demo must be the 90-byte header + {TOTAL_TICS} five-byte tics + marker"
+    );
+    assert_eq!(bytes[bytes.len() - 1], DEMOMARKER, "recorded demo must end with a single DEMOMARKER");
+
+    // The options block (offsets 12..58), block-relative pins.
+    let options = &bytes[12..58];
+    assert_eq!(options[0], 0, "monsters_remember must carry the engine-effective 0");
+    assert_eq!(options[1], 0, "weapon_recoil must carry the engine-effective 0");
+    assert_eq!(options[2], 1, "player_bobbing must carry the engine-effective 1");
+    assert_eq!(options[3], 0, "respawnparm must carry the session latch");
+    assert_eq!(options[4], 0, "fastparm must carry the session latch");
+    assert_eq!(options[5], 0, "nomonsters must carry the session latch");
+    assert_eq!(&options[6..10], &BOOM_RNG_SEED.to_be_bytes(), "rngseed must be big-endian 1993");
+    assert_eq!(options[10], 1, "monster_infighting must carry the default_latest 1");
+    assert_eq!(options[11], 0, "dogs must carry the single-player default 0");
+    assert_eq!(
+        &options[12..14],
+        &128u16.to_be_bytes(),
+        "distfriend must be the raw config int 128, big-endian"
+    );
+    assert_eq!(options[14], 0, "monster_backing must carry the default_latest 0");
+    assert_eq!(options[15], 1, "monster_avoid_hazards must carry the default_latest 1");
+    assert_eq!(options[16], 1, "monster_friction must carry the default_latest 1");
+    assert_eq!(options[17], 0, "help_friends must carry the mbf21 default 0 (not MBF's m_misc 1)");
+    assert_eq!(options[18], 1, "dog_jumping must carry the default_latest 1");
+    assert_eq!(options[19], 0, "monkeys must carry the default_latest 0");
+    assert_eq!(options[20], 25, "the comp-list count byte must be 25 (dsda options.c:402)");
+    // The translated comp bytes: wire[12] pursuit, wire[15] zombie,
+    // wire[21] ledgeblock (comp[28]), wire[22] friendlyspawn (comp[29]),
+    // wire[24] reservedlineflag (comp[31]); every other wire byte 0.
+    for (wire_i, expected) in
+        [(12usize, 1u8), (15, 1), (21, 1), (22, 1), (24, 1)]
+    {
+        assert_eq!(options[21 + wire_i], expected, "comp wire byte [{wire_i}] must carry the mbf21 default");
+    }
+    for wire_i in (0..25).filter(|i| !matches!(i, 12 | 15 | 21 | 22 | 24))
+    {
+        assert_eq!(options[21 + wire_i], 0, "comp wire byte [{wire_i}] must stay 0");
+    }
+    assert_eq!(&bytes[58..62], &[1, 0, 0, 0], "playeringame must be single-player shaped");
+    assert!(bytes[62..90].iter().all(|b| *b == 0), "the FUTURE_MAXPLAYERS pad must be zero");
+
+    let mut turning = 0;
+    for t in 0..TOTAL_TICS
+    {
+        let base = MBF21_HEADER_LEN + 5 * t;
+        let (forward, side, lo, hi, buttons) =
+            (bytes[base], bytes[base + 1], bytes[base + 2], bytes[base + 3], bytes[base + 4]);
+        if t < KEY_HOLD_TICS
+        {
+            assert!(hi != 0, "held tic {} must carry a turn payload in the high byte", t + 1);
+            assert_eq!(lo, 0, "held tic {}: shorttics quantization must keep the low turn byte zero", t + 1);
+            assert!(forward == 0 && side == 0 && buttons == 0, "held tic {} must carry turn only", t + 1);
+            turning += 1;
+        }
+        else
+        {
+            assert!(
+                forward == 0 && side == 0 && lo == 0 && hi == 0 && buttons == 0,
+                "neutral tic {} must be all-zero",
+                t + 1
+            );
+        }
+    }
+    assert_eq!(turning, KEY_HOLD_TICS, "exactly the held tics may carry turn payload");
+    eprintln!(
+        "[roundtrip] {MBF21_DEMO_STEM}.lmp: {} bytes, {turning} held tics turn (shorttics: low bytes zero)",
+        bytes.len()
+    );
+}
+
+/// The MBF21-tier parent (F3-C C1): record in one fresh engine process
+/// (`-complevel mbf21 -record`), replay in another (`-playdemo`,
+/// header-driven detection through the 221 route), compare. No MBF21
+/// LMP oracle exists in-tree (spec R3): this self-recorded roundtrip IS
+/// the tier's golden. A hash divergence here is a FINDING (bisect it),
+/// never something to paper over.
+#[test]
+fn demo_roundtrip_mbf21()
+{
+    let iwad = find_wad();
+    if !iwad.exists()
+    {
+        panic!(
+            "doom1.wad not found at {}; the test requires the shareware IWAD",
+            iwad.display()
+        );
+    }
+
+    let dir = std::env::temp_dir().join(format!("woom24-demo-roundtrip-mbf21-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("create the mbf21 roundtrip temp dir");
+
+    let record = run_child("demo_roundtrip_mbf21_record_child", &dir);
+    assert!(!record.hashes.is_empty(), "mbf21 record child produced no hash lines");
+    assert_mbf21_recorded_file(&dir);
+
+    let playback = run_child("demo_roundtrip_mbf21_playback_child", &dir);
+    assert!(
+        playback.status_success || playback.stdout.contains(PLAYBACK_END_TAG),
+        "mbf21 playback child must exit cleanly (engine end-of-demo path or the tagged fall-through)"
+    );
+
+    compare_hashes(&record.hashes, &playback.hashes, "mbf21 roundtrip");
 
     let _ = std::fs::remove_dir_all(&dir);
 }
