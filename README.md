@@ -24,8 +24,14 @@ deployment: the engine is a pure library crate and every platform is a thin shel
   90; web `?aspect=wide&fov=N` / `woom24_set_video()`, native `-aspect wide -fov N`).
 - **Compatibility roadmap**: Vanilla → Limit-Removing → Boom → MBF → MBF21 → ID24
   (spec-first; see `docs/DESIGN.md`). Vanilla through MBF are complete (demo playback, recording
-  and per-tier roundtrip goldens); MBF21 landed its demo format spine (221 demos play and record,
-  `-complevel mbf21`) with its behaviors still landing.
+  and per-tier roundtrip goldens); Boom/MBF tiers additionally carry generalized line specials,
+  the variable-friction engine, and the MBF friend/enemy AI. MBF21 landed its demo format spine
+  (221 demos play and record, `-complevel mbf21`) with its behaviors still landing.
+- **DeHacked**: classic `.deh`/`.bex` patches parse into a typed mutation IR and apply to the
+  engine at boot (`-deh <file>`, multiple files in order): state/frame/pointer/thing/weapon/
+  ammo/misc/cheat/sound tables, `[TEXT]`/`[STRINGS]` string replacement, `[CODEPTR]`, and
+  `INCLUDE`/`NOTEXT` — diagnostics never gate loading, and unknown sections are captured
+  losslessly for the DSDHacked (MBF21) extensions ahead.
 
 The deterministic simulation is load-bearing: demo playback must be bit-exact, and render-side
 features (interpolation, resolution, widescreen) are structurally forbidden from touching
@@ -95,7 +101,14 @@ cargo check -p room -p woom24-libc -p room-shell-web --target wasm32-unknown-unk
   demos through the real detection path — including a curated set of real public DSDA demos
   (replayed where the maintainer supplies the pinned `doom2.wad`; skipped elsewhere);
   downloaded files are sha256-verified and cached outside the tests, absent files skip
-  gracefully. Runbook: `docs/e2e/live-soak.md`.
+  gracefully. Runbook: `docs/e2e/live-soak.md`. An end-to-end generalized-line oracle
+  (`tests/genlin_end_to_end.rs`) builds a synthetic WAD in-process and drives a generalized
+  line through real record→playback.
+- The **browser E2E smoke** (`shells/web/e2e/`) drives the real wasm artifact in chromium via
+  Playwright: boot, launcher, title/menu goldens (canvas-only screenshots with a pixel-ratio
+  tolerance), and an E1M1 spawn + movement frame-change gate. Run locally with
+  `npx playwright test` from `shells/web/e2e/` (runbook: `docs/e2e/browser-smoke.md`); the CI
+  job is non-blocking like the soak.
 - `c_tests/` contains the differential C-vs-Rust suites (LP64 platforms; see
   `docs/audit-c-long.md`).
 
