@@ -47,6 +47,19 @@
 //! - The crispy "previous BEX section" retry (`deh_main.c:319-328`) is
 //!   not modeled: an unrecognized line after a BEX section is captured as
 //!   an unknown section instead, which is the lossless superset.
+//!
+//! ## The mbf21 keys (F3-C C2)
+//!
+//! The `Thing` / `Frame` / `Weapon` key tables grew the mbf21 rows
+//! additively (dsda `d_deh.c:1141-1147`, `:1319-1327`, `:1357-1358` --
+//! the field tables; parse arms `:2098-2148`, `:2229-2302`,
+//! `:2512-2557`). Every new key follows the landed conventions: the
+//! tolerant atoi value plus a Warning on malformed input, and the raw
+//! capture for everything semantic (group offsets, flag decodes, the
+//! Args `defined_codeptr_args` bits) is applier-side. mbf21 adds no
+//! patch sections, so section dispatch is unchanged; a numeric-vs-
+//! mnemonic `MBF21 Bits` value routes exactly like the vanilla `Bits`
+//! key (numeric -> the plain slot, mnemonic -> the `_mnemonics` slot).
 
 use super::ir::{
     DehAmmo, DehBexCodepointers, DehBexInclude, DehBexPars, DehBexStrings, DehCheat,
@@ -402,6 +415,14 @@ impl<'a> Parser<'a>
             bits: None,
             bits_mnemonics: None,
             respawn_frame: None,
+            infighting_group: None,
+            projectile_group: None,
+            splash_group: None,
+            mbf21_bits: None,
+            mbf21_bits_mnemonics: None,
+            rip_sound: None,
+            fast_speed: None,
+            melee_range: None,
             unknown_keys: Vec::new()
         }
         )
@@ -421,6 +442,9 @@ impl<'a> Parser<'a>
             codep_frame: None,
             unknown1: None,
             unknown2: None,
+            args: [None; 8],
+            mbf21_bits: None,
+            mbf21_bits_mnemonics: None,
             unknown_keys: Vec::new()
         }
         )
@@ -507,6 +531,9 @@ impl<'a> Parser<'a>
             bobbing_frame: None,
             shooting_frame: None,
             firing_frame: None,
+            ammopershot: None,
+            mbf21_bits: None,
+            mbf21_bits_mnemonics: None,
             unknown_keys: Vec::new()
         }
         )
@@ -732,6 +759,38 @@ impl<'a> Parser<'a>
         else if key.eq_ignore_ascii_case("Unknown 2")
         {
             m.unknown2 = Some(self.int_field(line, key, value));
+        }
+        else if key.eq_ignore_ascii_case("Args1")
+            || key.eq_ignore_ascii_case("Args2")
+            || key.eq_ignore_ascii_case("Args3")
+            || key.eq_ignore_ascii_case("Args4")
+            || key.eq_ignore_ascii_case("Args5")
+            || key.eq_ignore_ascii_case("Args6")
+            || key.eq_ignore_ascii_case("Args7")
+            || key.eq_ignore_ascii_case("Args8")
+        {
+            // mbf21 codepointer args (dsda d_deh.c:2229-2276): the slot
+            // ordinal comes from the key itself; presence marks the
+            // reference's `defined_codeptr_args` bit, which the applier
+            // accumulates for the post-parse default fill.
+            let slot = key.chars().last().unwrap_or('1');
+            let index = (slot as u8 - b'1').min(7) as usize;
+            m.args[index] = Some(self.int_field(line, key, value));
+        }
+        else if key.eq_ignore_ascii_case("MBF21 Bits")
+        {
+            // The state-flag decode (dsda d_deh.c:2277-2302): numeric is
+            // the bit-position encoding, non-numeric the mnemonic list;
+            // both decode applier-side.
+            match self.numeric_value(value)
+            {
+                Some(parsed) => m.mbf21_bits = Some(parsed),
+                None =>
+                {
+                    self.warn_at(line, &format!("non-integer value '{value}' for '{key}'"));
+                    m.mbf21_bits_mnemonics = Some(value.to_string());
+                }
+            }
         }
         else
         {
@@ -985,6 +1044,52 @@ impl<'a> Parser<'a>
         {
             m.respawn_frame = Some(self.int_field(line, key, value));
         }
+        else if key.eq_ignore_ascii_case("Infighting group")
+        {
+            // The raw patch value; the >= 0 validation and the + IG_END
+            // engine offset are applier-side (dsda d_deh.c:1997-2005).
+            m.infighting_group = Some(self.int_field(line, key, value));
+        }
+        else if key.eq_ignore_ascii_case("Projectile group")
+        {
+            // The raw patch value; the GROUPLESS decode and the + PG_END
+            // offset are applier-side (dsda d_deh.c:2006-2012).
+            m.projectile_group = Some(self.int_field(line, key, value));
+        }
+        else if key.eq_ignore_ascii_case("Splash group")
+        {
+            // The raw patch value; the >= 0 validation and the + SG_END
+            // engine offset are applier-side (dsda d_deh.c:2013-2021).
+            m.splash_group = Some(self.int_field(line, key, value));
+        }
+        else if key.eq_ignore_ascii_case("MBF21 Bits")
+        {
+            // The vanilla `Bits` shape (dsda d_deh.c:2098-2108): a
+            // numeric value is the bit-position encoding
+            // (deh_translate_bits), a non-numeric value the mnemonic
+            // list; both decode applier-side.
+            match self.numeric_value(value)
+            {
+                Some(parsed) => m.mbf21_bits = Some(i64::from(parsed)),
+                None =>
+                {
+                    self.warn_at(line, &format!("non-integer value '{value}' for '{key}'"));
+                    m.mbf21_bits_mnemonics = Some(value.to_string());
+                }
+            }
+        }
+        else if key.eq_ignore_ascii_case("Rip sound")
+        {
+            m.rip_sound = Some(self.int_field(line, key, value));
+        }
+        else if key.eq_ignore_ascii_case("Fast speed")
+        {
+            m.fast_speed = Some(self.int_field(line, key, value));
+        }
+        else if key.eq_ignore_ascii_case("Melee range")
+        {
+            m.melee_range = Some(self.int_field(line, key, value));
+        }
         else
         {
             self.unknown_field(&mut m.unknown_keys, line, key, value);
@@ -1024,6 +1129,27 @@ impl<'a> Parser<'a>
         else if key.eq_ignore_ascii_case("Firing frame")
         {
             m.firing_frame = Some(self.int_field(line, key, value));
+        }
+        else if key.eq_ignore_ascii_case("Ammo per shot")
+        {
+            // mbf21 (dsda d_deh.c:2527-2531): the write also raises the
+            // weapon's WIF_ENABLEAPS intflag, which the applier owns.
+            m.ammopershot = Some(self.int_field(line, key, value));
+        }
+        else if key.eq_ignore_ascii_case("MBF21 Bits")
+        {
+            // The weapon-flag decode (dsda d_deh.c:2532-2556): numeric is
+            // the bit-position encoding, non-numeric the mnemonic list;
+            // both decode applier-side.
+            match self.numeric_value(value)
+            {
+                Some(parsed) => m.mbf21_bits = Some(parsed),
+                None =>
+                {
+                    self.warn_at(line, &format!("non-integer value '{value}' for '{key}'"));
+                    m.mbf21_bits_mnemonics = Some(value.to_string());
+                }
+            }
         }
         else if key.eq_ignore_ascii_case("Decal")
             || key.eq_ignore_ascii_case("Ammo use")
@@ -1175,6 +1301,17 @@ impl<'a> Parser<'a>
             self.warn_at(line, &format!("non-integer value '{value}' for '{key}'"));
         }
         parsed
+    }
+
+    /// The numeric half of the mbf21 `MBF21 Bits` keys: `Some` when the
+    /// value parses as a well-formed integer (the reference's
+    /// `bGetData == 1` numeric arm, `d_deh.c:2099`), `None` when it is a
+    /// mnemonic list (`bGetData == 2`); the caller warns on `None` like
+    /// the vanilla `Bits` arm does. No diagnostic of its own.
+    fn numeric_value(&self, value: &str) -> Option<i32>
+    {
+        let (parsed, well_formed) = atoi(value);
+        if well_formed { Some(parsed) } else { None }
     }
 
     /// Unmodeled key inside a known section: raw-captured and reported,
@@ -2185,5 +2322,169 @@ par 1 1 30
         let doc = parse("Ammo 0\nPer ammo = 10");
         assert!(matches!(doc.mutations.first().unwrap(), DehMutation::Ammo(_)));
         assert!(doc.is_ok());
+    }
+
+    // -------------------------------------------------------------------
+    // The mbf21 extension keys (F3-C C2).
+    //
+    // The fixture shapes are the mbf21 spec's own dehacked examples
+    // (`reference/mbf21/docs/spec.md:77-108`, `:155`, `:208`, `:217`)
+    // against the dsda key tables (`d_deh.c:1141-1147`, `:1319-1327`,
+    // `:1357-1358`).
+
+    /// The mbf21 Thing example block: the spec's Imp/Baron groups
+    /// (spec.md:77-81) plus every new Thing key, one of them in the
+    /// numeric `MBF21 Bits` form.
+    const MBF21_THING_FIXTURE: &str = "\
+Thing 12 (Imp)
+ID # = 3001
+Projectile group = -1
+Splash group = 0
+Infighting group = 4
+MBF21 Bits = LOGRAV+DMGIGNORED+MAP07BOSS1
+Rip sound = 3
+Fast speed = 16
+Melee range = 65536
+
+Thing 17 (Baron)
+MBF21 Bits = 9
+";
+
+    #[test]
+    fn mbf21_thing_keys_parse_typed_with_no_raw_capture()
+    {
+        let doc = parse(MBF21_THING_FIXTURE);
+        assert!(doc.is_ok(), "diagnostics: {:?}", doc.diagnostics);
+        assert_eq!(doc.mutations.len(), 2);
+
+        // The DSDHacked-additive contract, half one: every mbf21 key
+        // lands in its typed slot -- nothing falls into the raw captures
+        // (no Unknown mutation, no unknown_keys field).
+        match doc.mutations.first().unwrap()
+        {
+            DehMutation::Thing(t) =>
+            {
+                assert_eq!(t.index, 12);
+                assert_eq!(t.id, Some(3001));
+                assert_eq!(t.projectile_group, Some(-1));
+                assert_eq!(t.splash_group, Some(0));
+                assert_eq!(t.infighting_group, Some(4));
+                assert_eq!(t.mbf21_bits, None);
+                assert_eq!(
+                    t.mbf21_bits_mnemonics.as_deref(),
+                    Some("LOGRAV+DMGIGNORED+MAP07BOSS1")
+                );
+                assert_eq!(t.rip_sound, Some(3));
+                assert_eq!(t.fast_speed, Some(16));
+                assert_eq!(t.melee_range, Some(65536));
+                assert!(t.unknown_keys.is_empty());
+            }
+            other => panic!("expected thing, got {other:?}")
+        }
+
+        // The numeric `MBF21 Bits` form takes the plain slot (the
+        // reference's bGetData==1 arm); the raw value rides to the
+        // applier's bit-position decode.
+        match doc.mutations.get(1).unwrap()
+        {
+            DehMutation::Thing(t) =>
+            {
+                assert_eq!(t.index, 17);
+                assert_eq!(t.mbf21_bits, Some(9));
+                assert_eq!(t.mbf21_bits_mnemonics, None);
+            }
+            other => panic!("expected second thing, got {other:?}")
+        }
+
+        // The mnemonic form warns once per use, exactly like the vanilla
+        // `Bits` mnemonic arm (additive visibility over the reference's
+        // silent deh_GetData==2 path) -- and never threatens loadability.
+        assert_eq!(doc.diagnostics.len(), 1);
+        assert_eq!(doc.diagnostics[0].severity, DehSeverity::Warning);
+        assert_eq!(doc.diagnostics[0].line, 6);
+        assert!(doc.diagnostics[0].message.contains("MBF21 Bits"));
+    }
+
+    #[test]
+    fn mbf21_frame_args_and_bits_parse_typed()
+    {
+        let doc = parse("Frame 6\nArgs1 = 12\nArgs8 = -45\nMBF21 Bits = SKILL5FAST\n");
+        assert!(doc.is_ok(), "diagnostics: {:?}", doc.diagnostics);
+
+        match doc.mutations.first().unwrap()
+        {
+            DehMutation::Frame(f) =>
+            {
+                assert_eq!(f.index, 6);
+                let mut args = [None; 8];
+                args[0] = Some(12);
+                args[7] = Some(-45);
+                assert_eq!(f.args, args);
+                assert_eq!(f.mbf21_bits, None);
+                assert_eq!(f.mbf21_bits_mnemonics.as_deref(), Some("SKILL5FAST"));
+                assert!(f.unknown_keys.is_empty());
+            }
+            other => panic!("expected frame, got {other:?}")
+        }
+
+        // The numeric state-flag form.
+        let doc = parse("Frame 6\nMBF21 Bits = 1\n");
+        match doc.mutations.first().unwrap()
+        {
+            DehMutation::Frame(f) => assert_eq!(f.mbf21_bits, Some(1)),
+            other => panic!("expected frame, got {other:?}")
+        }
+        assert!(doc.is_ok());
+    }
+
+    #[test]
+    fn mbf21_weapon_keys_parse_typed()
+    {
+        let doc = parse("Weapon 6\nAmmo per shot = 40\nMBF21 Bits = SILENT+NOAUTOFIRE\n");
+        assert!(doc.is_ok(), "diagnostics: {:?}", doc.diagnostics);
+
+        match doc.mutations.first().unwrap()
+        {
+            DehMutation::Weapon(w) =>
+            {
+                assert_eq!(w.index, 6);
+                assert_eq!(w.ammopershot, Some(40));
+                assert_eq!(w.mbf21_bits, None);
+                assert_eq!(w.mbf21_bits_mnemonics.as_deref(), Some("SILENT+NOAUTOFIRE"));
+                assert!(w.unknown_keys.is_empty());
+            }
+            other => panic!("expected weapon, got {other:?}")
+        }
+
+        // The numeric weapon-flag form.
+        let doc = parse("Weapon 0\nMBF21 Bits = 56\n");
+        match doc.mutations.first().unwrap()
+        {
+            DehMutation::Weapon(w) => assert_eq!(w.mbf21_bits, Some(56)),
+            other => panic!("expected weapon, got {other:?}")
+        }
+        assert!(doc.is_ok());
+    }
+
+    #[test]
+    fn mbf21_malformed_values_keep_the_tolerant_zero_and_warn()
+    {
+        // The standing atoi-tolerance convention extends to the new keys:
+        // the value lands (0), the Warning names the key.
+        let doc = parse("Thing 1 (Imp)\nMelee range = ten\nInfighting group = 2\n");
+        assert!(doc.is_ok());
+
+        match doc.mutations.first().unwrap()
+        {
+            DehMutation::Thing(t) =>
+            {
+                assert_eq!(t.melee_range, Some(0));
+                assert_eq!(t.infighting_group, Some(2));
+            }
+            other => panic!("expected thing, got {other:?}")
+        }
+        assert_eq!(doc.diagnostics.len(), 1);
+        assert_eq!(doc.diagnostics[0].severity, DehSeverity::Warning);
+        assert_eq!(doc.diagnostics[0].line, 2);
     }
 }

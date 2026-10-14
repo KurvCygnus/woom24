@@ -24,6 +24,26 @@
 //! `DehFrame::index`, ...) are stored **file-verbatim**; the vanilla
 //! thing-numbering offset ("dehacked files are indexed from 1",
 //! `deh_thing.c:233-234`) and range validation belong to the applier.
+//!
+//! ## The mbf21 extension surface (F3-C C2)
+//!
+//! mbf21 defines NO new patch sections: the surface is new keys inside
+//! the existing `Thing` / `Frame` / `Weapon` blocks (the dsda field
+//! tables, `reference/dsda-doom/prboom2/src/d_deh.c:1141-1147`,
+//! `:1319-1327`, `:1357-1358`) plus 28 new `[CODEPTR]` mnemonics
+//! (`:1514-1542`, resolved applier-side) and the `BFG Cells/Shot` misc
+//! alias (`:2803-2807`). Per the DSDHacked-additive contract the vanilla
+//! payloads above are untouched; the new keys are NEW payload fields.
+//! Two fields need the raw-vs-decoded split the vanilla `Bits` pair
+//! pioneered: a `MBF21 Bits` value that parses as a number is the
+//! reference's bit-position encoding (`deh_translate_bits`,
+//! `d_deh.c:1169-1183`) and lands in the plain slot; a non-numeric value
+//! is the `+`/`,`/`|`/space-separated mnemonic list
+//! (`deh_stringToFlags`, `d_deh.c:1556-1575`) and lands in the
+//! `_mnemonics` slot for the applier's decoder. The thing group values
+//! are stored **patch-verbatim**: the reference's engine-side offsets
+//! (`+ IG_END` / `PG_END` / `SG_END`, `d_deh.c:1997-2021`) are semantic
+//! and decode applier-side, exactly like `DehMisc::monsters_infight`.
 
 /// A parse-time problem with its source position. Warnings mirror the
 /// reference parser's `DEH_Warning` (keep parsing, keep the data) plus
@@ -134,6 +154,22 @@ pub struct DehFrame
     /// `Unknown 1` / `Unknown 2` (`misc1` / `misc2`).
     pub unknown1: Option<i32>,
     pub unknown2: Option<i32>,
+    /// mbf21 `Args1..Args8` (`state_t::args[0..7]`), file-verbatim
+    /// integers (`d_deh.c:1319-1326`, parse `:2229-2276`). Presence marks
+    /// the reference's `defined_codeptr_args` bit: the post-parse pass
+    /// default-fills only the args the patch never set
+    /// (`d_deh.c:3440-3443`). The engine slot is `statearg_t` = `long
+    /// long` (`info.h:5755`); the deh value is int-width and the applier
+    /// sign-extends, so the IR keeps the parsed i32.
+    pub args: [Option<i32>; 8],
+    /// mbf21 `MBF21 Bits` (`state_t::flags`) as the numeric bit-position
+    /// encoding when the value was numeric (`d_deh.c:2277-2301`); the
+    /// only defined flag is `STATEF_SKILL5FAST` (`info.h:5769`).
+    pub mbf21_bits: Option<i32>,
+    /// mbf21 `MBF21 Bits` as written when the value was NOT numeric: the
+    /// mnemonic list decodes against the `deh_stateflags_mbf21` table
+    /// (`d_deh.c:1330-1333`, `:2285-2298`) applier-side.
+    pub mbf21_bits_mnemonics: Option<String>,
     pub unknown_keys: Vec<DehField>
 }
 
@@ -288,6 +324,37 @@ pub struct DehThing
     pub bits_mnemonics: Option<String>,
     /// `Respawn frame` (`raisestate`).
     pub respawn_frame: Option<i32>,
+    /// mbf21 `Infighting group`: the RAW patch value; the applier applies
+    /// the reference's `>= 0` validation (a hard error, dsda
+    /// `d_deh.c:1997-2005`) and the `+ IG_END` engine offset.
+    pub infighting_group: Option<i32>,
+    /// mbf21 `Projectile group`: the RAW patch value; negative means
+    /// `PG_GROUPLESS`, anything else gains the `+ PG_END` offset (dsda
+    /// `d_deh.c:2006-2012`).
+    pub projectile_group: Option<i32>,
+    /// mbf21 `Splash group`: the RAW patch value; the applier applies the
+    /// reference's `>= 0` validation (a hard error, dsda
+    /// `d_deh.c:2013-2021`) and the `+ SG_END` engine offset.
+    pub splash_group: Option<i32>,
+    /// mbf21 `MBF21 Bits` (`flags2`, the 19 `MF2_*` bits) as the
+    /// reference's numeric bit-position encoding when the value was
+    /// numeric (`deh_translate_bits`, `d_deh.c:2098-2108`). The engine
+    /// field is `u64` (`info.h:6576`), hence the i64 slot.
+    pub mbf21_bits: Option<i64>,
+    /// mbf21 `MBF21 Bits` as written when the value was NOT numeric: the
+    /// mnemonic list decodes against the `deh_mobjflags_mbf21` table
+    /// (`d_deh.c:1266-1287`, `:2105`) applier-side.
+    pub mbf21_bits_mnemonics: Option<String>,
+    /// mbf21 `Rip sound` (`ripsound`): the sound a RIP projectile plays
+    /// ripping through a target (`d_deh.c:2022`, spec.md:133-136).
+    pub rip_sound: Option<i32>,
+    /// mbf21 `Fast speed` (`altspeed`): the nightmare/-fast speed; the
+    /// vanilla-neutral default is `NO_ALTSPEED` = -1 (dsda
+    /// `mobjinfo.c:41`, spec.md:138-141).
+    pub fast_speed: Option<i32>,
+    /// mbf21 `Melee range` (`meleerange`), fixed-point like `Radius`
+    /// (`d_deh.c:2024`, spec.md:143-148).
+    pub melee_range: Option<i32>,
     pub unknown_keys: Vec<DehField>
 }
 
@@ -311,6 +378,21 @@ pub struct DehWeapon
     pub shooting_frame: Option<i32>,
     /// `Firing frame` (`flashstate`).
     pub firing_frame: Option<i32>,
+    /// mbf21 `Ammo per shot` (`ammopershot`): fire feasibility, refire
+    /// and native subtract read it only when the weapon's
+    /// `WIF_ENABLEAPS` intflag is set, which the applier raises on this
+    /// key (`d_deh.c:2527-2531`, `d_items.h:43`; spec.md:190-201). The
+    /// engine default row carries the spec-default values UNSET
+    /// (`intflags` 0).
+    pub ammopershot: Option<i32>,
+    /// mbf21 `MBF21 Bits` (the 6 `WPF_*` weapon flags) as the numeric
+    /// bit-position encoding when the value was numeric
+    /// (`d_deh.c:2532-2556`).
+    pub mbf21_bits: Option<i32>,
+    /// mbf21 `MBF21 Bits` as written when the value was NOT numeric: the
+    /// mnemonic list decodes against the `deh_weaponflags_mbf21` table
+    /// (`d_deh.c:1289-1297`, `:2540-2553`) applier-side.
+    pub mbf21_bits_mnemonics: Option<String>,
     pub unknown_keys: Vec<DehField>
 }
 
