@@ -68,7 +68,13 @@
 //! (v203) store -- the M4 R6 deferment persists for MBF, closed for
 //! MBF21 -- and the dsda-only `mapcolor_*` config rows are not in the
 //! table (they are dsda renderer config, absent from
-//! mbf21/docs/options.md's key set).
+//! mbf21/docs/options.md's key set). Review-folded C2 additions to the
+//! list: the argv `-dogs` overlay onto the MBF21 store is an MBF-parity
+//! shape (dsda's mbf21 path reads the store directly, no
+//! `G_GetHelpers`, dsda g_game.c:2785), and the lump parse is now
+//! dsda-exact on both halves (`strncmp`-exact CASE-SENSITIVE keys,
+//! options.c:284; the `%d` digit-prefix value scan that accepts
+//! trailing garbage).
 
 use std::ffi::{c_char, c_int};
 
@@ -189,9 +195,15 @@ pub fn set_config_option(key: *const c_char, value: c_int) -> bool
 fn get_helpers() -> c_int { get_helpers_with_fallback(cfg_knobs().dogs as c_int) }
 
 /// The parameterized core of [`get_helpers`]: the no-parm fallback is
-/// the caller's store value, so the MBF and MBF21 session rows overlay
-/// their own dogs (dsda's single `G_GetHelpers` reads `default_dogs`
-/// the store carried, g_game.c:2792's `options->player_helpers` shape).
+/// the caller's store value. DISCLOSED DEVIATION (the C1 review's
+/// finding): dsda's mbf21 path has NO `G_GetHelpers` at all --
+/// `dogs = netgame ? 0 : options->player_helpers` reads the store
+/// directly (dsda g_game.c:2785); `G_GetHelpers` is MBF's argv reader
+/// (mbf g_game.c:1817-1823). Our overlay of `-dog`/`-dogs` onto the
+/// MBF21 store is therefore an MBF-parity shape, not dsda-mbf21
+/// parity: an mbf21 recording made with `-dogs N` carries N where dsda
+/// would carry the store value (recorded in the module doc's deviation
+/// list).
 fn get_helpers_with_fallback(fallback: c_int) -> c_int
 {
     let mut j = crate::doom::m_argv::lookup::check_parm(c"-dog".as_ptr());
@@ -449,6 +461,37 @@ pub fn parse_options_lump(data: &[u8]) -> OptionsLumpScan
     scan
 }
 
+/// `sscanf("%d")` over one whitespace token: optional sign, then a
+/// DECIMAL DIGIT PREFIX -- the scan ends at the first non-digit and
+/// accepts trailing garbage, exactly like the reference's
+/// `sscanf(..., "%79s %d", ...)` value half (`dsda options.c:276-298`;
+/// the review's finding: `str::parse` would reject `2abc` where the
+/// reference scans 2). Overflow clamps at the `c_int` bounds where C
+/// is UB, deterministic. `None` when the token has no digit run (the
+/// scan's `count != 2` skip).
+fn sscanf_percent_d(token: &str) -> Option<c_int>
+{
+    let bytes = token.as_bytes();
+    let digits_start = usize::from(matches!(bytes.first(), Some(b'+') | Some(b'-')));
+    let negative = bytes.first() == Some(&b'-');
+
+    if digits_start >= bytes.len() || !bytes[digits_start].is_ascii_digit()
+    {
+        return None;
+    }
+
+    let mut acc: i64 = 0;
+    let mut i = digits_start;
+    while i < bytes.len() && bytes[i].is_ascii_digit()
+    {
+        acc = acc.saturating_mul(10).saturating_add(i64::from(bytes[i] - b'0'));
+        i += 1;
+    }
+
+    let signed = if negative { -acc } else { acc };
+    Some(signed.clamp(c_int::MIN as i64, c_int::MAX as i64) as c_int)
+}
+
 /// Decode one OPTIONS line into `scan` (the sscanf half of
 /// `dsda_ParseOptionsLump`, `dsda options.c:276-298`).
 fn parse_options_line(line: &[u8], scan: &mut OptionsLumpScan)
@@ -470,7 +513,7 @@ fn parse_options_line(line: &[u8], scan: &mut OptionsLumpScan)
             return;
         }
     };
-    let value = match parts.next().and_then(|v| v.parse::<c_int>().ok())
+    let value = match parts.next().and_then(sscanf_percent_d)
     {
         Some(v) => v,
         None =>
@@ -481,10 +524,11 @@ fn parse_options_line(line: &[u8], scan: &mut OptionsLumpScan)
     };
     for (name, target, min, max) in OPTION_LIST
     {
-        // strcasecmp's contract on byte keys: case-insensitive exact
-        // match (the strncmp(key, option_list[i].key,
-        // OPTIONS_LINE_LENGTH) shape, options.c:284).
-        if key.eq_ignore_ascii_case(name)
+        // dsda compares with strncmp (options.c:284): CASE-SENSITIVE,
+        // byte-exact -- a non-canonical-case key is an unknown-key skip
+        // there, and here too (the review's finding: the landed
+        // case-insensitive match was a misattributed strcasecmp).
+        if key == name
         {
             scan.applied += 1;
             apply_option_row(target, between(min, max, value));
@@ -815,18 +859,33 @@ monkeys
     /// chars per line stopping at `\n`, so an 80+ char line SPLITS and
     /// the tail parses (as garbage) on its own; a NUL byte in the lump
     /// ENDS the whole scan (`dsda_ReadOption`'s while condition). The
-    /// case-insensitive key match mirrors the reference strncmp.
+    /// key match is the reference's strncmp: CASE-SENSITIVE, byte-exact
+    /// (a non-canonical-case row is an unknown-key skip, options.c:284),
+    /// and the value is the `%d` digit-prefix scan (trailing garbage
+    /// parses; the leading digit run wins).
     #[test]
     fn parse_options_lump_line_windowing_and_nul_stop()
     {
         let _g = ENGINE_STATICS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let saved = mbf21_cfg_state();
 
-        // Case-insensitive key + CRLF tolerance (the \r rides the value
-        // token's whitespace trim).
-        let scan = parse_options_lump(b"COMP_LEDGEBLOCK 0\r\n");
+        // CRLF tolerance (the \r rides the value token's whitespace
+        // trim) on the canonical-case key.
+        let scan = parse_options_lump(b"comp_ledgeblock 0\r\n");
         assert_eq!(scan.applied, 1);
         assert_eq!(mbf21_cfg_state().comp[28], 0);
+
+        // The case-SENSITIVE key match: non-canonical case is the
+        // unknown-key skip, exactly like dsda's strncmp.
+        let scan = parse_options_lump(b"COMP_LEDGEBLOCK 0\r\n");
+        assert_eq!(scan.applied, 0, "strncmp is case-sensitive: the row skips");
+        assert_eq!(scan.skipped, 1);
+
+        // The %d digit-prefix scan: `1abc` scans as 1 (windowed to the
+        // row's 0..1 range), where a whole-token parse would skip.
+        let scan = parse_options_lump(b"comp_staylift 1abc\n");
+        assert_eq!(scan.applied, 1);
+        assert_eq!(mbf21_cfg_state().comp[14], 1);
 
         // A NUL byte stops the scan: the row after it never applies.
         let scan = parse_options_lump(b"comp_staylift 1\0comp_zerotags 1\n");

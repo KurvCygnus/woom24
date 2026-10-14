@@ -293,8 +293,11 @@ mod tests
                 Feature::MbfDoorStuck,
             ] as &[Feature]
         );
-        // Every capability is answered by exactly one tier: a capability
-        // defined but enabled by NO profile arm is a dead query.
+        // Every capability is answered by AT LEAST ONE tier: a capability
+        // defined but enabled by NO profile arm is a dead query. Rows
+        // legitimately share capabilities (each mbf-family tier carries
+        // the whole previous row's set), so the assertion is any-tier,
+        // not one-tier (the C1 review's stale-comment finding).
         for cap in ALL
         {
             assert!(
