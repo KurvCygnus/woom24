@@ -55,12 +55,41 @@
 //! | `[PARS]` | `par <e> <m> <t>` / `par <m> <t>` | woof `deh_bex_partimes.c:57-94` |
 //! | `INCLUDE` | `INCLUDE [NOTEXT] <file>` | woof `deh_bex_includes.c:48-52` |
 //!
+//! ## The mbf21 extension keys (F3-C C2)
+//!
+//! mbf21 adds NO patch sections -- the surface is new keys inside the
+//! existing Thing/Frame/Weapon blocks, new `[CODEPTR]` mnemonics, and
+//! the `BFG Cells/Shot` alias. Reference authority: the dsda parser's
+//! field tables and parse arms (`reference/dsda-doom/prboom2/src/
+//! d_deh.c`), semantics `reference/mbf21/docs/spec.md`.
+//!
+//! | Section | mbf21 keys (reference) | Engine write |
+//! |---|---|---|
+//! | Thing | `Infighting group`, `Projectile group`, `Splash group` (patch-verbatim; engine offset + validation applier-side, dsda `d_deh.c:1997-2021`), `MBF21 Bits` -> `flags2` (`:2098-2108`, mnemonics `:1266-1287`), `Rip sound` (`:2022`), `Fast speed` (`:2023`), `Melee range` (`:2024`) | `mbf21::MOBJ_EXT` |
+//! | Frame | `Args1..Args8` -> `state_t::args[8]` (`:2229-2276`), `MBF21 Bits` -> `state_t::flags` (`:2277-2302`, `STATEF_SKILL5FAST` `:1330-1333`) | `mbf21::STATE_EXT` |
+//! | Weapon | `Ammo per shot` -> `ammopershot` + `WIF_ENABLEAPS` (`:2527-2531`), `MBF21 Bits` -> `weaponinfo_t::flags` (`:2532-2556`, mnemonics `:1289-1297`) | `d_items::weaponinfo` (grown `repr(C)` table) |
+//! | Misc | `BFG Cells/Shot` also writes the BFG weapon's `ammopershot` (`:2803-2807`); the post-load mismatch check `:3410-3416` | `deh_bfg_cells_per_shot` + `weaponinfo[6]` |
+//! | `[CODEPTR]` | the 28 new mnemonics (`:1514-1542`) resolve with their C3 pointer bodies; meanwhile the mnemonic is recognized, its arg metadata drives the post-parse pass, and only the pointer write is deferred (warned) | `states[].action` + `mbf21::STATE_EXT` |
+//!
+//! The mbf21 state/mobj columns live OUT of the C-ABI structs, in the
+//! `mbf21` side tables -- see that module's doc for the spec-3
+//! rationale. The post-parse pass (dsda `PostProcessDeh`,
+//! `d_deh.c:3405-3475`, called once after ALL `-deh` files,
+//! `d_main.c:2190`): the BFG/aps mismatch check, the per-state
+//! excess-args hard error (`spec.md:219` mandates it: "an error must be
+//! thrown on startup"), the unset-args default fill from the
+//! per-pointer table (`:1514-1542`), and the thing-index /
+//! flag-mnemonic arg translations (the index translation is the
+//! identity on our fixed table -- `dsda_TranslateDehMobjIndex` is
+//! `index - 1 + 1` without a deh-number hash, `dsda/mobjinfo.c:76-79`).
+//!
 //! Structural rules (comment/blank/assignment, signature, line routing)
 //! live in `parser`'s module docs with their `deh_main.c` citations.
 
 pub mod apply;
 pub mod ir;
 pub mod lexer;
+pub mod mbf21;
 pub mod parser;
 pub mod texttable;
 

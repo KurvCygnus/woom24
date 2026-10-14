@@ -39,5 +39,6 @@ pub mod table;
 //* path-stability re-export: the five freeze-zone consumers (st_stuff,
 //* p_inter/give, p_pspr/{actions,engine,weapons}) import `weaponinfo`
 //* through this module root. Data tier -- upstream name + #[no_mangle]
-//* retained at the definition.
-pub use table::{weaponinfo, weaponinfo_t};
+//* retained at the definition. The mbf21 `WIF_*` internal flag rides
+//* along (the deh applier sets it, `d_items.h:43`).
+pub use table::{weaponinfo, weaponinfo_t, WIF_ENABLEAPS};

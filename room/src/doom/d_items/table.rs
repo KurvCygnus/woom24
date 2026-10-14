@@ -38,11 +38,39 @@ const am_noammo: c_int = 5;
 // wp_nochange (= NUMWEAPONS) and segfaulting on weaponinfo[9].
 
 // ---------------------------------------------------------------------------
+// mbf21 weapon flags (d_items.h)
+// ---------------------------------------------------------------------------
+
+/// `WIF_ENABLEAPS`: the `ammopershot` field is deh-authoritative for
+/// this weapon (`d_items.h:43`; set by the deh `Ammo per shot` key,
+/// dsda `d_deh.c:2527-2531`).
+pub const WIF_ENABLEAPS: c_int = 0x00000001;
+
+/// `WPF_NOFLAG` (`d_items.h:47`).
+pub const WPF_NOFLAG: c_int = 0x00000000;
+/// `WPF_NOTHRUST`: doesn't thrust mobjs (`d_items.h:48`).
+pub const WPF_NOTHRUST: c_int = 0x00000001;
+/// `WPF_SILENT`: weapon is silent (`d_items.h:49`).
+pub const WPF_SILENT: c_int = 0x00000002;
+/// `WPF_NOAUTOFIRE`: weapon won't autofire in A_WeaponReady
+/// (`d_items.h:50`).
+pub const WPF_NOAUTOFIRE: c_int = 0x00000004;
+/// `WPF_FLEEMELEE`: monsters consider it a melee weapon (`d_items.h:51`).
+pub const WPF_FLEEMELEE: c_int = 0x00000008;
+/// `WPF_AUTOSWITCHFROM`: can be switched away from when ammo is picked
+/// up (`d_items.h:52`).
+pub const WPF_AUTOSWITCHFROM: c_int = 0x00000010;
+/// `WPF_NOAUTOSWITCHTO`: cannot be switched to when ammo is picked up
+/// (`d_items.h:53`).
+pub const WPF_NOAUTOSWITCHTO: c_int = 0x00000020;
+
+// ---------------------------------------------------------------------------
 // Weapon info table
 // ---------------------------------------------------------------------------
 
 /// Weapon info: sprite frames, ammunition use.
-/// Matches `weaponinfo_t` from `d_items.h`.
+/// Matches `weaponinfo_t` from `d_items.h` (the vanilla prefix; the
+/// three mbf21 tail fields follow dsda's `doom_weaponinfo` row).
 #[repr(C)]
 pub struct weaponinfo_t
 {
@@ -58,6 +86,20 @@ pub struct weaponinfo_t
     pub atkstate: c_int,
     /// State index for the muzzle-flash animation (`S_NULL` if none).
     pub flashstate: c_int,
+    /// mbf21 `ammopershot`: the per-shot ammo cost when
+    /// `WIF_ENABLEAPS` is set (`d_items.h:65`; deh key dsda
+    /// `d_deh.c:2527-2531`, `spec.md:190-201`). The defaults here are
+    /// dsda's compiled-in `doom_weaponinfo` values (`d_items.c:54-175`)
+    /// riding UNSET (`intflags` 0) -- no consumer reads them until the
+    /// C3/C7 mbf21 weapon work gates on the tier.
+    pub ammopershot: c_int,
+    /// mbf21 internal weapon flags (`d_items.h:66`): bit 0 is
+    /// `WIF_ENABLEAPS`.
+    pub intflags: c_int,
+    /// mbf21 `WPF_*` weapon flags (`d_items.h:67`; `spec.md:150-179`).
+    /// Defaults are the spec's per-weapon row, exactly dsda's
+    /// `doom_weaponinfo` (`d_items.c:54-175`).
+    pub flags: c_int,
 }
 
 /// Number of weapons in the game (fist through super shotgun).
@@ -82,6 +124,9 @@ pub static mut weaponinfo: [weaponinfo_t; NUMWEAPONS] = [
         readystate: S_PUNCH,
         atkstate: S_PUNCH1,
         flashstate: S_NULL,
+        ammopershot: 1,
+        intflags: 0,
+        flags: WPF_FLEEMELEE | WPF_AUTOSWITCHFROM | WPF_NOAUTOSWITCHTO,
     },
     // pistol
     weaponinfo_t
@@ -92,6 +137,9 @@ pub static mut weaponinfo: [weaponinfo_t; NUMWEAPONS] = [
         readystate: S_PISTOL,
         atkstate: S_PISTOL1,
         flashstate: S_PISTOLFLASH,
+        ammopershot: 1,
+        intflags: 0,
+        flags: WPF_AUTOSWITCHFROM,
     },
     // shotgun
     weaponinfo_t
@@ -102,6 +150,9 @@ pub static mut weaponinfo: [weaponinfo_t; NUMWEAPONS] = [
         readystate: S_SGUN,
         atkstate: S_SGUN1,
         flashstate: S_SGUNFLASH1,
+        ammopershot: 1,
+        intflags: 0,
+        flags: WPF_NOFLAG,
     },
     // chaingun
     weaponinfo_t
@@ -112,6 +163,9 @@ pub static mut weaponinfo: [weaponinfo_t; NUMWEAPONS] = [
         readystate: S_CHAIN,
         atkstate: S_CHAIN1,
         flashstate: S_CHAINFLASH1,
+        ammopershot: 1,
+        intflags: 0,
+        flags: WPF_NOFLAG,
     },
     // rocket launcher
     weaponinfo_t
@@ -122,6 +176,9 @@ pub static mut weaponinfo: [weaponinfo_t; NUMWEAPONS] = [
         readystate: S_MISSILE,
         atkstate: S_MISSILE1,
         flashstate: S_MISSILEFLASH1,
+        ammopershot: 1,
+        intflags: 0,
+        flags: WPF_NOAUTOFIRE,
     },
     // plasma rifle
     weaponinfo_t
@@ -132,6 +189,9 @@ pub static mut weaponinfo: [weaponinfo_t; NUMWEAPONS] = [
         readystate: S_PLASMA,
         atkstate: S_PLASMA1,
         flashstate: S_PLASMAFLASH1,
+        ammopershot: 1,
+        intflags: 0,
+        flags: WPF_NOFLAG,
     },
     // BFG 9000
     weaponinfo_t
@@ -142,6 +202,9 @@ pub static mut weaponinfo: [weaponinfo_t; NUMWEAPONS] = [
         readystate: S_BFG,
         atkstate: S_BFG1,
         flashstate: S_BFGFLASH1,
+        ammopershot: 40,
+        intflags: 0,
+        flags: WPF_NOAUTOFIRE,
     },
     // chainsaw(sucks)
     weaponinfo_t
@@ -152,6 +215,9 @@ pub static mut weaponinfo: [weaponinfo_t; NUMWEAPONS] = [
         readystate: S_SAW,
         atkstate: S_SAW1,
         flashstate: S_NULL,
+        ammopershot: 1,
+        intflags: 0,
+        flags: WPF_NOTHRUST | WPF_FLEEMELEE | WPF_NOAUTOSWITCHTO,
     },
     // super shotgun
     weaponinfo_t
@@ -162,6 +228,9 @@ pub static mut weaponinfo: [weaponinfo_t; NUMWEAPONS] = [
         readystate: S_DSGUN,
         atkstate: S_DSGUN1,
         flashstate: S_DSGUNFLASH1,
+        ammopershot: 2,
+        intflags: 0,
+        flags: WPF_NOFLAG,
     },
 ];
 
@@ -205,7 +274,12 @@ mod tests
         }
     }
 
-    /// Verify `weaponinfo_t` is 24 bytes (six `c_int` fields, 4 bytes each).
+    /// Verify `weaponinfo_t` is 36 bytes (nine `c_int` fields, 4 bytes
+    /// each: the vanilla six plus the mbf21 `ammopershot`/`intflags`/
+    /// `flags` tail). NOT pinned against the C oracle: the vendored
+    /// doomgeneric headers are vanilla, and this table has no C reader
+    /// (the C `d_items.c` is ported) -- the growth is the F3-C C2
+    /// struct decision, disclosed in the module docs.
     #[test]
-    fn test_weaponinfo_t_size() { assert_eq!(size_of::<weaponinfo_t>(), 24); }
+    fn test_weaponinfo_t_size() { assert_eq!(size_of::<weaponinfo_t>(), 36); }
 }

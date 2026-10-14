@@ -34,6 +34,27 @@
 //! until F3-C graduates the capture; (b) diagnostics never gate loading
 //! (`is_ok` is metadata, T2 contract item 6) -- Warning AND Error
 //! documents apply, with every diagnostic printed.
+//!
+//! ## The mbf21 arms (F3-C C2)
+//!
+//! The mbf21 keys write the side-table store ([`mbf21`]) and the grown
+//! `weaponinfo` tail; the module doc in `super` carries the key/write
+//! table. The applier stays tier-blind -- dsda applies these fields at
+//! every complevel (`d_deh.c` has no mbf21 gate in the deh path; the
+//! tier gates only the C3 consumers). After ALL documents apply, the
+//! loader runs [`post_process_deh`] -- dsda's `PostProcessDeh`
+//! (`d_deh.c:3405-3475`, called once from `d_main.c:2190`).
+//!
+//! The four reference HARD ERRORS reproduce dsda's unconditional
+//! startup `I_Error`s (the one place the "diagnostics never gate"
+//! posture bends: these are engine aborts in every reference, and
+//! `spec.md:219` mandates the excess-args one): a negative
+//! `Infighting group` / `Splash group` (`d_deh.c:1997-2021`), the
+//! per-state excess-args violation (`:3433-3438`), and the BFG
+//! cells / ammo-per-shot mismatch (`:3410-3416`). Each fires with the
+//! reference's message text; parse-level capture never aborts (the IR
+//! keeps the data -- `ir::DehDocument::is_ok` still answers metadata
+//! only).
 
 use std::ffi::c_char;
 use std::path::{Path, PathBuf};
@@ -43,12 +64,21 @@ use super::ir::{
     DehAmmo, DehBexCodepointers, DehBexPars, DehBexStrings, DehCheat, DehDocument, DehFrame,
     DehMisc, DehMutation, DehPointer, DehSeverity, DehSound, DehThing, DehWeapon
 };
+use super::mbf21::{
+    decode_infighting_group, decode_mnemonic_bits, decode_projectile_group, decode_splash_group,
+    translate_bits, BexptrArgs, MBF21_BEXPTRS, MBF21_MOBJ_FLAG_MNEMONICS,
+    MBF21_STATE_FLAG_MNEMONICS, MBF21_WEAPON_FLAG_MNEMONICS, STANDARD_MOBJ_FLAG_MNEMONICS,
+    STATE_EXT, MOBJ_EXT
+};
 use super::parser::parse_document;
 use super::texttable;
 use crate::doom::d_items::weaponinfo;
+use crate::doom::d_items::WIF_ENABLEAPS;
 use crate::doom::d_player::{NUMAMMO, NUMWEAPONS};
 use crate::doom::g_game::{cpars, deh_initial_bullets, deh_initial_health, pars};
-use crate::doom::info::{deh_action_by_name, mobjinfo, states, NUMMOBJTYPES, NUMSTATES};
+use crate::doom::info::{
+    deh_action_by_name, deh_action_name_by_ptr, mobjinfo, states, NUMMOBJTYPES, NUMSTATES
+};
 use crate::doom::m_argv::{myargc, myargv, M_CheckParm};
 use crate::doom::m_cheat::{cheatseq_t, MAX_CHEAT_LEN};
 use crate::doom::p_inter::{
@@ -102,6 +132,35 @@ fn snapshot_original_actions()
 }
 
 // ---------------------------------------------------------------------------
+// The mbf21 deh-session scratch statics
+// ---------------------------------------------------------------------------
+
+//* The BFG weapon's slot (wp_fist=0 .. wp_bfg=6, the `weaponinfo` order;
+//* dsda `d_player.h` `wp_bfg`). Local to the deh layer so the freeze-zone
+//* p_pspr visibility stays untouched.
+const WP_BFG: usize = 6;
+
+/// The reference's `bfgcells_modified` (`d_deh.c:2806`): a `BFG
+/// Cells/Shot` misc line has been seen, arming the post-load mismatch
+/// check (`:3410-3416`). Reset by [`post_process_deh`] (dsda's
+/// `dsda_FreeDeh*` cleanup, `:3477-3481`).
+static mut BFGCELLS_MODIFIED: bool = false;
+
+/// The reference's `defined_codeptr_args` (`d_deh.c:3420`): per state,
+/// which `Args1..Args8` slots a patch SET (the default fill covers only
+/// the unset ones, `:3440-3443`). Set by the Frame arm, consumed and
+/// reset by [`post_process_deh`].
+static mut DEFINED_CODEPTR_ARGS: [[bool; 8]; NUMSTATES] = [[false; 8]; NUMSTATES];
+
+/// States whose action the patch aimed at an mbf21 codepointer whose
+/// BODY lands with C3: the row index into [`MBF21_BEXPTRS`]. The
+/// `[CODEPTR]` arm records the intent (the mnemonic names the row
+/// uniquely), and the post-parse pass runs against the row's metadata
+/// exactly as dsda's would against the resolved pointer. Reset by
+/// [`post_process_deh`].
+static mut PENDING_BEXPTR: [Option<usize>; NUMSTATES] = [None; NUMSTATES];
+
+// ---------------------------------------------------------------------------
 // The loader: -deh argv, files, INCLUDE
 // ---------------------------------------------------------------------------
 
@@ -119,6 +178,7 @@ pub fn load_from_command_line()
         let base = M_CheckParm(c"-deh".as_ptr().cast_mut());
         if base == 0 { return; }
 
+        let mut applied_any = false;
         let mut index = base as usize;
         while index + 1 < myargc as usize
         {
@@ -134,10 +194,23 @@ pub fn load_from_command_line()
 
             let bex = candidate("bex");
             let deh = candidate("deh");
-            if Path::new(&bex).is_file() { load_file(&bex); }
-            else if Path::new(&deh).is_file() { load_file(&deh); }
+            if Path::new(&bex).is_file()
+            {
+                load_file(&bex);
+                applied_any = true;
+            }
+            else if Path::new(&deh).is_file()
+            {
+                load_file(&deh);
+                applied_any = true;
+            }
             else { i_error!("Cannot find .deh or .bex file named {}", arg); }
         }
+
+        // dsda runs PostProcessDeh once after the whole -deh loop
+        // (d_main.c:2190) -- the args pass must see the FINAL action of
+        // every state across all files (and INCLUDE chains).
+        if applied_any { post_process_deh(); }
     }
 }
 
@@ -315,7 +388,8 @@ fn apply_frame(m: &DehFrame)
     }
 
     // SAFETY: `index` passed the `NUMSTATES` bounds check above, so
-    // every write below lands in a live `states` slot.
+    // every write below lands in a live `states` slot (and the matching
+    // `STATE_EXT` / scratch-static slot exists for every index).
     unsafe
     {
         if let Some(value) = m.sprite_number { states[index].sprite = value; }
@@ -324,6 +398,43 @@ fn apply_frame(m: &DehFrame)
         if let Some(value) = m.next_frame { states[index].nextstate = value; }
         if let Some(value) = m.unknown1 { states[index].misc1 = value; }
         if let Some(value) = m.unknown2 { states[index].misc2 = value; }
+
+        // mbf21 Args1..8 (dsda d_deh.c:2229-2276): the value
+        // sign-extends into the `statearg_t` slot and presence raises
+        // the reference's `defined_codeptr_args` bit (the post-parse
+        // default fill covers only the unset slots).
+        for (slot, value) in m.args.iter().enumerate()
+        {
+            if let Some(value) = value
+            {
+                STATE_EXT[index].args[slot] = i64::from(*value);
+                DEFINED_CODEPTR_ARGS[index][slot] = true;
+            }
+        }
+
+        match (m.mbf21_bits, &m.mbf21_bits_mnemonics)
+        {
+            // The numeric form is the bit-position encoding
+            // (d_deh.c:2279-2282); the i32 sign-extends into the u64
+            // like the reference's uint64_t carrier.
+            (Some(raw), _) =>
+            {
+                STATE_EXT[index].flags = translate_bits(raw as u64, MBF21_STATE_FLAG_MNEMONICS) as i32;
+            }
+            // The mnemonic form decodes against the state-flag table
+            // (d_deh.c:2285-2298); an unknown mnemonic logs there and
+            // warns here.
+            (None, Some(raw)) =>
+            {
+                let (value, unknown) = decode_mnemonic_bits(raw, MBF21_STATE_FLAG_MNEMONICS);
+                STATE_EXT[index].flags = value as i32;
+                for word in unknown
+                {
+                    warn(m.line, &format!("could not find MBF21 frame bit mnemonic {}", word));
+                }
+            }
+            (None, None) => {}
+        }
     }
 }
 
@@ -381,11 +492,45 @@ fn apply_bex_codepointers(m: &DehBexCodepointers)
                 match deh_action_by_name(name)
                 {
                     Some(action) => unsafe { states[frame].action = Some(action); },
-                    None => warn(entry.line, &format!("invalid mnemonic '{}'", name))
+                    None =>
+                    {
+                        // An mbf21 mnemonic whose pointer BODY lands with
+                        // C3: the intent is knowable (dsda's table names
+                        // the row uniquely, d_deh.c:1515-1542), so record
+                        // it for the post-parse pass and defer only the
+                        // pointer write. Anything else is the standing
+                        // invalid-mnemonic warning.
+                        match pending_bexptr_row(name)
+                        {
+                            Some(row) =>
+                            {
+                                warn(
+                                    entry.line,
+                                    &format!(
+                                        "mbf21 codepointer {} lands with C3; pointer write deferred",
+                                        MBF21_BEXPTRS[row].lookup
+                                    )
+                                );
+                                unsafe { PENDING_BEXPTR[frame] = Some(row); }
+                            }
+                            None => warn(entry.line, &format!("invalid mnemonic '{}'", name))
+                        }
+                    }
                 }
             }
         }
     }
+}
+
+/// Resolves a `[CODEPTR]` mnemonic against the mbf21 row table (dsda's
+/// lookup builds `A_` + mnemonic and compares case-insensitively against
+/// the full spellings, `d_deh.c:1583-1606`): returns the row index.
+fn pending_bexptr_row(name: &str) -> Option<usize>
+{
+    let stripped = name.strip_prefix("A_").unwrap_or(name);
+    MBF21_BEXPTRS.iter().position(
+        |row: &BexptrArgs| { row.lookup.strip_prefix("A_").is_some_and(|short| short.eq_ignore_ascii_case(stripped)) }
+    )
 }
 
 /// `Thing n` -> `mobjinfo[n - 1]`: woof decrements first ("dehacked
@@ -452,6 +597,60 @@ fn apply_thing(m: &DehThing)
         if let Some(value) = m.bits { (*thing).flags = value; }
         if let Some(raw) = &m.bits_mnemonics { (*thing).flags = decode_bits(raw, m.line); }
         if let Some(value) = m.respawn_frame { (*thing).raisestate = value; }
+
+        // mbf21 `Infighting group` (dsda d_deh.c:1997-2005): negative is
+        // the reference's unconditional startup I_Error.
+        if let Some(value) = m.infighting_group
+        {
+            match decode_infighting_group(value)
+            {
+                Ok(group) => MOBJ_EXT[index].infighting_group = group,
+                Err(_) => i_error!("Infighting groups must be >= 0 (check your dehacked)")
+            }
+        }
+
+        // mbf21 `Projectile group` (dsda d_deh.c:2006-2012): negative
+        // decodes to PG_GROUPLESS, no error.
+        if let Some(value) = m.projectile_group
+        {
+            MOBJ_EXT[index].projectile_group = decode_projectile_group(value);
+        }
+
+        // mbf21 `Splash group` (dsda d_deh.c:2013-2021): negative is the
+        // reference's unconditional startup I_Error.
+        if let Some(value) = m.splash_group
+        {
+            match decode_splash_group(value)
+            {
+                Ok(group) => MOBJ_EXT[index].splash_group = group,
+                Err(_) => i_error!("Splash groups must be >= 0 (check your dehacked)")
+            }
+        }
+
+        // mbf21 `MBF21 Bits` -> flags2 (dsda d_deh.c:2098-2108): the
+        // numeric form is the bit-position encoding, the mnemonic form
+        // decodes against the 19-flag table.
+        match (m.mbf21_bits, &m.mbf21_bits_mnemonics)
+        {
+            (Some(raw), _) => MOBJ_EXT[index].flags2 = translate_bits(raw as u64, MBF21_MOBJ_FLAG_MNEMONICS),
+            (None, Some(raw)) =>
+            {
+                let (value, unknown) = decode_mnemonic_bits(raw, MBF21_MOBJ_FLAG_MNEMONICS);
+                MOBJ_EXT[index].flags2 = value;
+                for word in unknown
+                {
+                    warn(m.line, &format!("could not find MBF21 bit mnemonic {}", word));
+                }
+            }
+            (None, None) => {}
+        }
+
+        if let Some(value) = m.rip_sound
+        {
+            write_sfx(std::ptr::addr_of_mut!(MOBJ_EXT[index].ripsound), value, m.line);
+        }
+        if let Some(value) = m.fast_speed { MOBJ_EXT[index].altspeed = value; }
+        if let Some(value) = m.melee_range { MOBJ_EXT[index].meleerange = value; }
     }
 }
 
@@ -533,6 +732,34 @@ fn apply_weapon(m: &DehWeapon)
         if let Some(value) = m.bobbing_frame { (*weapon).readystate = value; }
         if let Some(value) = m.shooting_frame { (*weapon).atkstate = value; }
         if let Some(value) = m.firing_frame { (*weapon).flashstate = value; }
+
+        // mbf21 `Ammo per shot` (dsda d_deh.c:2527-2531): the write also
+        // raises WIF_ENABLEAPS, the "field is deh-authoritative" marker.
+        if let Some(value) = m.ammopershot
+        {
+            (*weapon).ammopershot = value;
+            (*weapon).intflags |= WIF_ENABLEAPS;
+        }
+
+        // mbf21 `MBF21 Bits` -> the WPF_* flags (dsda d_deh.c:2532-2556):
+        // numeric is the bit-position encoding, mnemonic the 6-flag table.
+        match (m.mbf21_bits, &m.mbf21_bits_mnemonics)
+        {
+            (Some(raw), _) =>
+            {
+                (*weapon).flags = translate_bits(raw as u64, MBF21_WEAPON_FLAG_MNEMONICS) as i32;
+            }
+            (None, Some(raw)) =>
+            {
+                let (value, unknown) = decode_mnemonic_bits(raw, MBF21_WEAPON_FLAG_MNEMONICS);
+                (*weapon).flags = value as i32;
+                for word in unknown
+                {
+                    warn(m.line, &format!("could not find MBF21 weapon bit mnemonic {}", word));
+                }
+            }
+            (None, None) => {}
+        }
     }
 }
 
@@ -580,7 +807,16 @@ fn apply_misc(m: &DehMisc)
         if let Some(value) = m.idfa_armor_class { deh_idfa_armor_class = value; }
         if let Some(value) = m.idkfa_armor { deh_idkfa_armor = value; }
         if let Some(value) = m.idkfa_armor_class { deh_idkfa_armor_class = value; }
-        if let Some(value) = m.bfg_cells_per_shot { deh_bfg_cells_per_shot = value; }
+        if let Some(value) = m.bfg_cells_per_shot
+        {
+            deh_bfg_cells_per_shot = value;
+
+            // The mbf21 back-compat alias (dsda d_deh.c:2803-2807): the
+            // misc write ALSO lands the BFG weapon's ammopershot and arms
+            // the post-load mismatch check.
+            BFGCELLS_MODIFIED = true;
+            weaponinfo[WP_BFG].ammopershot = value;
+        }
     }
 
     match m.monsters_infight
@@ -855,6 +1091,172 @@ fn apply_bex_pars(m: &DehBexPars)
 }
 
 // ---------------------------------------------------------------------------
+// The post-parse pass (dsda PostProcessDeh)
+// ---------------------------------------------------------------------------
+
+/// The one mbf21 flag-arg translation shape (`d_deh.c:3464-3473`):
+/// `A_AddFlags` / `A_RemoveFlags` decode args[0] against the standard
+/// mobj-flag table and args[1] against the mbf21 table;
+/// `A_JumpIfFlagsSet` shifts both one slot up. The row lookup is by
+/// mnemonic -- these are mbf21-only rows, so only a pending-row state
+/// can carry the kind.
+fn flag_arg_kind(lookup: &str) -> Option<u8>
+{
+    match lookup
+    {
+        "A_AddFlags" | "A_RemoveFlags" => Some(0),
+        "A_JumpIfFlagsSet" => Some(1),
+        _ => None
+    }
+}
+
+/// The excess-args probe (`d_deh.c:3435-3438`): the highest slot at or
+/// past `argcount` holding a nonzero arg, as the reference's top-down
+/// scan reports it (`j+1` in the message). `None` = clean; the caller
+/// raises the I_Error (the C1 "pure decision, caller aborts" pattern --
+/// the exit path is not unit-testable).
+fn excess_args_probe(args: &[i64; 8], argcount: usize) -> Option<usize> { (argcount..8).rev().find(|j| args[*j] != 0).map(|j| j + 1) }
+
+/// dsda's `PostProcessDeh` (`d_deh.c:3405-3475`), run ONCE after every
+/// `-deh` document applied ([`load_from_command_line`]; dsda calls it
+/// from `d_main.c:2190`, past the whole file loop): the BFG
+/// cells / ammo-per-shot mismatch check, then per state the mbf21 args
+/// pass -- the excess-args hard error, the unset-args default fill from
+/// the pointer's row, and the flag-mnemonic arg translations. The
+/// thing-index translation (`ti_flags`, `:3446-3461`) is the identity
+/// on this tree's fixed thing table: `dsda_TranslateDehMobjIndex` is
+/// `index - 1 + 1` without a deh-number hash (`dsda/mobjinfo.c:76-79`),
+/// so the pass consumes the marker without arithmetic.
+///
+/// Per state, the row the pass runs against is dsda's `bexptr_match`
+/// (`:3422-3431`, matched by the state's FINAL action pointer): here, a
+/// state pointing at a vanilla action resolves through
+/// [`deh_action_name_by_ptr`] (argcount 0 -- every vanilla row's), a
+/// null action resolves to the reference's `null_bexptr` `(NULL)` row,
+/// and a pending mbf21 row (the C3-deferred `[CODEPTR]` intent) runs
+/// against its own metadata -- which is what the resolved pointer would
+/// have matched.
+pub fn post_process_deh()
+{
+    // 1. the BFG sanity check (d_deh.c:3410-3416): the misc alias armed
+    // the flag AND wrote ammopershot, so only a Weapon-block
+    // `Ammo per shot` on the BFG AFTER a Misc line (or with a different
+    // value) can mismatch.
+    unsafe
+    {
+        if BFGCELLS_MODIFIED &&
+            (std::ptr::addr_of!(weaponinfo[WP_BFG].intflags).read() & WIF_ENABLEAPS) != 0 &&
+            deh_bfg_cells_per_shot != std::ptr::addr_of!(weaponinfo[WP_BFG].ammopershot).read()
+        {
+            i_error!(
+                "Mismatch between bfgcells and bfg ammo per shot modifications! Check your dehacked."
+            );
+        }
+    }
+
+    // 2. the per-state args pass (d_deh.c:3418-3475).
+    for index in 0..NUMSTATES
+    {
+        let (lookup, argcount, default_args): (String, usize, [i64; 8]);
+        let mut kind: Option<u8> = None;
+
+        if let Some(row_index) = unsafe { PENDING_BEXPTR[index] }
+        {
+            let row: &BexptrArgs = &MBF21_BEXPTRS[row_index];
+
+            lookup = row.lookup.to_string();
+            argcount = row.argcount;
+            default_args = row.default_args;
+            kind = flag_arg_kind(row.lookup);
+        }
+        else
+        {
+            match unsafe { std::ptr::addr_of!(states[index].action).read() }
+            {
+                // The reference's null_bexptr match (d_deh.c:3403,
+                // :3424): argcount 0, all defaults 0.
+                None =>
+                {
+                    lookup = "(NULL)".to_string();
+                    argcount = 0;
+                    default_args = [0; 8];
+                }
+                // Every vanilla row carries argcount 0 (dsda
+                // d_deh.c:1425-1512), so the name is all the metadata
+                // the pass needs.
+                Some(action) =>
+                {
+                    match deh_action_name_by_ptr(action)
+                    {
+                        Some(short) => lookup = format!("A_{short}"),
+                        None => lookup = "(NULL)".to_string()
+                    }
+                    argcount = 0;
+                    default_args = [0; 8];
+                }
+            }
+        }
+
+        // The excess-args hard error (d_deh.c:3433-3438): any nonzero
+        // arg at or past the row's argcount aborts with the reference's
+        // message text (spec.md:219 mandates the startup error).
+        let args = unsafe { std::ptr::addr_of!(STATE_EXT[index].args).read() };
+        if let Some(found) = excess_args_probe(&args, argcount)
+        {
+            i_error!(
+                "Action {} on state {} expects no more than {} nonzero args ({} found). Check your dehacked.",
+                lookup,
+                index,
+                argcount,
+                found
+            );
+        }
+
+        // The unset-args default fill (d_deh.c:3440-3443): only the
+        // slots no patch line set.
+        unsafe
+        {
+            for j in (0..argcount).rev()
+            {
+                if !DEFINED_CODEPTR_ARGS[index][j]
+                {
+                    STATE_EXT[index].args[j] = default_args[j];
+                }
+            }
+        }
+
+        // The flag-mnemonic arg translations (d_deh.c:3464-3473).
+        if let Some(shape) = kind
+        {
+            unsafe
+            {
+                let slot = &mut STATE_EXT[index].args;
+                if shape == 0
+                {
+                    slot[0] = translate_bits(slot[0] as u64, STANDARD_MOBJ_FLAG_MNEMONICS) as i64;
+                    slot[1] = translate_bits(slot[1] as u64, MBF21_MOBJ_FLAG_MNEMONICS) as i64;
+                }
+                else
+                {
+                    slot[1] = translate_bits(slot[1] as u64, STANDARD_MOBJ_FLAG_MNEMONICS) as i64;
+                    slot[2] = translate_bits(slot[2] as u64, MBF21_MOBJ_FLAG_MNEMONICS) as i64;
+                }
+            }
+        }
+    }
+
+    // 3. the deh-session cleanup (dsda's dsda_FreeDeh* calls,
+    // d_deh.c:3477-3481): the scratch state resets for a clean next
+    // load.
+    unsafe
+    {
+        BFGCELLS_MODIFIED = false;
+        DEFINED_CODEPTR_ARGS = [[false; 8]; NUMSTATES];
+        PENDING_BEXPTR = [None; NUMSTATES];
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Tests
 // ---------------------------------------------------------------------------
 
@@ -944,6 +1346,27 @@ mod tests
             (Some(a), Some(b)) => std::ptr::fn_addr_eq(a, b),
             _ => false
         }
+    }
+
+    /// Rig extension for the mbf21 tests: snapshots BOTH side tables
+    /// WHOLE plus the post-pass scratch state (test-scale copies; the
+    /// arms and the post-pass scatter writes, so slot pins would miss
+    /// some) -- leave no trace under the engine-statics lock, which
+    /// also serializes the post-pass's cross-table reads against every
+    /// concurrent applier test.
+    fn with_ext_tables() -> Rig
+    {
+        Rig::take().
+            save(|| unsafe { std::ptr::addr_of!(STATE_EXT).read() },
+            |v| unsafe { std::ptr::addr_of_mut!(STATE_EXT).write(v) }).
+            save(|| unsafe { std::ptr::addr_of!(MOBJ_EXT).read() },
+            |v| unsafe { std::ptr::addr_of_mut!(MOBJ_EXT).write(v) }).
+            save(|| unsafe { std::ptr::addr_of!(DEFINED_CODEPTR_ARGS).read() },
+            |v| unsafe { std::ptr::addr_of_mut!(DEFINED_CODEPTR_ARGS).write(v) }).
+            save(|| unsafe { std::ptr::addr_of!(PENDING_BEXPTR).read() },
+            |v| unsafe { std::ptr::addr_of_mut!(PENDING_BEXPTR).write(v) }).
+            save(|| unsafe { BFGCELLS_MODIFIED },
+            |v| unsafe { BFGCELLS_MODIFIED = v })
     }
 
     #[test]
@@ -1469,6 +1892,282 @@ Duration = 3
         let _ = std::fs::remove_file(&child);
         let _ = std::fs::remove_file(&child_notext);
         let _ = std::fs::remove_file(&missing);
+        drop(rig);
+    }
+
+    // -----------------------------------------------------------------
+    // The mbf21 arms + the post-parse pass (F3-C C2).
+    //
+    // The fixtures are the mbf21 spec's own patch examples
+    // (spec.md:77-108, 155, 208, 217). The negative-`Infighting group`
+    // / negative-`Splash group` / excess-args / BFG-mismatch arms are
+    // the reference's unconditional I_Error paths (process exit, not
+    // unit-testable here); their DECISIONS are pinned by the pure
+    // helpers (mbf21::decode_*_group, excess_args_probe) and the
+    // message texts are the reference's own.
+
+    /// Copies one `STATE_EXT` slot for assertion.
+    fn state_ext(index: usize) -> crate::doom::deh::mbf21::StateMbf21
+    {
+        // SAFETY: read-only view of one table slot under the rig lock.
+        unsafe { std::ptr::addr_of!(STATE_EXT[index]).read() }
+    }
+
+    /// Copies one `MOBJ_EXT` slot for assertion.
+    fn mobj_ext(index: usize) -> crate::doom::deh::mbf21::MobjMbf21
+    {
+        // SAFETY: read-only view of one table slot under the rig lock.
+        unsafe { std::ptr::addr_of!(MOBJ_EXT[index]).read() }
+    }
+
+    #[test]
+    fn mbf21_thing_arm_writes_the_side_table()
+    {
+        let _rig = with_ext_tables();
+
+        // Thing 12 -> mobjinfo[11] (the applier's 1-based offset). The
+        // patch block is the spec's Imp example (spec.md:77-81) grown
+        // to every new key.
+        let doc = parse(
+            "Thing 12 (Imp)\nProjectile group = -1\nSplash group = 0\n\
+             Infighting group = 4\nMBF21 Bits = LOGRAV+DMGIGNORED+MAP07BOSS1\n\
+             Rip sound = 3\nFast speed = 16\nMelee range = 65536\n"
+        );
+        apply(&doc);
+
+        let ext = mobj_ext(11);
+        // spec.md:69: a negative projectile group means GROUPLESS.
+        assert_eq!(ext.projectile_group, -1);
+        // The engine offsets: +SG_END / +IG_END (d_deh.c:1997-2021).
+        assert_eq!(ext.splash_group, 1);
+        assert_eq!(ext.infighting_group, 5);
+        // The mnemonic decode: LOGRAV|DMGIGNORED|MAP07BOSS1.
+        assert_eq!(ext.flags2, 0x00001 | 0x00004 | 0x00400);
+        assert!(ext.ripsound == Sfx::Sgcock);
+        assert_eq!(ext.altspeed, 16);
+        assert_eq!(ext.meleerange, 65536);
+
+        // The numeric `MBF21 Bits` form is the bit-position encoding;
+        // for the positional table it equals the raw value
+        // (mbf21::translate_bits pin).
+        let doc = parse("Thing 1 (Zombieman)\nMBF21 Bits = 9\n");
+        apply(&doc);
+        assert_eq!(mobj_ext(0).flags2, 9);
+
+        // The projectile GROUPLESS arm keeps everything else intact
+        // (no error, no other write): a second pass over thing 1.
+        let doc = parse("Thing 1 (Zombieman)\nProjectile group = -7\n");
+        apply(&doc);
+        assert_eq!(mobj_ext(0).projectile_group, -1);
+    }
+
+    #[test]
+    fn mbf21_frame_arm_writes_args_and_flags_and_marks_defined()
+    {
+        let _rig = with_ext_tables();
+
+        let doc = parse("Frame 6\nArgs1 = 12\nArgs8 = -45\nMBF21 Bits = SKILL5FAST\n");
+        apply(&doc);
+
+        let ext = state_ext(6);
+        let mut expected = [0i64; 8];
+        expected[0] = 12;
+        expected[7] = -45;
+        assert_eq!(ext.args, expected);
+        assert_eq!(ext.flags, 1, "SKILL5FAST");
+
+        let mask = unsafe { std::ptr::addr_of!(DEFINED_CODEPTR_ARGS[6]).read() };
+        for (slot, defined) in mask.iter().enumerate()
+        {
+            assert_eq!(*defined, slot == 0 || slot == 7, "slot {slot}");
+        }
+
+        // The numeric state-flag form rides translate_bits.
+        let doc = parse("Frame 6\nMBF21 Bits = 1\n");
+        apply(&doc);
+        assert_eq!(state_ext(6).flags, 1);
+    }
+
+    #[test]
+    fn mbf21_weapon_arm_writes_aps_intflags_and_flags()
+    {
+        let rig = with_ext_tables().
+            save(
+                || unsafe
+                {
+                    (
+                        std::ptr::addr_of!(weaponinfo[2]).read().ammopershot,
+                        std::ptr::addr_of!(weaponinfo[2]).read().intflags,
+                        std::ptr::addr_of!(weaponinfo[2]).read().flags
+                    )
+                },
+                |v| unsafe
+                {
+                    weaponinfo[2].ammopershot = v.0;
+                    weaponinfo[2].intflags = v.1;
+                    weaponinfo[2].flags = v.2;
+                }
+            );
+
+        // Weapon 2 = shotgun; `Ammo per shot` + the mnemonic flag form
+        // (spec.md:155's shape).
+        let doc = parse("Weapon 2\nAmmo per shot = 2\nMBF21 Bits = SILENT+NOAUTOFIRE\n");
+        apply(&doc);
+
+        let w = unsafe { std::ptr::addr_of!(weaponinfo[2]).read() };
+        assert_eq!(w.ammopershot, 2);
+        assert_eq!(w.intflags, WIF_ENABLEAPS, "the deh key raises the marker");
+        assert_eq!(w.flags, 0x002 | 0x004);
+
+        // The numeric flag form: the WPF table is positional (the
+        // translate_bits pin), so 56 = bits 3,4,5 =
+        // FLEEMELEE|AUTOSWITCHFROM|NOAUTOSWITCHTO lands as 56 itself.
+        let doc = parse("Weapon 0\nMBF21 Bits = 56\n");
+        apply(&doc);
+        let fist = unsafe { std::ptr::addr_of!(weaponinfo[0]).read() };
+        assert_eq!(fist.flags, 0x008 | 0x010 | 0x020);
+        assert_eq!(fist.intflags, 0, "the flags write alone raises no marker");
+
+        drop(rig);
+    }
+
+    #[test]
+    fn misc_bfg_alias_writes_aps_and_the_post_pass_resets_the_flag()
+    {
+        let rig = with_ext_tables().
+            save(|| unsafe { deh_bfg_cells_per_shot }, |v| unsafe { deh_bfg_cells_per_shot = v }).
+            save(
+                || unsafe { std::ptr::addr_of!(weaponinfo[WP_BFG]).read().ammopershot },
+                |v| unsafe { weaponinfo[WP_BFG].ammopershot = v }
+            );
+
+        // The misc alias writes BOTH slots (dsda d_deh.c:2803-2807).
+        let doc = parse("Misc\nBFG Cells/Shot = 60\n");
+        apply(&doc);
+        assert_eq!(unsafe { deh_bfg_cells_per_shot }, 60);
+        assert_eq!(unsafe { std::ptr::addr_of!(weaponinfo[WP_BFG]).read().ammopershot }, 60);
+        assert!(unsafe { BFGCELLS_MODIFIED });
+
+        // No `Ammo per shot` Weapon line followed, so the post-pass's
+        // mismatch check stays quiet -- and the scratch flag resets
+        // (the dsda_FreeDeh* cleanup, d_deh.c:3477-3481).
+        post_process_deh();
+        assert!(!unsafe { BFGCELLS_MODIFIED });
+        drop(rig);
+    }
+
+    #[test]
+    fn post_pass_runs_the_pending_row_metadata_for_a_c3_deferred_pointer()
+    {
+        let _rig = with_ext_tables();
+
+        // An mbf21-shaped patch pair: the pointer names A_FindTracer
+        // (body pending C3) and the Frame sets only Args2. The row's
+        // argcount 2 + defaults [0, 10] drive the pass exactly as the
+        // resolved pointer would (d_deh.c:1523, :3440-3443).
+        let doc = parse("[CODEPTR]\nFRAME 6 = A_FindTracer\n\nFrame 6\nArgs2 = 5\n");
+        apply(&doc);
+        assert_eq!(unsafe { PENDING_BEXPTR[6] }, Some(8), "A_FindTracer is row 8");
+
+        post_process_deh();
+
+        let ext = state_ext(6);
+        assert_eq!(ext.args[0], 0, "unset args[0] fills the row default");
+        assert_eq!(ext.args[1], 5, "the patch-set arg survives");
+        for slot in 2..8
+        {
+            assert_eq!(ext.args[slot], 0, "slot {slot} past argcount stays zero");
+        }
+        // The scratch state resets with the pass.
+        assert_eq!(unsafe { PENDING_BEXPTR[6] }, None);
+    }
+
+    #[test]
+    fn post_pass_probe_and_defaults_are_reference_shaped()
+    {
+        // excess_args_probe: the top-down scan reports j+1 of the
+        // highest offending slot (d_deh.c:3435-3438).
+        let args = [0, 0, 7, 0, 0, 0, 9, 0];
+        assert_eq!(excess_args_probe(&args, 3), Some(7));
+        assert_eq!(excess_args_probe(&args, 7), None);
+        assert_eq!(excess_args_probe(&[0; 8], 0), None);
+
+        // The default-fill rule: only unset slots fill (the Frame-arm
+        // test pins the defined mask; here the fill arithmetic).
+        let mut defined = [false; 8];
+        defined[2] = true;
+        let mut args = [1i64, 0, 42, 0, 0, 0, 0, 0];
+        let defaults = [10, 20, 30, 40, 50, 60, 70, 80];
+        for j in (0..4).rev()
+        {
+            if !defined[j] { args[j] = defaults[j]; }
+        }
+        assert_eq!(args[0..4], [10, 20, 42, 40]);
+    }
+
+    /// The DSDHacked-additive-readiness test (the F3-C spec's section-3
+    /// proof): (1) an mbf21-shaped patch parses into the typed slots
+    /// with NO raw capture anywhere; (2) at a vanilla session it changes
+    /// NO vanilla-visible state -- the writes land in the extension
+    /// slots only, every pre-existing field the simulation reads stays
+    /// byte-identical; (3) an ID24-shaped future section still lands in
+    /// the lossless `Unknown` raw capture.
+    #[test]
+    fn mbf21_patch_is_additive_and_id24_futures_stay_raw()
+    {
+        let rig = with_ext_tables().
+            save(|| unsafe { states[6].tics }, |v| unsafe { states[6].tics = v }).
+            save(|| unsafe { mobjinfo[11].spawnhealth }, |v| unsafe { mobjinfo[11].spawnhealth = v }).
+            save(|| unsafe { mobjinfo[11].flags }, |v| unsafe { mobjinfo[11].flags = v }).
+            save(
+                || unsafe { std::ptr::addr_of!(weaponinfo[2]).read().flashstate },
+                |v| unsafe { weaponinfo[2].flashstate = v }
+            );
+
+        let before = state(6);
+        let health_before = unsafe { mobjinfo[11].spawnhealth };
+        let flags_before = unsafe { mobjinfo[11].flags };
+        let flash_before = unsafe { std::ptr::addr_of!(weaponinfo[2]).read().flashstate };
+
+        let patch = "Patch File for DeHackEd v3.0\n\
+                     \nThing 12 (Imp)\nProjectile group = -1\nSplash group = 0\nMBF21 Bits = LOGRAV+DMGIGNORED+MAP07BOSS1\nRip sound = 3\nFast speed = 16\nMelee range = 65536\n\
+                     \nFrame 6\nArgs1 = 12\nMBF21 Bits = SKILL5FAST\n\
+                     \nWeapon 2\nAmmo per shot = 2\nMBF21 Bits = SILENT+NOAUTOFIRE\n\
+                     \n[CODEPTR]\nFRAME 6 = A_FindTracer\n\
+                     \n";
+        let doc = parse(patch);
+
+        // (1) typed, lossless: every section lands typed, no unknown
+        // keys anywhere.
+        assert!(doc.is_ok(), "diagnostics: {:?}", doc.diagnostics);
+        assert!(
+            doc.mutations.iter().all(|m| !matches!(m, DehMutation::Unknown(_))),
+            "an mbf21 section fell into the raw capture"
+        );
+        apply(&doc);
+
+        // (2) the vanilla-visible surface is untouched...
+        let after = state(6);
+        assert_eq!(after.sprite, before.sprite);
+        assert_eq!(after.frame, before.frame);
+        assert_eq!(after.tics, before.tics);
+        assert!(same_action(after.action, before.action));
+        assert_eq!(after.nextstate, before.nextstate);
+        assert_eq!(after.misc1, before.misc1);
+        assert_eq!(after.misc2, before.misc2);
+        assert_eq!(unsafe { mobjinfo[11].spawnhealth }, health_before);
+        assert_eq!(unsafe { mobjinfo[11].flags }, flags_before);
+        assert_eq!(unsafe { std::ptr::addr_of!(weaponinfo[2]).read().flashstate }, flash_before);
+
+        // ...while the extension slots carry the patch.
+        assert_ne!(mobj_ext(11).flags2, 0);
+        assert_ne!(state_ext(6).args, [0; 8]);
+
+        // (3) an ID24-shaped future section stays raw.
+        let future = parse("[ID24-FUTURE]\nSomething = 1\n");
+        apply(&future);
+        assert!(matches!(future.mutations.first().unwrap(), DehMutation::Unknown(_)));
+
         drop(rig);
     }
 }
