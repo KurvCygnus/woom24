@@ -98,7 +98,7 @@ Notes:
   small trait set modeled on doomgeneric's minimal interface (init / draw frame / get ticks / get keys).
 - **Determinism is a feature, not an optimization detail.** Simulation is integer/fixed-point exactly as
   vanilla used it: no floats in sim, no hash-map iteration order reaching sim state, seeded deterministic RNG.
-  When vanilla relied on accidental behavior, replicate that behavior explicitly and mark it with `//!`.
+  When vanilla relied on accidental behavior, replicate that behavior explicitly and mark it with `// !`.
 - **Freeze zone + graduation (F10).** Every ported file under `room/src/doom/` that has not graduated is in
   the freeze zone: no renames, no splits, no reorders, and any edit inside the zone runs the full golden gate.
   Graduation is the only exit: a module adopts the graduated anatomy (module directory, pinned doc templates,
@@ -160,11 +160,14 @@ mid-game asset swaps are out of scope until explicitly designed (they are determ
 
 ## Code Formatting & Style Guidelines
 
-- **No rustfmt** (decided 2026-09-19: the codebase is hand-formatted; `cargo fmt`/`cargo fmt --check`
-  must not be run on this tree). Style is **Allman** (braces on their own line). Upstream room code
-  keeps its existing style untouched; when we modify a piece of code, re-format that piece to Allman
-  by hand. **Zero `cargo clippy` warnings is the goal.** For unavoidable findings, suppress with an
-  inline reason (`#![allow(...)] // ! Reason…`). Deprecated APIs are never used.
+- **Formatting: KSamFmt, never rustfmt.** `cargo fmt`/`rustfmt` rewrite to K&R and must not be run on this
+  tree (decided 2026-09-19). Format Rust files with the stable family formatter
+  `D:\cmd_tools\ksamfmt.exe format <paths>` (`check` verifies - exit 1 on violations; `diff` previews without
+  writing; the stable build is guaranteed available, independent of the evolving dev source). Upstream room
+  code keeps its existing style untouched; when we modify a piece of code, format with KSamFmt - scope
+  formatting to the files you touch (bulk-reformatting untouched files, especially freeze-zone files, is
+  churn and a golden-gate hazard). **Zero `cargo clippy` warnings is the goal.** For unavoidable findings,
+  suppress with an inline reason (`#![allow(...)] // ! Reason…`). Deprecated APIs are never used.
 - Comment prefix system:
   - `//*` — explains something important.
   - `// !` — explains something edgy, counterintuitive, or footgunny, `//!` represents module doc in rust, so we have to use `// !` to avoid rustdoc issues.
@@ -190,9 +193,11 @@ mid-game asset swaps are out of scope until explicitly designed (they are determ
 2. **Verification before done:** `cargo build` + `cargo clippy` + `cargo test` on host, plus
    `cargo build --target wasm32-unknown-unknown` whenever the web layer is touched. Never claim success without
    running them; report failures with real output.
-3. **Timeout discipline:** every build/test/run command carries an explicit bounded timeout. Exit 124 = timed
-   out = FAILED; record partial evidence, report the stall — never retry blindly, and never raise the limit.
-   A command needing >300 s is a signal to **decompose** the work.
+3. **Timeout discipline:** every build/test/run command carries an explicit bounded timeout - run these through
+   the canonical watchdog wrapper (`& 'C:\Users\Lenovo\.config\opencode\tools\Invoke-WithWatchdog.ps1' '<command>'`;
+   child `pwsh -NoProfile`, hard-kills the entire process tree at 300 s). Exit 124 = timed out = FAILED; record
+   partial evidence, report the stall — never retry blindly, and never raise the limit. A command needing >300 s
+   is a signal to **decompose** the work.
 4. **No concurrent heavy commands.** Never run two builds/tests in parallel (not as parallel tool-call batches,
    not across subagents) — this machine freezes. Use `--no-<phase>` flags to keep re-runs cheap.
 5. **Dependency freeze.** Introducing any new crate requires explicit user approval. Prefer zero-dependency,
@@ -238,10 +243,3 @@ mid-game asset swaps are out of scope until explicitly designed (they are determ
   doc is also the intake checklist for new findings from reference-source audits.
 - Changelogs (once shipping) are user-facing: no implementation details, no `[Unreleased]` header churn;
   feature → minor bump, fix → patch bump.
-
-## CRITICAL PROTOCOL: SKILL ENFORCEMENT & HARD STOP
-
-Before starting any task, check the harness's available-skills list. If a skill matches the task (creative
-work, debugging, planning, verification, parallel dispatch, …), you are expressly forbidden from solving the
-task directly: invoke the matching skill and follow it. If no skill applies, proceed. If the skill system is
-inaccessible, state exactly that once, then proceed with the discipline this file already prescribes.

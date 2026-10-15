@@ -26,12 +26,16 @@ deployment: the engine is a pure library crate and every platform is a thin shel
   (spec-first; see `docs/DESIGN.md`). Vanilla through MBF are complete (demo playback, recording
   and per-tier roundtrip goldens); Boom/MBF tiers additionally carry generalized line specials,
   the variable-friction engine, and the MBF friend/enemy AI. MBF21 landed its demo format spine
-  (221 demos play and record, `-complevel mbf21`) with its behaviors still landing.
+  (221 demos play and record, `-complevel mbf21`) and its DeHacked surface (thing groups and
+  extended flags, weapon flags and ammo-per-shot, state args for the new codepointers) with its
+  gameplay behaviors still landing.
 - **DeHacked**: classic `.deh`/`.bex` patches parse into a typed mutation IR and apply to the
   engine at boot (`-deh <file>`, multiple files in order): state/frame/pointer/thing/weapon/
   ammo/misc/cheat/sound tables, `[TEXT]`/`[STRINGS]` string replacement, `[CODEPTR]`, and
   `INCLUDE`/`NOTEXT` — diagnostics never gate loading, and unknown sections are captured
-  losslessly for the DSDHacked (MBF21) extensions ahead.
+  losslessly for the ID24 extensions ahead. The MBF21 keys apply too: thing groups and the
+  19 extended thing flags, weapon flags and ammo-per-shot, state args and SKILL5FAST (the
+  new codepointer bodies themselves land with the next milestone).
 
 The deterministic simulation is load-bearing: demo playback must be bit-exact, and render-side
 features (interpolation, resolution, widescreen) are structurally forbidden from touching
