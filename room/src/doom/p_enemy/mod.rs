@@ -233,6 +233,10 @@ pub mod dtmc;
 pub mod friends;
 pub mod mancubus;
 pub mod map_events;
+// The mbf21 codepointer bodies (F3-C C3): a GRADUATED new module, not a
+// freeze-zone file -- the five tracer/heal/alert pointers land here and
+// later C3 batches extend it; existing ported files stay untouched.
+pub mod mbf21;
 pub mod noise;
 pub mod revenant;
 pub mod souls;

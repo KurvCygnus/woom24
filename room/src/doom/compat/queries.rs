@@ -495,6 +495,15 @@ pub fn monster_pursuit() -> bool { gate_c(Feature::MbfCompVector, COMP_PURSUIT) 
 /// F2-M4-T4.
 pub fn monsters_stay_on_lifts() -> bool { gate_c(Feature::MbfCompVector, COMP_STAYLIFT) }
 
+/// Whether the 28 mbf21 codepointer BODIES are live (F3-C C3): the
+/// reference's `mbf21` global -- every one of the new pointer bodies
+/// opens with `if (!mbf21 ...) return;` (`dsda p_enemy.c:3409, 3426,
+/// 3443, 3463, 3480` and the p_pspr batch), while the DeHacked applier
+/// writes the pointers at every tier (its path has no gate). Below the
+/// tier the bodies no-op, exactly like dsda running an mbf21-flavored
+/// patch at a lower complevel.
+pub fn mbf21_codepointers() -> bool { crate::doom::compat::complevel::live_complevel() == crate::doom::compat::complevel::Complevel::Mbf21 }
+
 #[cfg(test)]
 mod tests
 {

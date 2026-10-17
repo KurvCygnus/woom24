@@ -515,18 +515,41 @@ fn apply_bex_codepointers(m: &DehBexCodepointers)
                             PENDING_BEXPTR[frame] = None;
                         }
                     },
-                    None =>
+                    None => match pending_bexptr_row(name)
                     {
-                        // An mbf21 mnemonic whose pointer BODY lands with
-                        // C3: the intent is knowable (dsda's table names
-                        // the row uniquely, d_deh.c:1515-1542), so record
-                        // it for the post-parse pass and defer only the
-                        // pointer write. Anything else is the standing
-                        // invalid-mnemonic warning.
-                        match pending_bexptr_row(name)
+                        // The mnemonic names an mbf21 row. A LANDED body
+                        // (C3) resolves NOW -- tier-blind, exactly like a
+                        // vanilla pointer (the reference deh path has no
+                        // mbf21 gate; the bodies self-gate at runtime,
+                        // p_enemy.c:3409 and friends) -- and the pending
+                        // mechanism dissolves for it. An UNLANDED row
+                        // defers the pointer write and records the row
+                        // for the post-parse pass.
+                        Some(row) => match MBF21_BEXPTRS[row].action
                         {
-                            Some(row) =>
+                            Some(body) =>
                             {
+                                // SAFETY: the mbf21 bodies carry the
+                                // same C action ABI as every pointer in
+                                // the table; the zero-arg `fn()` spelling
+                                // is the unprototyped-table convention
+                                // (the dispatcher transmutes back and
+                                // passes the actor, p_mobj/state.rs).
+                                let action: ActionFn = unsafe { std::mem::transmute(body) };
+                                unsafe
+                                {
+                                    states[frame].action = Some(action);
+                                    PENDING_BEXPTR[frame] = None;
+                                }
+                            },
+                            None =>
+                            {
+                                // An mbf21 mnemonic whose pointer BODY
+                                // has not landed yet: the intent is
+                                // knowable (dsda's table names the row
+                                // uniquely, d_deh.c:1515-1542), so record
+                                // it for the post-parse pass and defer
+                                // only the pointer write.
                                 warn(
                                     entry.line,
                                     &format!(
@@ -536,8 +559,8 @@ fn apply_bex_codepointers(m: &DehBexCodepointers)
                                 );
                                 unsafe { PENDING_BEXPTR[frame] = Some(row); }
                             }
-                            None => warn(entry.line, &format!("invalid mnemonic '{}'", name))
-                        }
+                        },
+                        None => warn(entry.line, &format!("invalid mnemonic '{}'", name))
                     }
                 }
             }
@@ -1150,6 +1173,33 @@ fn flag_arg_kind(lookup: &str) -> Option<u8>
 /// the exit path is not unit-testable).
 fn excess_args_probe(args: &[i64; 8], argcount: usize) -> Option<usize> { (argcount..8).rev().find(|j| args[*j] != 0).map(|j| j + 1) }
 
+/// The landed-body pointer match (dsda's `bexptr_match` inner loop,
+/// `d_deh.c:3425-3430`): the mbf21 row whose body IS the state's final
+/// action. Vanilla rows never match here -- `deh_bexptrs`' vanilla half
+/// carries no argcount and resolves through
+/// [`deh_action_name_by_ptr`] below -- so only the C3-landed pointers
+/// take the match.
+fn landed_bexptr_row(action: ActionFn) -> Option<usize>
+{
+    MBF21_BEXPTRS.iter().position(
+        |row|
+        {
+            row.action.is_some_and(
+                |body|
+                {
+                    // SAFETY: pointer-identity comparison only -- the transmute
+                    // types the body's `mobj_t *` spelling as the table's
+                    // zero-arg convention, mirroring the write site, and never
+                    // runs.
+                    let body: ActionFn = unsafe { std::mem::transmute(body) };
+
+                    std::ptr::fn_addr_eq(body, action)
+                }
+            )
+        }
+    )
+}
+
 /// dsda's `PostProcessDeh` (`d_deh.c:3405-3475`), run ONCE after every
 /// `-deh` document applied ([`load_from_command_line`]; dsda calls it
 /// from `d_main.c:2190`, past the whole file loop): the BFG
@@ -1162,13 +1212,14 @@ fn excess_args_probe(args: &[i64; 8], argcount: usize) -> Option<usize> { (argco
 /// so the pass consumes the marker without arithmetic.
 ///
 /// Per state, the row the pass runs against is dsda's `bexptr_match`
-/// (`:3422-3431`, matched by the state's FINAL action pointer): here, a
-/// state pointing at a vanilla action resolves through
-/// [`deh_action_name_by_ptr`] (argcount 0 -- every vanilla row's), a
-/// null action resolves to the reference's `null_bexptr` `(NULL)` row,
-/// and a pending mbf21 row (the C3-deferred `[CODEPTR]` intent) runs
-/// against its own metadata -- which is what the resolved pointer would
-/// have matched.
+/// (`:3422-3431`, matched by the state's FINAL action pointer): a state
+/// pointing at a LANDED mbf21 body matches its own row
+/// ([`landed_bexptr_row`]), a state pointing at a vanilla action
+/// resolves through [`deh_action_name_by_ptr`] (argcount 0 -- every
+/// vanilla row's), a null action resolves to the reference's
+/// `null_bexptr` `(NULL)` row, and a pending mbf21 row (the C3-deferred
+/// `[CODEPTR]` intent) runs against its own metadata -- which is what
+/// the resolved pointer will match once the body lands.
 pub fn post_process_deh()
 {
     // 1. the BFG sanity check (d_deh.c:3410-3416): the misc alias armed
@@ -1216,16 +1267,31 @@ pub fn post_process_deh()
                 }
                 // Every vanilla row carries argcount 0 (dsda
                 // d_deh.c:1425-1512), so the name is all the metadata
-                // the pass needs.
+                // the pass needs -- but a LANDED mbf21 body first
+                // matches its own row (the `bexptr_match` pointer arm).
                 Some(action) =>
                 {
-                    match deh_action_name_by_ptr(action)
+                    match landed_bexptr_row(action)
                     {
-                        Some(short) => lookup = format!("A_{short}"),
-                        None => lookup = "(NULL)".to_string()
+                        Some(row_index) =>
+                        {
+                            let row: &BexptrArgs = &MBF21_BEXPTRS[row_index];
+                            lookup = row.lookup.to_string();
+                            argcount = row.argcount;
+                            default_args = row.default_args;
+                            kind = flag_arg_kind(row.lookup);
+                        },
+                        None =>
+                        {
+                            match deh_action_name_by_ptr(action)
+                            {
+                                Some(short) => lookup = format!("A_{short}"),
+                                None => lookup = "(NULL)".to_string()
+                            }
+                            argcount = 0;
+                            default_args = [0; 8];
+                        }
                     }
-                    argcount = 0;
-                    default_args = [0; 8];
                 }
             }
         }
@@ -2094,13 +2160,53 @@ Duration = 3
     {
         let _rig = with_ext_tables();
 
-        // An mbf21-shaped patch pair: the pointer names A_FindTracer
-        // (body pending C3) and the Frame sets only Args2. The row's
-        // argcount 2 + defaults [0, 10] drive the pass exactly as the
-        // resolved pointer would (d_deh.c:1523, :3440-3443).
-        let doc = parse("[CODEPTR]\nFRAME 6 = A_FindTracer\n\nFrame 6\nArgs2 = 5\n");
+        // An mbf21-shaped patch pair: the pointer names A_SpawnObject
+        // (an UNLANDED mbf21 row -- its body lands with a later C3
+        // batch) and the Frame sets only Args2. The row's argcount 8
+        // drives the pass exactly as the resolved pointer will
+        // (d_deh.c:1515, :3440-3443).
+        let doc = parse("[CODEPTR]\nFRAME 6 = A_SpawnObject\n\nFrame 6\nArgs2 = 5\n");
+
         apply(&doc);
-        assert_eq!(unsafe { PENDING_BEXPTR[6] }, Some(8), "A_FindTracer is row 8");
+        assert_eq!(unsafe { PENDING_BEXPTR[6] }, Some(0), "A_SpawnObject is row 0");
+
+        post_process_deh();
+
+        let ext = state_ext(6);
+        assert_eq!(ext.args[0], 0, "unset args[0] stays zero");
+        assert_eq!(ext.args[1], 5, "the patch-set arg survives");
+        for slot in 2..8
+        {
+            assert_eq!(ext.args[slot], 0, "slot {slot} past argcount stays zero");
+        }
+        // The scratch state resets with the pass.
+        assert_eq!(unsafe { PENDING_BEXPTR[6] }, None);
+    }
+
+    /// The C3 landed-pointer path: a `[CODEPTR]` naming A_FindTracer
+    /// resolves NOW (tier-blind, like a vanilla pointer) -- the pending
+    /// mechanism dissolves for it -- and the post-pass matches the
+    /// state's FINAL action against the row (dsda's `bexptr_match`
+    /// pointer arm, d_deh.c:3425-3430), so the row's defaults and
+    /// argcount still drive the pass.
+    #[test]
+    fn landed_mbf21_pointer_resolves_and_the_pass_matches_its_row()
+    {
+        let rig = with_ext_tables().save(| | unsafe { states[6].action }, |v| unsafe { states[6].action = v });
+
+        let doc = parse("[CODEPTR]\nFRAME 6 = A_FindTracer\n\nFrame 6\nArgs2 = 5\n");
+
+        apply(&doc);
+
+        // The pointer landed at apply time and no row is pending.
+        let row = &MBF21_BEXPTRS[8];
+        let body: Option<ActionFn> = unsafe { std::mem::transmute(row.action) };
+
+        assert!(
+            same_action(unsafe { states[6].action }, body),
+            "A_FindTracer resolved to its landed body"
+        );
+        assert_eq!(unsafe { PENDING_BEXPTR[6] }, None, "no deferral for a landed row");
 
         post_process_deh();
 
@@ -2111,8 +2217,7 @@ Duration = 3
         {
             assert_eq!(ext.args[slot], 0, "slot {slot} past argcount stays zero");
         }
-        // The scratch state resets with the pass.
-        assert_eq!(unsafe { PENDING_BEXPTR[6] }, None);
+        drop(rig);
     }
 
     #[test]
@@ -2145,20 +2250,30 @@ Duration = 3
         let _rig = with_ext_tables();
 
         // dsda's pass matches by FINAL action only (d_deh.c:3422-3431):
-        // `A_FindTracer` then `A_NULL` must leave the null row (argcount
-        // 0) in force, so with Args1 set the mandated excess-args abort
-        // still fires; a stale pending row (argcount 2) would suppress
-        // it and mis-fill defaults.
-        let doc = parse("[CODEPTR]\nFRAME 6 = A_FindTracer\nFRAME 6 = A_NULL\n\nFrame 6\nArgs1 = 7\n");
+        // an unlanded mbf21 row (`A_SpawnObject`) then `A_NULL` must
+        // leave the null row (argcount 0) in force, so with Args1 set
+        // the mandated excess-args abort still fires; a stale pending
+        // row (argcount 8) would suppress it and mis-fill defaults.
+        let doc = parse("[CODEPTR]\nFRAME 6 = A_SpawnObject\nFRAME 6 = A_NULL\n\nFrame 6\nArgs1 = 7\n");
+
         apply(&doc);
         assert!(unsafe { states[6].action }.is_none());
         assert_eq!(unsafe { PENDING_BEXPTR[6] }, None, "A_NULL drops the pending row");
 
         // Same for a re-point onto a resolvable vanilla pointer.
-        let doc = parse("[CODEPTR]\nFRAME 6 = A_FindTracer\nFRAME 6 = A_Look\n");
+        let doc = parse("[CODEPTR]\nFRAME 6 = A_SpawnObject\nFRAME 6 = A_Look\n");
+
         apply(&doc);
         assert_eq!(unsafe { PENDING_BEXPTR[6] }, None);
         assert!(unsafe { states[6].action }.is_some());
+
+        // A landed row (C3) resolves on the FIRST arm, so the re-point
+        // finds no stale pending row either.
+        let doc = parse("[CODEPTR]\nFRAME 6 = A_HealChase\nFRAME 6 = A_NULL\n");
+
+        apply(&doc);
+        assert!(unsafe { states[6].action }.is_none(), "A_NULL cleared the landed pointer");
+        assert_eq!(unsafe { PENDING_BEXPTR[6] }, None);
     }
 
     #[test]
@@ -2186,11 +2301,13 @@ Duration = 3
 
     /// The DSDHacked-additive-readiness test (the F3-C spec's section-3
     /// proof): (1) an mbf21-shaped patch parses into the typed slots
-    /// with NO raw capture anywhere; (2) at a vanilla session it changes
-    /// NO vanilla-visible state -- the writes land in the extension
-    /// slots only, every pre-existing field the simulation reads stays
-    /// byte-identical; (3) an ID24-shaped future section still lands in
-    /// the lossless `Unknown` raw capture.
+    /// with NO raw capture anywhere; (2) at a vanilla session the
+    /// extension writes change NO vanilla-visible state beyond what a
+    /// deh patch itself owns (the [CODEPTR] pointer write resolves
+    /// tier-blind since C3, exactly like a vanilla pointer) -- every
+    /// pre-existing field the simulation reads stays byte-identical;
+    /// (3) an ID24-shaped future section still lands in the lossless
+    /// `Unknown` raw capture.
     #[test]
     fn mbf21_patch_is_additive_and_id24_futures_stay_raw()
     {
@@ -2225,12 +2342,23 @@ Duration = 3
         );
         apply(&doc);
 
-        // (2) the vanilla-visible surface is untouched...
+        // (2) the vanilla-visible surface is untouched... except the
+        // [CODEPTR] write itself, which is exactly what a deh patch
+        // naming ANY pointer does at any tier (the C2 "zero change"
+        // shape was the pre-C3 deferral; the landed body resolves
+        // tier-blind like a vanilla pointer). The FRAME fields the
+        // pointer write does not own stay byte-identical...
         let after = state(6);
+        let row                    = &MBF21_BEXPTRS[8];
+        let body: Option<ActionFn> = unsafe { std::mem::transmute(row.action) };
+
+        assert!(
+            same_action(after.action, body),
+            "the landed A_FindTracer pointer resolved"
+        );
         assert_eq!(after.sprite, before.sprite);
         assert_eq!(after.frame, before.frame);
         assert_eq!(after.tics, before.tics);
-        assert!(same_action(after.action, before.action));
         assert_eq!(after.nextstate, before.nextstate);
         assert_eq!(after.misc1, before.misc1);
         assert_eq!(after.misc2, before.misc2);

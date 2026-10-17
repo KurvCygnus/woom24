@@ -322,10 +322,11 @@ pub const TI_MISC2: u16 = 0x0002;
 pub const TI_ARGSSHIFT: u16 = 2;
 
 /// One row's mbf21 arg metadata -- the `argcount` / `default_args` /
-/// `ti_flags` columns of dsda's `deh_bexptr` (`d_deh.c:1402-1409`). The
-/// action POINTER itself is not carried: the 28 mbf21 pointer bodies
-/// land with C3 (the spec's T6/T7), until then the pointer cannot
-/// resolve and `states[].action` never equals one.
+/// `ti_flags` / `cptr` columns of dsda's `deh_bexptr` (`d_deh.c:1402-1409`).
+/// The action POINTER carries the C3-landed bodies: the first five rows
+/// resolve (`p_enemy/mbf21.rs`, the tracer/heal/alert batch); the other
+/// 23 stay `None` until their C3 dispatch, and a `[CODEPTR]` naming one
+/// defers the pointer write through the pending-row mechanism.
 pub struct BexptrArgs
 {
     /// The BEX mnemonic as dsda's table spells it (`d_deh.c:1515-1542`).
@@ -340,57 +341,72 @@ pub struct BexptrArgs
     /// tree's fixed thing table (no deh-number hash -- see the module
     /// doc in `super`), so the pass consumes the marker without
     /// arithmetic.
-    pub ti_flags: u16
+    pub ti_flags: u16,
+    /// The landed body (`cptr`), in its native `mobj_t *` action ABI --
+    /// the same shape every `p_enemy` action fn carries; the applier
+    /// transmutes at the `states[].action` write (whose zero-arg `fn()`
+    /// spelling is the unprototyped-table convention) and the post-pass
+    /// matches state pointers against the row by function address.
+    pub action: Option<unsafe extern "C" fn(*mut crate::doom::p_telept::mobj_t)>
 }
 
-const fn bexptr(lookup: &'static str, argcount: usize, default_args: [i64; 8], ti_flags: u16) -> BexptrArgs
+const fn bexptr(
+    lookup: &'static str,
+    argcount: usize,
+    default_args: [i64; 8],
+    ti_flags: u16,
+    action: Option<unsafe extern "C" fn(*mut crate::doom::p_telept::mobj_t)>
+) -> BexptrArgs
 {
     BexptrArgs
     {
         lookup,
         argcount,
         default_args,
-        ti_flags
+        ti_flags,
+        action
     }
 }
 
 /// The 28 new mbf21 codepointers, in dsda's table order
 /// (`d_deh.c:1515-1542`); defaults per the same rows (`1 * FRACUNIT`
-/// expands to 65536). A patch naming one of these resolves with C3;
-/// the post-parse pass still runs against the row's metadata meanwhile
-/// (the patch's intent is knowable from the `[CODEPTR]` line it
-/// named), so excess-args errors and default fills behave exactly as
-/// the reference computes them.
+/// expands to 65536). Landed bodies resolve at deh apply time
+/// (tier-blind, exactly like a vanilla pointer); the unlanded rows
+/// still defer the pointer write through the pending mechanism while
+/// the post-parse pass runs against the row's metadata either way (the
+/// patch's intent is knowable from the `[CODEPTR]` line it named), so
+/// excess-args errors and default fills behave exactly as the reference
+/// computes them.
 pub const MBF21_BEXPTRS: &[BexptrArgs] =
 &[
-    bexptr("A_SpawnObject", 8, [0; 8], TI_ARGS1),
-    bexptr("A_MonsterProjectile", 5, [0; 8], TI_ARGS1),
-    bexptr("A_MonsterBulletAttack", 5, [0, 0, 1, 3, 5, 0, 0, 0], 0),
-    bexptr("A_MonsterMeleeAttack", 4, [3, 8, 0, 0, 0, 0, 0, 0], 0),
-    bexptr("A_RadiusDamage", 2, [0; 8], 0),
-    bexptr("A_NoiseAlert", 0, [0; 8], 0),
-    bexptr("A_HealChase", 2, [0; 8], 0),
-    bexptr("A_SeekTracer", 2, [0; 8], 0),
-    bexptr("A_FindTracer", 2, [0, 10, 0, 0, 0, 0, 0, 0], 0),
-    bexptr("A_ClearTracer", 0, [0; 8], 0),
-    bexptr("A_JumpIfHealthBelow", 2, [0; 8], 0),
-    bexptr("A_JumpIfTargetInSight", 2, [0; 8], 0),
-    bexptr("A_JumpIfTargetCloser", 2, [0; 8], 0),
-    bexptr("A_JumpIfTracerInSight", 2, [0; 8], 0),
-    bexptr("A_JumpIfTracerCloser", 2, [0; 8], 0),
-    bexptr("A_JumpIfFlagsSet", 3, [0; 8], 0),
-    bexptr("A_AddFlags", 2, [0; 8], 0),
-    bexptr("A_RemoveFlags", 2, [0; 8], 0),
-    bexptr("A_WeaponProjectile", 5, [0; 8], TI_ARGS1),
-    bexptr("A_WeaponBulletAttack", 5, [0, 0, 1, 5, 3, 0, 0, 0], 0),
-    bexptr("A_WeaponMeleeAttack", 5, [2, 10, 65536, 0, 0, 0, 0, 0], 0),
-    bexptr("A_WeaponSound", 2, [0; 8], 0),
-    bexptr("A_WeaponAlert", 0, [0; 8], 0),
-    bexptr("A_WeaponJump", 2, [0; 8], 0),
-    bexptr("A_ConsumeAmmo", 1, [0; 8], 0),
-    bexptr("A_CheckAmmo", 2, [0; 8], 0),
-    bexptr("A_RefireTo", 2, [0; 8], 0),
-    bexptr("A_GunFlashTo", 2, [0; 8], 0)
+    bexptr("A_SpawnObject", 8, [0; 8], TI_ARGS1, None),
+    bexptr("A_MonsterProjectile", 5, [0; 8], TI_ARGS1, None),
+    bexptr("A_MonsterBulletAttack", 5, [0, 0, 1, 3, 5, 0, 0, 0], 0, None),
+    bexptr("A_MonsterMeleeAttack", 4, [3, 8, 0, 0, 0, 0, 0, 0], 0, None),
+    bexptr("A_RadiusDamage", 2, [0; 8], 0, None),
+    bexptr("A_NoiseAlert", 0, [0; 8], 0, Some(crate::doom::p_enemy::mbf21::action_noise_alert)),
+    bexptr("A_HealChase", 2, [0; 8], 0, Some(crate::doom::p_enemy::mbf21::action_heal_chase)),
+    bexptr("A_SeekTracer", 2, [0; 8], 0, Some(crate::doom::p_enemy::mbf21::action_seek_tracer)),
+    bexptr("A_FindTracer", 2, [0, 10, 0, 0, 0, 0, 0, 0], 0, Some(crate::doom::p_enemy::mbf21::action_find_tracer)),
+    bexptr("A_ClearTracer", 0, [0; 8], 0, Some(crate::doom::p_enemy::mbf21::action_clear_tracer)),
+    bexptr("A_JumpIfHealthBelow", 2, [0; 8], 0, None),
+    bexptr("A_JumpIfTargetInSight", 2, [0; 8], 0, None),
+    bexptr("A_JumpIfTargetCloser", 2, [0; 8], 0, None),
+    bexptr("A_JumpIfTracerInSight", 2, [0; 8], 0, None),
+    bexptr("A_JumpIfTracerCloser", 2, [0; 8], 0, None),
+    bexptr("A_JumpIfFlagsSet", 3, [0; 8], 0, None),
+    bexptr("A_AddFlags", 2, [0; 8], 0, None),
+    bexptr("A_RemoveFlags", 2, [0; 8], 0, None),
+    bexptr("A_WeaponProjectile", 5, [0; 8], TI_ARGS1, None),
+    bexptr("A_WeaponBulletAttack", 5, [0, 0, 1, 5, 3, 0, 0, 0], 0, None),
+    bexptr("A_WeaponMeleeAttack", 5, [2, 10, 65536, 0, 0, 0, 0, 0], 0, None),
+    bexptr("A_WeaponSound", 2, [0; 8], 0, None),
+    bexptr("A_WeaponAlert", 0, [0; 8], 0, None),
+    bexptr("A_WeaponJump", 2, [0; 8], 0, None),
+    bexptr("A_ConsumeAmmo", 1, [0; 8], 0, None),
+    bexptr("A_CheckAmmo", 2, [0; 8], 0, None),
+    bexptr("A_RefireTo", 2, [0; 8], 0, None),
+    bexptr("A_GunFlashTo", 2, [0; 8], 0, None)
 ];
 
 /// `TI_ARGS1` (the first arg carries a thing index; `d_deh.c:1414`).
