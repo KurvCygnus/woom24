@@ -1,10 +1,11 @@
 //! MBF21 actor codepointers (F3-C C3): batch 1 (T3a), the tracer/heal/
 //! alert five -- `A_HealChase`, `A_SeekTracer`, `A_FindTracer`,
-//! `A_ClearTracer`, `A_NoiseAlert` -- and batch 2 (T3b), the jump six
+//! `A_ClearTracer`, `A_NoiseAlert` -- batch 2 (T3b), the jump six
 //! -- `A_JumpIfHealthBelow`, `A_JumpIfTargetInSight`,
 //! `A_JumpIfTargetCloser`, `A_JumpIfTracerInSight`,
-//! `A_JumpIfTracerCloser`, `A_JumpIfFlagsSet` -- fresh ports of the
-//! dsda implementations (`reference/dsda-doom/prboom2/src/p_enemy.c:3406-3622`)
+//! `A_JumpIfTracerCloser`, `A_JumpIfFlagsSet` -- and batch 3 (T3c),
+//! the flag mutators `A_AddFlags` / `A_RemoveFlags` -- fresh ports of
+//! the dsda implementations (`reference/dsda-doom/prboom2/src/p_enemy.c:3406-3685`)
 //! and the helpers they reach (`P_HealCorpse` `p_enemy.c:1941-2036`,
 //! `PIT_VileCheck` `:1815-1873`, `P_SeekerMissile` / `P_FaceMobj`
 //! `p_mobj.c:3237-3419`, `P_RoughTargetSearch` / `RoughBlockCheck`
@@ -49,20 +50,22 @@ use crate::doom::c_ffi::MAPBLOCKSHIFT;
 
 use crate::doom::compat::queries::{mbf21_codepointers, mbf_friends, vile_ghost_fix};
 
-use crate::doom::deh::mbf21::{MOBJ_EXT, STATE_EXT};
+use crate::doom::deh::mbf21::STATE_EXT;
 
 use crate::doom::g_game::deathmatch;
 
 use crate::doom::info::{
-    states, MF_CORPSE, MF_FRIEND, MF_JUSTHIT, MF_SHOOTABLE, MF_SOLID, MobjInfo, State, NUMMOBJTYPES,
-    NUMSTATES, S_NULL,
+    states, MF_CORPSE, MF_FRIEND, MF_JUSTHIT, MF_NOBLOCKMAP, MF_NOSECTOR, MF_SHOOTABLE, MF_SOLID,
+    MobjInfo, State, NUMSTATES, S_NULL,
 };
 
 use crate::doom::m_fixed::{fixed_t, FixedMul, FRACBITS, FRACUNIT};
 
 use crate::doom::p_map::P_CheckPosition;
 
-use crate::doom::p_maputl::{P_AproxDistance, P_BlockThingsIterator};
+use crate::doom::p_maputl::{
+    P_AproxDistance, P_BlockThingsIterator, P_SetThingPosition, P_UnsetThingPosition,
+};
 
 use crate::doom::p_mobj::P_SetMobjState;
 
@@ -753,47 +756,6 @@ pub unsafe extern "C" fn action_clear_tracer(actor: *mut mobj_t)
 /// stays in-table, exactly like the reference.
 fn jump_state_in_table(state: c_int) -> bool { (0..NUMSTATES as c_int).contains(&state) }
 
-/// The per-thing `flags2` read behind `A_JumpIfFlagsSet` (dsda
-/// `mobj_t::flags2`, `p_mobj.h:394`). This tree keeps the mbf21
-/// thing-flag column in the C2 side table [`MOBJ_EXT`], keyed by the
-/// thing type -- the `mobj_t` stays byte-pinned to the C oracle, so
-/// the reference's per-thing field reads through the info-level row
-/// (same read path the dsda spawn-time copy
-/// `flags2 = info->flags2` feeds from). An out-of-table `mobjtype` is
-/// structurally impossible for a spawned thing; the guard reads 0
-/// instead of indexing wild -- a documented structural guard that
-/// leaves every in-range value untouched.
-///
-/// ## T3c write path -- read before landing A_AddFlags / A_RemoveFlags
-///
-/// The flag-mutating pointers of the next batch (dsda
-/// `p_enemy.c:3624-3685`) must write THIS same column through the same
-/// `mobjtype` key -- this read is theirs. Flag the divergence now so
-/// it cannot be missed: dsda mutates the PER-THING `actor->flags2`
-/// (each live mobj carries its own word, so two same-type things can
-/// diverge after one takes `A_AddFlags`), while this column is
-/// PER-TYPE -- one `MOBJ_EXT[mobjtype]` row shared by every live thing
-/// of that type. A per-type store cannot express the per-thing
-/// mutation semantics as-is; T3c must reconcile the representation
-/// (per-thing shadow, copy-on-spawn, or a demonstrated patch-grammar
-/// argument that the divergence is unreachable) before porting those
-/// bodies. Doc conflict to clear in the same change: `deh/mbf21.rs`
-/// pins `MOBJ_EXT` to the applier-only writer contract ("Same
-/// writer/reader contract as [`STATE_EXT`]", whose applier-only rule
-/// is spelled out on `STATE_EXT`) -- a runtime writer from T3c
-/// contradicts that doc, so it must be rewritten alongside.
-///
-/// # Safety
-///
-/// `actor` must be non-null.
-unsafe fn mobj_flags2(actor: *mut mobj_t) -> u64
-{
-    let mobjtype = (*actor).mobjtype;
-
-    if (0..NUMMOBJTYPES as c_int).contains(&mobjtype) { std::ptr::addr_of!(MOBJ_EXT[mobjtype as usize]).read().flags2 }
-    else { 0 }
-}
-
 /// The shared in-sight jump arm of `A_JumpIfTargetInSight` /
 /// `A_JumpIfTracerInSight` (dsda `p_enemy.c:3526-3530` / `:3572-3576`,
 /// the twins differ only in the mark slot): the FOV cone gate first
@@ -956,10 +918,112 @@ pub unsafe extern "C" fn action_jump_if_flags_set(actor: *mut mobj_t)
     // The standard masks read this tree's 32-bit `flags` store
     // zero-extended: the post-pass translation emits only masks inside
     // it (`STANDARD_MOBJ_FLAG_MNEMONICS` tops out at 0x40000000), so no
-    // bit above bit 31 can ever be asked for.
+    // bit above bit 31 can ever be asked for.  The mbf21 half reads the
+    // PER-THING word (the T3c ruling: dsda `actor->flags2`,
+    // `p_mobj.h:394`; the runtime `mobj_t` carries its own `flags2: u64`
+    // seeded at spawn -- see `p_telept::mobj_t::flags2` for the ruling
+    // and the rejected alternatives).
     if ((*actor).flags as c_uint as u64 & flags) == flags &&
-        (mobj_flags2(actor) & flags2) == flags2 &&
+        ((*actor).flags2 & flags2) == flags2 &&
         jump_state_in_table(state) { P_SetMobjState(actor, state); }
+}
+
+//* --- Batch 3: the flag mutators -------------------------------------------
+//* `A_AddFlags` / `A_RemoveFlags` (dsda `p_enemy.c:3624-3685`, spec.md:365 /
+//* :371). The T3b note that used to sit here (the per-type
+//* `MOBJ_EXT[mobjtype]` read behind `A_JumpIfFlagsSet`) is dissolved by the
+//* T3c representation ruling: dsda's `actor->flags2` is PER THING
+//* (`p_mobj.h:394`), so the runtime `mobj_t` now carries its own
+//* `flags2: u64` word -- appended past the vanilla tail, seeded per thing at
+//* spawn from the info-level `MOBJ_EXT` column (`p_mobj/spawn.rs`, mirroring
+//* dsda `p_mobj.c:1740`), and mutated per thing by the two bodies below.
+//* The full ruling and the rejected alternatives (pointer-keyed shadow
+//* table; patch-grammar unreachability) are recorded on
+//* `p_telept::mobj_t::flags2`. Both flag words read the per-thing stores
+//* directly, exactly like the reference's `actor->flags` / `actor->flags2`
+//* field accesses (`p_enemy.c:3648-3649`, `:3677-3678`).
+/// `A_AddFlags` (dsda `p_enemy.c:3628-3661`): ORs `args[0]` into the
+/// caller's standard `flags` word and `args[1]` into its per-thing
+/// mbf21 `flags2` word (spec.md:365). Both args are MASKS by the time
+/// the body runs -- the post-pass translated them against the engine
+/// tables (`d_deh.c:3464-3468`: args[0] via `deh_mobjflags_standard`,
+/// args[1] via `deh_mobjflags_mbf21`; this tree's landed twin
+/// `deh/apply.rs` `flag_arg_kind` shape 0) -- so the body is a plain
+/// field OR, no shift/ordinal decode (the reference reads
+/// `actor->state->args[0]` as a `uint64_t` mask and ORs it verbatim,
+/// `p_enemy.c:3639` + `:3648`). Adding `MF_NOBLOCKMAP` or
+/// `MF_NOSECTOR` unlinks the thing from the blockmap first and
+/// relinks after (`:3641-3646` + `:3650-3660`), because a link pass
+/// running with the new flag set would skip it -- the relink re-enters
+/// through `P_SetThingPosition`, which honors the now-set flag and
+/// leaves the thing out.
+///
+/// # Safety
+///
+/// `actor` must be non-null with a valid `state`.
+#[doc(alias = "A_AddFlags")]
+#[export_name = "A_AddFlags"]
+pub unsafe extern "C" fn action_add_flags(actor: *mut mobj_t)
+{
+    if !mbf21_codepointers() || actor.is_null() { return; }
+
+    let args = state_args(actor);
+    let flags: u64  = args[0] as u64;
+    let flags2: u64 = args[1] as u64;
+
+    // The reference's own update_blockmap expression (p_enemy.c:3641-3644):
+    // relink only when a hide-from-spatial-query flag is newly ADDED.
+    let update_blockmap =
+        (flags & MF_NOBLOCKMAP as u64) != 0 && ((*actor).flags as u64 & MF_NOBLOCKMAP as u64) == 0 ||
+        (flags & MF_NOSECTOR as u64) != 0 && ((*actor).flags as u64 & MF_NOSECTOR as u64) == 0;
+
+    if update_blockmap { P_UnsetThingPosition(actor as *mut CffiMobj); }
+
+    // `actor->flags |= flags` computes in `uint64_t` and wraps back
+    // into the 32-bit store (p_enemy.c:3648); the post-pass masks top
+    // out at bit 30 (`STANDARD_MOBJ_FLAG_MNEMONICS` -> FRIEND
+    // 0x40000000), so the truncating cast is exact.
+    (*actor).flags |= flags as c_int;
+    (*actor).flags2 |= flags2;
+
+    if update_blockmap { P_SetThingPosition(actor as *mut CffiMobj); }
+}
+
+/// `A_RemoveFlags` (dsda `p_enemy.c:3663-3685`): the mirror of
+/// [`action_add_flags`] -- clears `args[0]` from the standard `flags`
+/// word and `args[1]` from the per-thing mbf21 `flags2` word
+/// (spec.md:371), relinking through the blockmap when `MF_NOBLOCKMAP`
+/// or `MF_NOSECTOR` is newly REMOVED (`p_enemy.c:3676-3681`: the link
+/// test flips to `&& (actor->flags & ...)`, so the churn happens only
+/// when the thing currently carries the flag being cleared).
+///
+/// # Safety
+///
+/// `actor` must be non-null with a valid `state`.
+#[doc(alias = "A_RemoveFlags")]
+#[export_name = "A_RemoveFlags"]
+pub unsafe extern "C" fn action_remove_flags(actor: *mut mobj_t)
+{
+    if !mbf21_codepointers() || actor.is_null() { return; }
+
+    let args = state_args(actor);
+    let flags: u64  = args[0] as u64;
+    let flags2: u64 = args[1] as u64;
+
+    // The reference's own update_blockmap expression (p_enemy.c:3676-3679):
+    // relink only when a hide-from-spatial-query flag is newly REMOVED.
+    let update_blockmap =
+        (flags & MF_NOBLOCKMAP as u64) != 0 && ((*actor).flags as u64 & MF_NOBLOCKMAP as u64) != 0 ||
+        (flags & MF_NOSECTOR as u64) != 0 && ((*actor).flags as u64 & MF_NOSECTOR as u64) != 0;
+
+    if update_blockmap { P_UnsetThingPosition(actor as *mut CffiMobj); }
+
+    // `actor->flags &= ~flags` in the reference (p_enemy.c:3677-3678);
+    // same truncation reasoning as the add twin.
+    (*actor).flags &= !(flags as c_int);
+    (*actor).flags2 &= !flags2;
+
+    if update_blockmap { P_SetThingPosition(actor as *mut CffiMobj); }
 }
 
 // ---------------------------------------------------------------------------
@@ -982,7 +1046,10 @@ mod tests
 
     use crate::doom::deh::mbf21::{MobjMbf21, StateMbf21};
 
-    use crate::doom::info::{MF_COUNTKILL, MF_NOCLIP, S_POSS_RAISE1, S_VILE_HEAL1, S_VILE_HEAL2, NUMMOBJTYPES};
+    use crate::doom::info::
+    {
+        MF_COUNTKILL, MF_NOCLIP, MT_TROOP, S_POSS_RAISE1, S_VILE_HEAL1, S_VILE_HEAL2, NUMMOBJTYPES,
+    };
 
     use crate::doom::p_setup::{
         nodes, numnodes, numsectors, numsubsectors, rejectmatrix, sectors, segs, subsectors,
@@ -1037,7 +1104,8 @@ mod tests
         viletryy: fixed_t,
         state_ext: [StateMbf21; NUMSTATES],
         mobj_ext: [MobjMbf21; NUMMOBJTYPES],
-        action6: Option<unsafe extern "C" fn()>
+        action6: Option<unsafe extern "C" fn()>,
+        action7: Option<unsafe extern "C" fn()>
     }
 
     impl World
@@ -1078,7 +1146,9 @@ mod tests
                 viletryy: unsafe { viletryy },
                 state_ext: unsafe { std::ptr::addr_of!(STATE_EXT).read() },
                 mobj_ext: unsafe { std::ptr::addr_of!(crate::doom::deh::mbf21::MOBJ_EXT).read() },
-                action6: unsafe { std::ptr::addr_of!(states[6].action).read() }
+                action6: unsafe { std::ptr::addr_of!(states[6].action).read() },
+                // Frame 7: the T3c e2e resolves A_RemoveFlags here.
+                action7: unsafe { std::ptr::addr_of!(states[7].action).read() }
             };
 
             let mut sector_box: Box<[cffi::sector_t; 1]> =
@@ -1170,6 +1240,7 @@ mod tests
                 std::ptr::addr_of_mut!(STATE_EXT).write(self.old.state_ext);
                 std::ptr::addr_of_mut!(crate::doom::deh::mbf21::MOBJ_EXT).write(self.old.mobj_ext);
                 std::ptr::addr_of_mut!(states[6].action).write(self.old.action6);
+                std::ptr::addr_of_mut!(states[7].action).write(self.old.action7);
             }
 
             set_live_complevel(Complevel::Vanilla);
@@ -2106,7 +2177,9 @@ mod tests
     /// translation into `STATE_EXT` (args[1] against the standard
     /// table -> MF_SHOOTABLE, args[2] against the mbf21 table -> the
     /// positional LOGRAV bit, dsda d_deh.c:3469-3473), and the body
-    /// reads the actor's `flags` plus the [`MOBJ_EXT`] flags2 column:
+    /// reads the actor's per-thing `flags` and `flags2` words (the T3c
+    /// ruling: dsda `actor->flags2`, `p_mobj.h:394` -- the test arms
+    /// the word the way the `A_AddFlags` twin would mutate it):
     /// both masks satisfied jumps, each mask missing alone does not
     /// (the AND rule, spec.md:363).
     #[test]
@@ -2154,7 +2227,7 @@ mod tests
 
             // Both masks set: the jump fires.
             (*actor).flags = MF_SHOOTABLE;
-            MOBJ_EXT[0].flags2 = 0x1;
+            (*actor).flags2 = 0x1;
             action_jump_if_flags_set(actor);
             assert_eq!(
                 (*actor).state,
@@ -2165,13 +2238,13 @@ mod tests
 
             // The mbf21 mask missing: no jump.
             (*actor).state = armed;
-            MOBJ_EXT[0].flags2 = 0;
+            (*actor).flags2 = 0;
             action_jump_if_flags_set(actor);
             assert_eq!((*actor).state, armed, "the mbf21 mask missing does not jump");
 
             // The standard mask missing: no jump.
             (*actor).flags = 0;
-            MOBJ_EXT[0].flags2 = 0x1;
+            (*actor).flags2 = 0x1;
             action_jump_if_flags_set(actor);
             assert_eq!((*actor).state, armed, "the standard mask missing does not jump");
         }
@@ -2193,7 +2266,7 @@ mod tests
         {
             let actor = mobj();
             (*actor).flags = MF_SHOOTABLE;
-            MOBJ_EXT[0].flags2 = 0x1;
+            (*actor).flags2 = 0x1;
             // Standard mask = SHOOTABLE | TOUCHY (0x10000004), actor
             // carries only SHOOTABLE: the AND falls short.
             arm_args(
@@ -2227,5 +2300,387 @@ mod tests
                 "zero masks jump unconditionally"
             );
         }
+    }
+
+    //* --- Batch 3: A_AddFlags / A_RemoveFlags --------------------------------
+    /// One-time zone/thinker boot for the spawn-defaults probe (the
+    /// `p_genlin` conformance boot shape): the real `spawn_mobj`
+    /// `Z_Malloc`s from `PU_LEVEL` and registers the thinker, both of
+    /// which need the zone heap and the thinkercap.  Runs under the
+    /// World's engine-statics lock like every sibling.
+    fn boot_spawn_engine_once()
+    {
+        static BOOT: std::sync::Once = std::sync::Once::new();
+
+        BOOT.call_once(
+            | | unsafe
+        {
+            crate::doom::z_zone::Z_Init();
+            crate::doom::p_tick::P_InitThinkers();
+        }
+        );
+    }
+
+    /// THE design-duty proof (the T3c representation ruling): two
+    /// same-type things, one takes `A_AddFlags`, the other's mbf21
+    /// word stays put.  dsda's `actor->flags2` is per thing
+    /// (`p_mobj.h:394`), which the per-type `MOBJ_EXT` column could
+    /// never express -- this test pins the per-thing semantics the
+    /// landed `mobj_t::flags2` word provides.
+    #[test]
+    fn flag_mutators_two_things_of_one_type_diverge()
+    {
+        let _world = World::install();
+
+        unsafe
+        {
+            let a = mobj();
+            let b = mobj();
+            // Same type on both -- the old per-type read would have
+            // leaked the mutation into `b` through the shared row.
+            (*a).mobjtype = MT_TROOP;
+            (*b).mobjtype = MT_TROOP;
+            arm_args(a, S_VILE_HEAL1, [0, 0x1, 0, 0, 0, 0, 0, 0]);
+
+            action_add_flags(a);
+
+            assert_eq!((*a).flags2, 0x1, "the mutated thing carries the bit");
+            assert_eq!((*b).flags2, 0, "its sibling of the same type does not");
+        }
+    }
+
+    /// A_AddFlags port fidelity (dsda p_enemy.c:3628-3661): both words
+    /// OR the post-pass masks in, and adding MF_NOBLOCKMAP unlinks the
+    /// thing from the blockmap and leaves it unlinked (the relink pass
+    /// honors the now-set flag, `p_enemy.c:3641-3646` + `:3650-3660`).
+    #[test]
+    fn add_flags_sets_both_words_and_unlinks_the_blockmap()
+    {
+        let mut world = World::install();
+
+        unsafe
+        {
+            let actor = mobj();
+            place_subsector(actor, world._subsector_box.as_mut_ptr());
+            world.link_thing(0, 0, actor);
+            arm_args(
+                actor,
+                S_VILE_HEAL1,
+                [MF_NOBLOCKMAP as i64, 0x1, 0, 0, 0, 0, 0, 0]
+            );
+            let flags_before = (*actor).flags;
+
+            action_add_flags(actor);
+
+            assert_eq!(
+                (*actor).flags,
+                flags_before | MF_NOBLOCKMAP,
+                "the standard mask ORs into the flags word"
+            );
+            assert_eq!((*actor).flags2, 0x1, "the mbf21 mask ORs into flags2");
+            // The unlink emptied the cell (the thing was the head, so
+            // blocklinks[0] took its bnext = null) and the relink pass
+            // honored the newly set NOBLOCKMAP by skipping the arm.
+            assert!(
+                std::ptr::addr_of!(*blocklinks).read().is_null(),
+                "the NOBLOCKMAP add leaves the thing out of the blockmap"
+            );
+            assert!((*actor).bnext.is_null() && (*actor).bprev.is_null());
+        }
+    }
+
+    /// The add relink arm is conditional (p_enemy.c:3641-3644): flags
+    /// ALREADY set add no bit, so no unlink/relink churn happens -- a
+    /// linked thing stays linked and an unlinked one stays untouched.
+    #[test]
+    fn add_flags_without_a_new_hide_bit_keeps_the_links()
+    {
+        let _world = World::install();
+
+        unsafe
+        {
+            // A hidden thing (NOSECTOR pre-set, unlinked) gaining only
+            // a visibility flag: with no hide-from-query flag in the
+            // mask, the update_blockmap arm cannot fire -- no unlink
+            // (which would legitimately rewrite the cell head, dsda's
+            // Unset-before-mutate order), no relink, no reposition.
+            let actor = mobj();
+            (*actor).flags = MF_NOSECTOR | MF_SHOOTABLE;
+            std::ptr::addr_of_mut!(*blocklinks).write(0xdead as *mut c_void);
+            arm_args(actor, S_VILE_HEAL1, [MF_SHOOTABLE as i64, 0x1, 0, 0, 0, 0, 0, 0]);
+
+            action_add_flags(actor);
+
+            assert_eq!(
+                (*actor).flags,
+                MF_NOSECTOR | MF_SHOOTABLE,
+                "the present bits add nothing new"
+            );
+            assert_eq!((*actor).flags2, 0x1, "the mbf21 half still lands");
+            assert_eq!(
+                std::ptr::addr_of!(*blocklinks).read(),
+                0xdead as *mut c_void,
+                "no unlink/relink churn without a hide flag in the mask"
+            );
+            assert!((*actor).subsector.is_null(), "no reposition either");
+        }
+    }
+
+    /// A_RemoveFlags port fidelity (dsda p_enemy.c:3663-3685): both
+    /// words clear, and removing MF_NOBLOCKMAP from a hidden thing
+    /// relinks it into the blockmap (`p_enemy.c:3676-3681`).
+    #[test]
+    fn remove_flags_clears_both_words_and_relinks_the_blockmap()
+    {
+        let mut world = World::install();
+
+        unsafe
+        {
+            let actor = mobj();
+            place_subsector(actor, world._subsector_box.as_mut_ptr());
+            (*actor).flags = MF_NOBLOCKMAP;
+            (*actor).flags2 = 0x1;
+            arm_args(
+                actor,
+                S_VILE_HEAL1,
+                [MF_NOBLOCKMAP as i64, 0x1, 0, 0, 0, 0, 0, 0]
+            );
+
+            action_remove_flags(actor);
+
+            assert_eq!((*actor).flags, 0, "the standard mask clears");
+            assert_eq!((*actor).flags2, 0, "the mbf21 mask clears");
+            // The relink ran with NOBLOCKMAP cleared: the thing is the
+            // new head of its cell.
+            assert_eq!(
+                std::ptr::addr_of!(*blocklinks).read(),
+                actor as *mut c_void,
+                "the revealed thing rejoins the blockmap"
+            );
+            assert_eq!((*actor).bnext, std::ptr::null_mut());
+        }
+    }
+
+    /// The remove relink arm is conditional (p_enemy.c:3676-3679):
+    /// clearing flags the thing does not carry is inert -- no
+    /// unlink/relink churn, no state change at all.
+    #[test]
+    fn remove_flags_of_absent_flags_is_inert()
+    {
+        let _world = World::install();
+
+        unsafe
+        {
+            let actor = mobj();
+            std::ptr::addr_of_mut!(*blocklinks).write(0xbeef as *mut c_void);
+            arm_args(actor, S_VILE_HEAL1, [MF_NOBLOCKMAP as i64, 0, 0, 0, 0, 0, 0, 0]);
+            let links_before = (*actor).flags;
+
+            action_remove_flags(actor);
+
+            assert_eq!((*actor).flags, links_before, "nothing to clear");
+            assert_eq!(
+                std::ptr::addr_of!(*blocklinks).read(),
+                0xbeef as *mut c_void,
+                "no blockmap churn for an absent flag"
+            );
+        }
+    }
+
+    /// Add-then-remove round trip on the same masks restores BOTH
+    /// words byte-for-byte (the pair is `|=` / `&= ~` on the same
+    /// stores, p_enemy.c:3648-3649 / :3677-3678).
+    #[test]
+    fn add_then_remove_round_trips_both_words()
+    {
+        let mut world = World::install();
+
+        unsafe
+        {
+            let actor = mobj();
+            place_subsector(actor, world._subsector_box.as_mut_ptr());
+            (*actor).flags = MF_SHOOTABLE | MF_NOBLOCKMAP;
+            (*actor).flags2 = 0x5;
+            let flags_orig = (*actor).flags;
+            let flags2_orig = (*actor).flags2;
+
+            arm_args(
+                actor,
+                S_VILE_HEAL1,
+                [MF_NOBLOCKMAP as i64, 0x5, 0, 0, 0, 0, 0, 0]
+            );
+            action_add_flags(actor);
+            assert_eq!((*actor).flags, flags_orig, "add of present bits is identity");
+            assert_eq!((*actor).flags2, flags2_orig, "the mbf21 mask is idempotent");
+
+            action_remove_flags(actor);
+            assert_eq!((*actor).flags, flags_orig & !MF_NOBLOCKMAP);
+            assert_eq!((*actor).flags2, 0);
+        }
+
+        let _ = &mut world;
+    }
+
+    /// The tier self-gate (the reference opens both bodies with
+    /// `if (!mbf21 ...) return;`, p_enemy.c:3633-3635 / :3668-3670):
+    /// below the mbf21 tier neither body touches either word.
+    #[test]
+    fn flag_mutators_noop_below_the_tier()
+    {
+        let _world = World::install();
+
+        unsafe
+        {
+            let add = mobj();
+            (*add).flags = MF_SHOOTABLE;
+            arm_args(add, S_VILE_HEAL1, [MF_SHOOTABLE as i64, 0x1, 0, 0, 0, 0, 0, 0]);
+
+            set_live_complevel(Complevel::Vanilla);
+            action_add_flags(add);
+            action_remove_flags(add);
+
+            assert_eq!((*add).flags, MF_SHOOTABLE, "no flag moved below the tier");
+            assert_eq!((*add).flags2, 0, "the mbf21 word stayed put");
+
+            // The reference's own null-actor arm (`|| !actor`): the
+            // call must be a safe no-op at the tier.
+            action_add_flags(std::ptr::null_mut());
+            action_remove_flags(std::ptr::null_mut());
+        }
+    }
+
+    /// The spawn-defaults half of the design-duty proof: a freshly
+    /// spawned thing of a patched type carries the `MOBJ_EXT` flags2
+    /// default (dsda `p_mobj.c:1740 mobj->flags2 = info->flags2`,
+    /// landed in `p_mobj/spawn.rs`), and per-thing mutation on one
+    /// spawn leaves its sibling spawn at the default -- the real
+    /// spawner, not a fabricated record.
+    #[test]
+    fn spawn_seeds_the_per_thing_flags2_default()
+    {
+        boot_spawn_engine_once();
+
+        let _world = World::install();
+
+        // The LastLook draw inside spawn_mobj must not shift the
+        // cursors for the sibling tests -- snapshot and restore (the
+        // Boom seed chain re-derives from the demo state, which the
+        // World restore resets).
+        let prnd_before = unsafe { crate::doom::m_random::prndindex };
+        let rnd_before = unsafe { crate::doom::m_random::rndindex };
+
+        unsafe
+        {
+            // `ONFLOORZ` (`p_mobj/consts.rs:28`, `i32::MIN`) snaps z to
+            // the sector floor of the World's fabricated sector.
+            let onfloorz: c_int = i32::MIN;
+            crate::doom::deh::mbf21::MOBJ_EXT[MT_TROOP as usize].flags2 = 0x21;
+
+            let a = crate::doom::p_mobj::P_SpawnMobj(0, 0, onfloorz, MT_TROOP);
+            let b = crate::doom::p_mobj::P_SpawnMobj(0, 0, onfloorz, MT_TROOP);
+            assert_eq!((*a).flags2, 0x21, "spawn copies the patched type default");
+            assert_eq!((*b).flags2, 0x21, "every fresh spawn re-seeds");
+
+            // Per-thing mutation after spawn: only the mutated thing.
+            arm_args(a, S_VILE_HEAL1, [0, 0x40, 0, 0, 0, 0, 0, 0]);
+            action_add_flags(a);
+            assert_eq!((*a).flags2, 0x21 | 0x40, "the mutation lands on its thing");
+            assert_eq!((*b).flags2, 0x21, "the sibling spawn stays at the default");
+
+            // The default tracks the applier column: clear it and the
+            // next spawn of the same type comes out unpatched.
+            crate::doom::deh::mbf21::MOBJ_EXT[MT_TROOP as usize].flags2 = 0;
+            let after = crate::doom::p_mobj::P_SpawnMobj(0, 0, onfloorz, MT_TROOP);
+            assert_eq!((*after).flags2, 0, "the default tracks the applier column");
+        }
+
+        unsafe
+        {
+            crate::doom::m_random::prndindex = prnd_before;
+            crate::doom::m_random::rndindex = rnd_before;
+        }
+    }
+
+    /// Both mutators end to end: a real `[CODEPTR]` patch naming them
+    /// with NUMERIC flag args flows parse -> apply -> post-pass
+    /// translation into `STATE_EXT` (args[1] bit 4 -> the standard
+    /// table's NOBLOCKMAP 0x10, args[2] bit 9 -> the mbf21 table's
+    /// BOSS 0x200, dsda d_deh.c:3464-3468 / this tree's `flag_arg_kind`
+    /// shape 0), and the resolved bodies mutate the per-thing words
+    /// with exactly those translated masks.
+    #[test]
+    fn flags_mutators_after_the_full_patch_path()
+    {
+        let mut world = World::install();
+
+        let patch = "\
+Frame 6\n\
+Args1 = 16\n\
+Args2 = 512\n\
+\n\
+Frame 7\n\
+Args1 = 16\n\
+Args2 = 512\n\
+\n\
+[CODEPTR]\n\
+FRAME 6 = A_AddFlags\n\
+FRAME 7 = A_RemoveFlags\n";
+        let doc = crate::doom::deh::parse_document("flags-e2e", patch.as_bytes());
+
+        assert!(
+            doc.mutations.iter().all(|m| !matches!(m, crate::doom::deh::DehMutation::Unknown(_))),
+            "the mbf21 patch fell into the raw capture"
+        );
+        crate::doom::deh::apply_document(&doc, false, &mut |_file, _notext| false);
+        crate::doom::deh::apply::post_process_deh();
+
+        unsafe
+        {
+            // The translations, both frames: numeric bit 4 -> the
+            // standard NOBLOCKMAP mask, numeric bit 9 -> the mbf21 BOSS bit.
+            for slot in [6, 7]
+            {
+                assert_eq!(STATE_EXT[slot].args[0], MF_NOBLOCKMAP as i64, "standard translated");
+                assert_eq!(STATE_EXT[slot].args[1], 0x200, "mbf21 translated");
+            }
+
+            // Resolution landed the pointers at apply time, tier-blind.
+            for (row, body) in
+                [
+                    (16usize, action_add_flags as unsafe extern "C" fn(*mut mobj_t)),
+                    (17, action_remove_flags as unsafe extern "C" fn(*mut mobj_t))
+                ]
+            {
+                let resolved = crate::doom::deh::mbf21::MBF21_BEXPTRS[row].action;
+                assert!(
+                    std::ptr::fn_addr_eq(resolved.unwrap(), body),
+                    "row {row} resolved to the landed body"
+                );
+            }
+
+            // A_AddFlags on the actor in states[6] (the new NOBLOCKMAP
+            // arms the blockmap dance, so the thing needs a position).
+            let adder = mobj();
+            place_subsector(adder, world._subsector_box.as_mut_ptr());
+            (*adder).state =
+                std::ptr::addr_of!(states[6]) as *mut crate::doom::p_telept::state_t;
+            action_add_flags(adder);
+            assert_eq!((*adder).flags, MF_NOBLOCKMAP, "the translated mask landed");
+            assert_eq!((*adder).flags2, 0x200);
+
+            // A_RemoveFlags on the actor in states[7] (the newly
+            // removed NOBLOCKMAP arms the relink).
+            let remover = mobj();
+            place_subsector(remover, world._subsector_box.as_mut_ptr());
+            (*remover).flags = MF_NOBLOCKMAP | MF_SHOOTABLE;
+            (*remover).flags2 = 0x200;
+            (*remover).state =
+                std::ptr::addr_of!(states[7]) as *mut crate::doom::p_telept::state_t;
+            action_remove_flags(remover);
+            assert_eq!((*remover).flags, MF_SHOOTABLE, "the translated mask cleared");
+            assert_eq!((*remover).flags2, 0);
+        }
+
+        let _ = &mut world;
     }
 }

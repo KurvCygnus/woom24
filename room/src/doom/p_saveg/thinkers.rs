@@ -142,11 +142,22 @@ pub unsafe extern "C" fn unarchive_thinkers()
             x if x == tc_mobj =>
             {
                 read_padding();
+
+                // The RUNTIME struct's size, not the `c_ffi` mirror's:
+                // the mbf21 T3c ruling appends the per-thing `flags2`
+                // word to `p_telept::mobj_t` (offset 224), and a loaded
+                // thing can walk an `A_AddFlags` state like any other,
+                // so the allocation must carry the tail.  The record
+                // codec below stays prefix-only and `Z_Malloc` zeroes,
+                // which lands the loaded word at 0 -- dsda's own
+                // behavior, since its save format has no flags2 field
+                // either (`p_saveg.c` never touches it).
                 let mobj = Z_Malloc(
-                    std::mem::size_of::<crate::doom::c_ffi::mobj_t>() as c_int,
+                    std::mem::size_of::<crate::doom::p_telept::mobj_t>() as c_int,
                     PU_LEVEL,
-                    std::ptr::null_mut(),
+                    std::ptr::null_mut()
                 );
+
                 read_mobj_record(mobj);
 
                 let mo = mobj as *mut crate::doom::c_ffi::mobj_t;

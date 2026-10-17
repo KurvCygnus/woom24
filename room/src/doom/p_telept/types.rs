@@ -114,11 +114,16 @@ pub enum mobjinfo_t {}
 /// A map object (thing) that lives in the world and can think each tic.
 ///
 /// The `thinker` field must be at offset 0 so that a `*mut mobj_t` can be
-/// safely cast to `*mut thinker_t` and vice-versa.  The overall size (224
+/// safely cast to `*mut thinker_t` and vice-versa.  The overall size (232
 /// bytes on 64-bit) and all field offsets are verified by the test suite.
 ///
 /// Padding bytes (`_pad0`–`_pad4`) fill gaps that C compilers insert for
 /// alignment; they have no semantic meaning in this port.
+///
+/// `flags2` is the one deliberate divergence from the vanilla C oracle's
+/// word: an APPENDED field (offset 224, past the vanilla `tracer` tail)
+/// so every pre-existing offset -- and therefore every raw
+/// `*mut c_ffi::mobj_t` cast site -- is untouched.  See the field doc.
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct mobj_t
@@ -198,6 +203,48 @@ pub struct mobj_t
     _pad4: [u8; 2],
     /// Tracer target used by homing missiles (cyberdemon rockets, etc.).
     pub tracer: *mut mobj_t,
+    /// The per-thing mbf21 `MF2_*` flag word (dsda `mobj_t::flags2`,
+    /// `p_mobj.h:394`, `uint64_t`).
+    ///
+    /// ## Representation ruling (T3c, landed)
+    ///
+    /// dsda carries the mbf21 thing flags PER THING: `P_SpawnMobj` seeds
+    /// `mobj->flags2 = info->flags2` (`p_mobj.c:1740`) and the
+    /// `A_AddFlags` / `A_RemoveFlags` mutators (`p_enemy.c:3624-3685`)
+    /// write this one word, so two same-type things diverge the moment
+    /// one walks a patch-authored flag-mutating state -- divergence a
+    /// per-type store cannot express (the T3b review note rejected the
+    /// lazy per-type read for exactly this reason).  The landing options
+    /// were: (a) this runtime word, (b) a pointer-keyed shadow table,
+    /// (c) a patch-grammar unreachability proof.  (c) is false -- a
+    /// thing that takes damage enters its pain state while its sibling
+    /// does not, which is an unpatchable-grammar per-thing fork.  (b)
+    /// loses to (a) on every axis: `mobj_t` has no stable instance id,
+    /// so a table keyed by address needs insert/cleanup at every
+    /// allocation and removal site (spawn, saveg load, `P_RemoveMobj`,
+    /// level teardown) and still risks aliasing; the reference itself
+    /// reads `actor->flags2` as a plain field (`p_enemy.c:3618`,
+    /// `:3639`, `:3671`), so the field IS the faithful shape.  (a) is
+    /// legal because the runtime struct is NOT byte-pinned to the C
+    /// oracle: the C-side probes (`doomgeneric-sys/test_helpers.c`)
+    /// cover `state_t`/`mobjinfo_t` only, and the `struct_layouts.rs`
+    /// pin guards the passive `c_ffi::mobj_t` mirror, which stays the
+    /// vanilla 224-byte word.  Appending past `tracer` keeps every
+    /// existing offset identical, so the raw `as *mut c_ffi::mobj_t`
+    /// cast sites (`p_enemy/chase.rs:346`, `p_mobj/spawn.rs:118`, ...)
+    /// keep touching the common prefix only.
+    ///
+    /// Lifecycle: seeded from the per-type default at spawn
+    /// (`p_mobj/spawn.rs`, from `deh::mbf21::MOBJ_EXT[type].flags2` --
+    /// the applier-written info-level column, mirroring dsda's
+    /// `info->flags2`); mutated per thing by the mbf21 flag mutators;
+    /// NOT serialized -- dsda's save format has no flags2 field either
+    /// (`p_saveg.c` never touches it), so a save/load resets the word
+    /// to zero on both sides.  The vile-raise and teleport paths reuse
+    /// the same mobj, so mutations persist through them exactly like
+    /// the reference (no reset site exists there).  Below the mbf21
+    /// tier the word stays at its spawn default forever.
+    pub flags2: u64
 }
 
 /// Linedef descriptor used by `EV_Teleport` to read the tag and trigger side.
@@ -249,11 +296,14 @@ mod tests
 {
     use crate::doom::p_telept::{mobj_t, sector_t, subsector_t};
 
+    //* The size grew by the T3c `flags2` append (232 = 224 vanilla
+    //* tail + the u64 word); the C oracle's vanilla mobj_t is 224 and
+    //* stays mirrored by `c_ffi::mobj_t` (`c_tests/struct_layouts.rs`
+    //* keeps pinning THAT at 224) -- this pin documents the runtime
+    //* struct's own shape, with the prefix offsets below proving the
+    //* divergence is append-only.
     #[test]
-    fn mobj_t_size_is_224()
-    {
-        assert_eq!(std::mem::size_of::<mobj_t>(), 224);
-    }
+    fn mobj_t_size_is_232() { assert_eq!(std::mem::size_of::<mobj_t>(), 232); }
 
     #[test]
     fn mobj_t_field_offsets()
@@ -267,6 +317,9 @@ mod tests
         assert_eq!(std::mem::offset_of!(mobj_t, player), 192);
         assert_eq!(std::mem::offset_of!(mobj_t, reactiontime), 184);
         assert_eq!(std::mem::offset_of!(mobj_t, tracer), 216);
+        //* The mbf21 append: `flags2` sits past the vanilla tail so
+        //* every offset above stays bit-identical to the C oracle.
+        assert_eq!(std::mem::offset_of!(mobj_t, flags2), 224);
     }
 
     #[test]

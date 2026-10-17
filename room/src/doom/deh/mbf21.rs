@@ -149,7 +149,20 @@ const MOBJ_EXT_DEFAULT: MobjMbf21 = MobjMbf21
 pub static mut STATE_EXT: [StateMbf21; NUMSTATES] = [STATE_EXT_DEFAULT; NUMSTATES];
 
 /// The mbf21 columns of the `mobjinfo` table, one entry per thing type.
-/// Same writer/reader contract as [`STATE_EXT`].
+///
+/// Writer contract: the DeHacked applier is STILL the only writer of
+/// this table (single-threaded boot; read-only afterwards).  The T3c
+/// flag mutators do NOT write it -- dsda's `actor->flags2` is a
+/// per-thing word (`p_mobj.h:394`) whose mutations two same-type
+/// things can diverge on, which a per-type row cannot express, so the
+/// bodies mutate the runtime `p_telept::mobj_t::flags2` word instead
+/// (the T3c representation ruling, recorded there).  What this column
+/// feeds is the spawn-time default copy: `p_mobj/spawn.rs` reads
+/// `MOBJ_EXT[type].flags2` into every freshly spawned thing, the same
+/// read path dsda's `mobj->flags2 = info->flags2` takes
+/// (`p_mobj.c:1740`) -- the runtime word is a COPY, so applier
+/// single-writer discipline holds on both tables.  A `-deh`-less boot
+/// leaves every entry at the `dsda_ResetMobjInfo`-shaped default.
 pub static mut MOBJ_EXT: [MobjMbf21; NUMMOBJTYPES] = [MOBJ_EXT_DEFAULT; NUMMOBJTYPES];
 
 //* --- The flag-mnemonic decode tables --------------------------------------
@@ -323,9 +336,10 @@ pub const TI_ARGSSHIFT: u16 = 2;
 
 /// One row's mbf21 arg metadata -- the `argcount` / `default_args` /
 /// `ti_flags` / `cptr` columns of dsda's `deh_bexptr` (`d_deh.c:1402-1409`).
-/// The action POINTER carries the C3-landed bodies: the first eleven
+/// The action POINTER carries the C3-landed bodies: the first thirteen
 /// rows resolve (`p_enemy/mbf21.rs` -- the batch-1 tracer/heal/alert
-/// five, then the batch-2 jump six); the other 17 stay `None` until
+/// five, the batch-2 jump six, the batch-3 flag mutators
+/// `A_AddFlags` / `A_RemoveFlags`); the other 15 stay `None` until
 /// their C3 dispatch, and a `[CODEPTR]` naming one defers the pointer
 /// write through the pending-row mechanism.
 pub struct BexptrArgs
@@ -396,8 +410,8 @@ pub const MBF21_BEXPTRS: &[BexptrArgs] =
     bexptr("A_JumpIfTracerInSight", 2, [0; 8], 0, Some(crate::doom::p_enemy::mbf21::action_jump_if_tracer_in_sight)),
     bexptr("A_JumpIfTracerCloser", 2, [0; 8], 0, Some(crate::doom::p_enemy::mbf21::action_jump_if_tracer_closer)),
     bexptr("A_JumpIfFlagsSet", 3, [0; 8], 0, Some(crate::doom::p_enemy::mbf21::action_jump_if_flags_set)),
-    bexptr("A_AddFlags", 2, [0; 8], 0, None),
-    bexptr("A_RemoveFlags", 2, [0; 8], 0, None),
+    bexptr("A_AddFlags", 2, [0; 8], 0, Some(crate::doom::p_enemy::mbf21::action_add_flags)),
+    bexptr("A_RemoveFlags", 2, [0; 8], 0, Some(crate::doom::p_enemy::mbf21::action_remove_flags)),
     bexptr("A_WeaponProjectile", 5, [0; 8], TI_ARGS1, None),
     bexptr("A_WeaponBulletAttack", 5, [0, 0, 1, 5, 3, 0, 0, 0], 0, None),
     bexptr("A_WeaponMeleeAttack", 5, [2, 10, 65536, 0, 0, 0, 0, 0], 0, None),

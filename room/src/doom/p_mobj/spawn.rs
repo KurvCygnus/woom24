@@ -88,6 +88,16 @@ pub unsafe extern "C" fn spawn_mobj(x: c_int, y: c_int, z: c_int, type_: c_int) 
     mobj_ref.height = (*info).height;
     mobj_ref.flags = (*info).flags;
 
+    // mbf21 spawn seed (dsda p_mobj.c:1739-1740 `mobj->flags2 =
+    // info->flags2`, immediately after the flags copy): the per-thing
+    // `MF2_*` word starts as a copy of the info-level default.  This
+    // tree keeps the info-level column in the applier-written
+    // `deh::mbf21::MOBJ_EXT` side table; the `A_AddFlags` /
+    // `A_RemoveFlags` bodies mutate the per-thing word from here on
+    // (the T3c representation ruling, `p_telept::mobj_t::flags2`).
+    mobj_ref.flags2 =
+        std::ptr::addr_of!(crate::doom::deh::mbf21::MOBJ_EXT[type_ as usize]).read().flags2;
+
     // killough 8/23/98 (mbf p_mobj.c:675-680): no friends (or bouncers /
     // touchy things -- the DEH-window flags) in old demos; except that,
     // from demo version 203 on, players are always friends. Below the
