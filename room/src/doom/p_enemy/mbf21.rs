@@ -764,6 +764,25 @@ fn jump_state_in_table(state: c_int) -> bool { (0..NUMSTATES as c_int).contains(
 /// instead of indexing wild -- a documented structural guard that
 /// leaves every in-range value untouched.
 ///
+/// ## T3c write path -- read before landing A_AddFlags / A_RemoveFlags
+///
+/// The flag-mutating pointers of the next batch (dsda
+/// `p_enemy.c:3624-3685`) must write THIS same column through the same
+/// `mobjtype` key -- this read is theirs. Flag the divergence now so
+/// it cannot be missed: dsda mutates the PER-THING `actor->flags2`
+/// (each live mobj carries its own word, so two same-type things can
+/// diverge after one takes `A_AddFlags`), while this column is
+/// PER-TYPE -- one `MOBJ_EXT[mobjtype]` row shared by every live thing
+/// of that type. A per-type store cannot express the per-thing
+/// mutation semantics as-is; T3c must reconcile the representation
+/// (per-thing shadow, copy-on-spawn, or a demonstrated patch-grammar
+/// argument that the divergence is unreachable) before porting those
+/// bodies. Doc conflict to clear in the same change: `deh/mbf21.rs`
+/// pins `MOBJ_EXT` to the applier-only writer contract ("Same
+/// writer/reader contract as [`STATE_EXT`]", whose applier-only rule
+/// is spelled out on `STATE_EXT`) -- a runtime writer from T3c
+/// contradicts that doc, so it must be rewritten alongside.
+///
 /// # Safety
 ///
 /// `actor` must be non-null.
@@ -1842,7 +1861,7 @@ mod tests
     /// the cone entirely (0 = all directions, so a due-north target
     /// past an east-facing actor still jumps on plain line-of-sight).
     /// The null-target arm no-ops (the reference's own guard,
-    /// p_enemy.c:3518).
+    /// p_enemy.c:3519).
     #[test]
     fn jump_if_target_in_sight_honors_the_fov_cone_boundaries()
     {
@@ -2002,7 +2021,7 @@ mod tests
     /// jumps at 68.0 or lower): the fabricated target sits 128 map
     /// units east, so `P_AproxDistance` reads exactly 128 * FRACUNIT
     /// and the `==` case must NOT jump; the null-target arm no-ops
-    /// (p_enemy.c:3541).
+    /// (p_enemy.c:3543).
     #[test]
     fn jump_if_target_closer_jumps_strictly_below_the_threshold()
     {
