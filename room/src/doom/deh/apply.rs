@@ -2177,7 +2177,10 @@ Duration = 3
         assert_eq!(ext.args[1], 5, "the patch-set arg survives");
         for slot in 2..8
         {
-            assert_eq!(ext.args[slot], 0, "slot {slot} past argcount stays zero");
+            // The row's argcount is 8 (A_SpawnObject, d_deh.c:1515), so
+            // these slots are all IN argcount: each stays zero because
+            // the patch never set it and the row default is 0.
+            assert_eq!(ext.args[slot], 0, "unset slot {slot} takes the zero row default");
         }
         // The scratch state resets with the pass.
         assert_eq!(unsafe { PENDING_BEXPTR[6] }, None);

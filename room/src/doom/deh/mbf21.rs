@@ -323,10 +323,11 @@ pub const TI_ARGSSHIFT: u16 = 2;
 
 /// One row's mbf21 arg metadata -- the `argcount` / `default_args` /
 /// `ti_flags` / `cptr` columns of dsda's `deh_bexptr` (`d_deh.c:1402-1409`).
-/// The action POINTER carries the C3-landed bodies: the first five rows
-/// resolve (`p_enemy/mbf21.rs`, the tracer/heal/alert batch); the other
-/// 23 stay `None` until their C3 dispatch, and a `[CODEPTR]` naming one
-/// defers the pointer write through the pending-row mechanism.
+/// The action POINTER carries the C3-landed bodies: the first eleven
+/// rows resolve (`p_enemy/mbf21.rs` -- the batch-1 tracer/heal/alert
+/// five, then the batch-2 jump six); the other 17 stay `None` until
+/// their C3 dispatch, and a `[CODEPTR]` naming one defers the pointer
+/// write through the pending-row mechanism.
 pub struct BexptrArgs
 {
     /// The BEX mnemonic as dsda's table spells it (`d_deh.c:1515-1542`).
@@ -389,12 +390,12 @@ pub const MBF21_BEXPTRS: &[BexptrArgs] =
     bexptr("A_SeekTracer", 2, [0; 8], 0, Some(crate::doom::p_enemy::mbf21::action_seek_tracer)),
     bexptr("A_FindTracer", 2, [0, 10, 0, 0, 0, 0, 0, 0], 0, Some(crate::doom::p_enemy::mbf21::action_find_tracer)),
     bexptr("A_ClearTracer", 0, [0; 8], 0, Some(crate::doom::p_enemy::mbf21::action_clear_tracer)),
-    bexptr("A_JumpIfHealthBelow", 2, [0; 8], 0, None),
-    bexptr("A_JumpIfTargetInSight", 2, [0; 8], 0, None),
-    bexptr("A_JumpIfTargetCloser", 2, [0; 8], 0, None),
-    bexptr("A_JumpIfTracerInSight", 2, [0; 8], 0, None),
-    bexptr("A_JumpIfTracerCloser", 2, [0; 8], 0, None),
-    bexptr("A_JumpIfFlagsSet", 3, [0; 8], 0, None),
+    bexptr("A_JumpIfHealthBelow", 2, [0; 8], 0, Some(crate::doom::p_enemy::mbf21::action_jump_if_health_below)),
+    bexptr("A_JumpIfTargetInSight", 2, [0; 8], 0, Some(crate::doom::p_enemy::mbf21::action_jump_if_target_in_sight)),
+    bexptr("A_JumpIfTargetCloser", 2, [0; 8], 0, Some(crate::doom::p_enemy::mbf21::action_jump_if_target_closer)),
+    bexptr("A_JumpIfTracerInSight", 2, [0; 8], 0, Some(crate::doom::p_enemy::mbf21::action_jump_if_tracer_in_sight)),
+    bexptr("A_JumpIfTracerCloser", 2, [0; 8], 0, Some(crate::doom::p_enemy::mbf21::action_jump_if_tracer_closer)),
+    bexptr("A_JumpIfFlagsSet", 3, [0; 8], 0, Some(crate::doom::p_enemy::mbf21::action_jump_if_flags_set)),
     bexptr("A_AddFlags", 2, [0; 8], 0, None),
     bexptr("A_RemoveFlags", 2, [0; 8], 0, None),
     bexptr("A_WeaponProjectile", 5, [0; 8], TI_ARGS1, None),
