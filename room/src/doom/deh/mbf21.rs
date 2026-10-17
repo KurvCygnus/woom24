@@ -201,14 +201,23 @@ pub const MBF21_WEAPON_FLAG_MNEMONICS: &[(&str, u64)] =
 /// `d_deh.c:1330-1333`).
 pub const MBF21_STATE_FLAG_MNEMONICS: &[(&str, u64)] = &[("SKILL5FAST", 0x001)];
 
-/// The boom `deh_mobjflags_standard` table (`d_deh.c:1230-1264`): the
+/// The boom `deh_mobjflags_standard` table (`d_deh.c:1230-1263`): the
 /// mnemonic set the `A_AddFlags` / `A_RemoveFlags` / `A_JumpIfFlagsSet`
 /// arg translations decode against (`d_deh.c:3464-3473`). The masks are
 /// THIS engine's `MF_*` values (the MBF-lineage 32-bit layout,
-/// `info.rs:445-529`) -- note they differ from dsda's 64-bit
+/// `info.rs:441-529`) -- note they differ from dsda's 64-bit
 /// `p_mobj.h` extension bits, which is exactly why the table lives
-/// here. `TRANSLUCENT` has no engine bit in this tree (no translucency
-/// renderer), so the token consumes without setting anything.
+/// here. `TRANSLUCENT` has no engine bit in this tree: Boom/MBF define
+/// the bit as 0x80000000 (`reference/mbf/src/p_mobj.h:206`,
+/// `reference/boom/src/p_mobj.h:207`), dsda as 0x40000000
+/// (`p_mobj.h:211`), but this tree defines no such constant and has no
+/// mobj-flag-keyed translucent draw path (the r_things colfunc ladder
+/// is fuzz/trans/base only), so the row's mask is 0 -- inert rows
+/// surface as a warning through [`decode_mnemonic_bits`]. Today the
+/// table is reached ONLY through the numeric arg post-pass
+/// ([`translate_bits`], dsda `d_deh.c:3466`, `:3471`), where the row
+/// contributes 0 silently like the reference's own loop; mnemonic
+/// routing of these tokens arrives with the C3 pointer bodies.
 pub const STANDARD_MOBJ_FLAG_MNEMONICS: &[(&str, u64)] =
 &[
     ("SPECIAL", 0x00000001),
@@ -269,19 +278,24 @@ pub fn translate_bits(value: u64, flags: &[(&str, u64)]) -> u64
 /// delimiter set (`,+| space tab \f \r` -- `deh_getBitsDelims`,
 /// `d_deh.c:105-115`, the non-boom-compat set an mbf21 session runs),
 /// tokens matched case-insensitively (`deh_strcasecmp`). Returns the
-/// OR of the named masks plus the mnemonics no row matched -- the
-/// reference logs `Could not find MBF21 bit mnemonic %s` per unknown
-/// token (`d_deh.c:1571`), which the caller surfaces as a Warning.
+/// OR of the named masks plus two token lists: the mnemonics NO row
+/// matched -- the reference logs `Could not find MBF21 bit mnemonic %s`
+/// per unknown token (`d_deh.c:1571`), which the caller surfaces as a
+/// Warning -- and the mnemonics a row matched whose mask is 0 (inert:
+/// the token WAS found, so the reference's unknown-token text would be
+/// a lie; the standard table's `TRANSLUCENT` is this tree's only such
+/// row). The caller warns per inert token too, with its own message.
 ///
 /// The level-dependent branch of `deh_getBitsDelims` (`d_deh.c:106-115`:
 /// the `"+"`-only restricted set under `PC_BOOM_DEH_PARSER` at a
 /// boom..boom_202 level) is deliberately unmodeled: the MBF21 Bits keys
 /// carry meaning only at mbf21-family sessions, where dsda itself
 /// selects this full set, so the restricted set is unreachable for them.
-pub fn decode_mnemonic_bits(raw: &str, flags: &[(&str, u64)]) -> (u64, Vec<String>)
+pub fn decode_mnemonic_bits(raw: &str, flags: &[(&str, u64)]) -> (u64, Vec<String>, Vec<String>)
 {
     let mut value: u64           = 0;
     let mut unknown: Vec<String> = Vec::new();
+    let mut inert: Vec<String>   = Vec::new();
 
     for word in raw.split([',', '+', '|', ' ', '\t', '\x0c', '\r'])
     {
@@ -289,12 +303,13 @@ pub fn decode_mnemonic_bits(raw: &str, flags: &[(&str, u64)]) -> (u64, Vec<Strin
 
         match flags.iter().find(|(name, _)| name.eq_ignore_ascii_case(word))
         {
+            Some((_, mask)) if *mask == 0 => inert.push(word.to_string()),
             Some((_, mask)) => value |= mask,
             None => unknown.push(word.to_string())
         }
     }
 
-    (value, unknown)
+    (value, unknown, inert)
 }
 
 //* --- The per-codepointer arg metadata --------------------------------------
@@ -429,13 +444,56 @@ mod tests
         // comma, plus, pipe, space, tab, \f, \r -- consecutive
         // delimiters collapse (strtok shape), matching is
         // case-insensitive, unknown tokens are reported.
-        let (value, unknown) = decode_mnemonic_bits(
+        let (value, unknown, inert) = decode_mnemonic_bits(
             "SILENT, NoAutoFire|BOGUS  RIP\tfullvolSOUNDS",
             MBF21_WEAPON_FLAG_MNEMONICS
         );
 
         assert_eq!(value, 0x002 | 0x004);
         assert_eq!(unknown, vec!["BOGUS", "RIP", "fullvolSOUNDS"]);
+        assert!(inert.is_empty(), "the weapon table has no 0-mask row");
+    }
+
+    //* The standard table is OUR-layout: bits 0-27 at their vanilla values,
+    //* TOUCHY/BOUNCES/FRIEND at the MBF 32-bit positions (mbf p_mobj.h:201-203
+    //* = info.rs:518/:522/:529), TRANSLUCENT absent -> 0 (boom/mbf would say
+    //* 0x80000000, dsda 0x40000000; no engine bit here).
+    #[test]
+    fn standard_table_masks_are_this_engine_s_layout()
+    {
+        use crate::doom::info::{MF_BOUNCES, MF_FRIEND, MF_SHOOTABLE, MF_SPECIAL, MF_TOUCHY};
+
+        assert_eq!(STANDARD_MOBJ_FLAG_MNEMONICS.len(), 32);
+
+        let mask_of = |name: &str| STANDARD_MOBJ_FLAG_MNEMONICS.iter().find(|(n, _)| *n == name).unwrap().1;
+
+        assert_eq!(mask_of("SPECIAL") as i32, MF_SPECIAL);
+        assert_eq!(mask_of("SHOOTABLE") as i32, MF_SHOOTABLE);
+        assert_eq!(mask_of("TOUCHY") as i32, MF_TOUCHY);
+        assert_eq!(mask_of("BOUNCES") as i32, MF_BOUNCES);
+        assert_eq!(mask_of("FRIEND") as i32, MF_FRIEND);
+        // Positional encoding must agree with dsda's row ORDER: bit 30 = FRIEND.
+        assert_eq!(translate_bits(1 << 30, STANDARD_MOBJ_FLAG_MNEMONICS), 0x40000000);
+        // The TRANSLUCENT gap, pinned: patch bit 31 decodes to nothing.
+        assert_eq!(translate_bits(1 << 31, STANDARD_MOBJ_FLAG_MNEMONICS), 0,
+            "TRANSLUCENT has no engine bit in this tree");
+    }
+
+    #[test]
+    fn inert_mnemonics_surface_distinct_from_unknown()
+    {
+        // A matched 0-mask row is not an unknown token: the row WAS
+        // found, so the reference's "Could not find MBF21 bit mnemonic"
+        // text would be a lie. TRANSLUCENT is the standard table's only
+        // inert row; the caller turns the third vector into its warning.
+        let (value, unknown, inert) = decode_mnemonic_bits(
+            "SHOOTABLE+TRANSLUCENT+BOGUS",
+            STANDARD_MOBJ_FLAG_MNEMONICS
+        );
+
+        assert_eq!(value, 0x00000004);
+        assert_eq!(unknown, vec!["BOGUS"]);
+        assert_eq!(inert, vec!["TRANSLUCENT"]);
     }
 
     #[test]

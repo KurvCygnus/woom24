@@ -426,11 +426,15 @@ fn apply_frame(m: &DehFrame)
             // warns here.
             (None, Some(raw)) =>
             {
-                let (value, unknown) = decode_mnemonic_bits(raw, MBF21_STATE_FLAG_MNEMONICS);
+                let (value, unknown, inert) = decode_mnemonic_bits(raw, MBF21_STATE_FLAG_MNEMONICS);
                 STATE_EXT[index].flags = value as i32;
                 for word in unknown
                 {
                     warn(m.line, &format!("could not find MBF21 frame bit mnemonic {}", word));
+                }
+                for word in inert
+                {
+                    warn(m.line, &format!("flag {} has no engine bit in this build, ignored", word));
                 }
             }
             (None, None) => {}
@@ -654,11 +658,15 @@ fn apply_thing(m: &DehThing)
             (Some(raw), _) => MOBJ_EXT[index].flags2 = translate_bits(raw as u64, MBF21_MOBJ_FLAG_MNEMONICS),
             (None, Some(raw)) =>
             {
-                let (value, unknown) = decode_mnemonic_bits(raw, MBF21_MOBJ_FLAG_MNEMONICS);
+                let (value, unknown, inert) = decode_mnemonic_bits(raw, MBF21_MOBJ_FLAG_MNEMONICS);
                 MOBJ_EXT[index].flags2 = value;
                 for word in unknown
                 {
                     warn(m.line, &format!("could not find MBF21 bit mnemonic {}", word));
+                }
+                for word in inert
+                {
+                    warn(m.line, &format!("flag {} has no engine bit in this build, ignored", word));
                 }
             }
             (None, None) => {}
@@ -698,8 +706,10 @@ unsafe fn write_sfx(slot: *mut Sfx, value: i32, line: u32)
     }
 }
 
-/// The boom `deh_mobjflags[]` table (`d_deh.c:990-1022`): the mnemonic
-/// at position `i` contributes `1 << i`.
+/// The boom `deh_mobjflags[]` table (`d_deh.c:1186-1227`): the mnemonic
+/// at position `i` contributes `1 << i`. Shape note: dsda's own table is
+/// name->VALUE with 38 rows (`TRANSLATION1` / `UNUSED1..4` aliases in);
+/// this names-only positional list traces to Boom/MBF's original parser.
 const MOBJ_FLAG_MNEMONICS: [&str; 32] =
 [
     "SPECIAL", "SOLID", "SHOOTABLE", "NOSECTOR", "NOBLOCKMAP", "AMBUSH", "JUSTHIT",
@@ -770,11 +780,15 @@ fn apply_weapon(m: &DehWeapon)
             }
             (None, Some(raw)) =>
             {
-                let (value, unknown) = decode_mnemonic_bits(raw, MBF21_WEAPON_FLAG_MNEMONICS);
+                let (value, unknown, inert) = decode_mnemonic_bits(raw, MBF21_WEAPON_FLAG_MNEMONICS);
                 (*weapon).flags = value as i32;
                 for word in unknown
                 {
                     warn(m.line, &format!("could not find MBF21 weapon bit mnemonic {}", word));
+                }
+                for word in inert
+                {
+                    warn(m.line, &format!("flag {} has no engine bit in this build, ignored", word));
                 }
             }
             (None, None) => {}
@@ -2099,6 +2113,30 @@ Duration = 3
         }
         // The scratch state resets with the pass.
         assert_eq!(unsafe { PENDING_BEXPTR[6] }, None);
+    }
+
+    #[test]
+    fn post_pass_translates_flag_args_against_the_engine_layout()
+    {
+        let _rig = with_ext_tables();
+
+        // A_AddFlags: args[0] = SHOOTABLE | bit31(TRANSLUCENT) -> 0x4
+        // (bit 31 drops); args[1] = LOGRAV -> 0x1 via the mbf21 table.
+        // The deh arg carrier is int-width (ir::DehFrame.args), so the
+        // SHOOTABLE|bit31 pattern is spelled as its i32 two's complement:
+        // the write sign-extends to i64 and the post-pass's `as u64` +
+        // 32-row loop land exactly the low 32 bits.
+        let doc = parse(
+            "[CODEPTR]\nFRAME 6 = A_AddFlags\n\nFrame 6\nArgs1 = -2147483644\nArgs2 = 1\n"
+        );
+
+        apply(&doc);
+        post_process_deh();
+
+        let ext = state_ext(6);
+
+        assert_eq!(ext.args[0], 0x00000004, "SHOOTABLE survives, TRANSLUCENT drops");
+        assert_eq!(ext.args[1], 0x00000001);
     }
 
     #[test]
