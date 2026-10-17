@@ -495,6 +495,12 @@ pub fn monster_pursuit() -> bool { gate_c(Feature::MbfCompVector, COMP_PURSUIT) 
 /// F2-M4-T4.
 pub fn monsters_stay_on_lifts() -> bool { gate_c(Feature::MbfCompVector, COMP_STAYLIFT) }
 
+/// The mbf21 tier test -- dsda's `mbf21` global: a pure complevel
+/// comparison (the 221 demo header / `-complevel mbf21`), never
+/// demo-latched comp or knob data. The `Mbf21*` semantic queries below
+/// wrap this so call sites never mention `Complevel`.
+fn is_mbf21() -> bool { crate::doom::compat::complevel::live_complevel() == crate::doom::compat::complevel::Complevel::Mbf21 }
+
 /// Whether the 28 mbf21 codepointer BODIES are live (F3-C C3): the
 /// reference's `mbf21` global -- every one of the new pointer bodies
 /// opens with `if (!mbf21 ...) return;` (`dsda p_enemy.c:3409, 3426,
@@ -502,7 +508,22 @@ pub fn monsters_stay_on_lifts() -> bool { gate_c(Feature::MbfCompVector, COMP_ST
 /// writes the pointers at every tier (its path has no gate). Below the
 /// tier the bodies no-op, exactly like dsda running an mbf21-flavored
 /// patch at a lower complevel.
-pub fn mbf21_codepointers() -> bool { crate::doom::compat::complevel::live_complevel() == crate::doom::compat::complevel::Complevel::Mbf21 }
+pub fn mbf21_codepointers() -> bool { is_mbf21() }
+
+/// Whether `check_position` re-raises the traversal counter between its
+/// things sweep and its lines sweep (F3-C C3 T7a, the RIP gate;
+/// developer_spec.md:623-625, dsda `p_map.c:1338-1343`:
+/// `if (mbf21) { validcount++; }`). The re-raised counter keeps a
+/// nested line-stamping traversal reached from the things pass (the
+/// ripper impact chains) from making the lines sweep dedup-skip lines
+/// it stamped ("Prevents edge cases where lines aren't checked when
+/// they should be", dsda's comment). Vanilla/Boom/Mbf keep the single
+/// top-of-function bump -- their byte-frozen stamp protocol -- and the
+/// gate follows the reference exactly: the spec-pinned 5ebd1c78 form of
+/// the increment was UNCONDITIONAL (p_map.c:919, "// heretic - this
+/// must be incremented before iterating over the lines") and dsda later
+/// gated it on `mbf21`, so ours needs no deviation ruling.
+pub fn mbf21_extra_validcount() -> bool { is_mbf21() }
 
 #[cfg(test)]
 mod tests

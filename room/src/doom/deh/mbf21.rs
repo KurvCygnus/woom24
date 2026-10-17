@@ -336,12 +336,13 @@ pub const TI_ARGSSHIFT: u16 = 2;
 
 /// One row's mbf21 arg metadata -- the `argcount` / `default_args` /
 /// `ti_flags` / `cptr` columns of dsda's `deh_bexptr` (`d_deh.c:1402-1409`).
-/// The action POINTER carries the C3-landed bodies: the first thirteen
-/// rows resolve (`p_enemy/mbf21.rs` -- the batch-1 tracer/heal/alert
+/// The action POINTER carries the C3-landed bodies: the landed rows
+/// are 5-17 (`p_enemy/mbf21.rs` -- the batch-1 tracer/heal/alert
 /// five, the batch-2 jump six, the batch-3 flag mutators
-/// `A_AddFlags` / `A_RemoveFlags`); the other 15 stay `None` until
-/// their C3 dispatch, and a `[CODEPTR]` naming one defers the pointer
-/// write through the pending-row mechanism.
+/// `A_AddFlags` / `A_RemoveFlags`); rows 0-4 (the spawn/attack batch)
+/// and the rest stay `None` until their C3 dispatch, and a
+/// `[CODEPTR]` naming one defers the pointer write through the
+/// pending-row mechanism.
 pub struct BexptrArgs
 {
     /// The BEX mnemonic as dsda's table spells it (`d_deh.c:1515-1542`).

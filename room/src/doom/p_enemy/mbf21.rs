@@ -929,7 +929,7 @@ pub unsafe extern "C" fn action_jump_if_flags_set(actor: *mut mobj_t)
 }
 
 //* --- Batch 3: the flag mutators -------------------------------------------
-//* `A_AddFlags` / `A_RemoveFlags` (dsda `p_enemy.c:3624-3685`, spec.md:365 /
+//* `A_AddFlags` / `A_RemoveFlags` (dsda `p_enemy.c:3624-3686`, spec.md:365 /
 //* :371). The T3b note that used to sit here (the per-type
 //* `MOBJ_EXT[mobjtype]` read behind `A_JumpIfFlagsSet`) is dissolved by the
 //* T3c representation ruling: dsda's `actor->flags2` is PER THING
@@ -941,8 +941,8 @@ pub unsafe extern "C" fn action_jump_if_flags_set(actor: *mut mobj_t)
 //* table; patch-grammar unreachability) are recorded on
 //* `p_telept::mobj_t::flags2`. Both flag words read the per-thing stores
 //* directly, exactly like the reference's `actor->flags` / `actor->flags2`
-//* field accesses (`p_enemy.c:3648-3649`, `:3677-3678`).
-/// `A_AddFlags` (dsda `p_enemy.c:3628-3661`): ORs `args[0]` into the
+//* field accesses (`p_enemy.c:3649-3650`, `:3681-3682`).
+/// `A_AddFlags` (dsda `p_enemy.c:3630-3654`): ORs `args[0]` into the
 /// caller's standard `flags` word and `args[1]` into its per-thing
 /// mbf21 `flags2` word (spec.md:365). Both args are MASKS by the time
 /// the body runs -- the post-pass translated them against the engine
@@ -951,9 +951,9 @@ pub unsafe extern "C" fn action_jump_if_flags_set(actor: *mut mobj_t)
 /// `deh/apply.rs` `flag_arg_kind` shape 0) -- so the body is a plain
 /// field OR, no shift/ordinal decode (the reference reads
 /// `actor->state->args[0]` as a `uint64_t` mask and ORs it verbatim,
-/// `p_enemy.c:3639` + `:3648`). Adding `MF_NOBLOCKMAP` or
+/// `p_enemy.c:3638` + `:3649`). Adding `MF_NOBLOCKMAP` or
 /// `MF_NOSECTOR` unlinks the thing from the blockmap first and
-/// relinks after (`:3641-3646` + `:3650-3660`), because a link pass
+/// relinks after (`:3646-3647` + `:3652-3653`), because a link pass
 /// running with the new flag set would skip it -- the relink re-enters
 /// through `P_SetThingPosition`, which honors the now-set flag and
 /// leaves the thing out.
@@ -971,7 +971,7 @@ pub unsafe extern "C" fn action_add_flags(actor: *mut mobj_t)
     let flags: u64  = args[0] as u64;
     let flags2: u64 = args[1] as u64;
 
-    // The reference's own update_blockmap expression (p_enemy.c:3641-3644):
+    // The reference's own update_blockmap expression (p_enemy.c:3643-3644):
     // relink only when a hide-from-spatial-query flag is newly ADDED.
     let update_blockmap =
         (flags & MF_NOBLOCKMAP as u64) != 0 && ((*actor).flags as u64 & MF_NOBLOCKMAP as u64) == 0 ||
@@ -980,7 +980,7 @@ pub unsafe extern "C" fn action_add_flags(actor: *mut mobj_t)
     if update_blockmap { P_UnsetThingPosition(actor as *mut CffiMobj); }
 
     // `actor->flags |= flags` computes in `uint64_t` and wraps back
-    // into the 32-bit store (p_enemy.c:3648); the post-pass masks top
+    // into the 32-bit store (p_enemy.c:3649); the post-pass masks top
     // out at bit 30 (`STANDARD_MOBJ_FLAG_MNEMONICS` -> FRIEND
     // 0x40000000), so the truncating cast is exact.
     (*actor).flags |= flags as c_int;
@@ -989,11 +989,11 @@ pub unsafe extern "C" fn action_add_flags(actor: *mut mobj_t)
     if update_blockmap { P_SetThingPosition(actor as *mut CffiMobj); }
 }
 
-/// `A_RemoveFlags` (dsda `p_enemy.c:3663-3685`): the mirror of
+/// `A_RemoveFlags` (dsda `p_enemy.c:3662-3686`): the mirror of
 /// [`action_add_flags`] -- clears `args[0]` from the standard `flags`
 /// word and `args[1]` from the per-thing mbf21 `flags2` word
 /// (spec.md:371), relinking through the blockmap when `MF_NOBLOCKMAP`
-/// or `MF_NOSECTOR` is newly REMOVED (`p_enemy.c:3676-3681`: the link
+/// or `MF_NOSECTOR` is newly REMOVED (`p_enemy.c:3675-3676`: the link
 /// test flips to `&& (actor->flags & ...)`, so the churn happens only
 /// when the thing currently carries the flag being cleared).
 ///
@@ -1010,7 +1010,7 @@ pub unsafe extern "C" fn action_remove_flags(actor: *mut mobj_t)
     let flags: u64  = args[0] as u64;
     let flags2: u64 = args[1] as u64;
 
-    // The reference's own update_blockmap expression (p_enemy.c:3676-3679):
+    // The reference's own update_blockmap expression (p_enemy.c:3675-3676):
     // relink only when a hide-from-spatial-query flag is newly REMOVED.
     let update_blockmap =
         (flags & MF_NOBLOCKMAP as u64) != 0 && ((*actor).flags as u64 & MF_NOBLOCKMAP as u64) != 0 ||
@@ -1018,7 +1018,7 @@ pub unsafe extern "C" fn action_remove_flags(actor: *mut mobj_t)
 
     if update_blockmap { P_UnsetThingPosition(actor as *mut CffiMobj); }
 
-    // `actor->flags &= ~flags` in the reference (p_enemy.c:3677-3678);
+    // `actor->flags &= ~flags` in the reference (p_enemy.c:3681-3682);
     // same truncation reasoning as the add twin.
     (*actor).flags &= !(flags as c_int);
     (*actor).flags2 &= !flags2;
@@ -2349,10 +2349,10 @@ mod tests
         }
     }
 
-    /// A_AddFlags port fidelity (dsda p_enemy.c:3628-3661): both words
+    /// A_AddFlags port fidelity (dsda p_enemy.c:3630-3654): both words
     /// OR the post-pass masks in, and adding MF_NOBLOCKMAP unlinks the
     /// thing from the blockmap and leaves it unlinked (the relink pass
-    /// honors the now-set flag, `p_enemy.c:3641-3646` + `:3650-3660`).
+    /// honors the now-set flag, `p_enemy.c:3646-3647` + `:3652-3653`).
     #[test]
     fn add_flags_sets_both_words_and_unlinks_the_blockmap()
     {
@@ -2389,7 +2389,7 @@ mod tests
         }
     }
 
-    /// The add relink arm is conditional (p_enemy.c:3641-3644): flags
+    /// The add relink arm is conditional (p_enemy.c:3643-3644): flags
     /// ALREADY set add no bit, so no unlink/relink churn happens -- a
     /// linked thing stays linked and an unlinked one stays untouched.
     #[test]
@@ -2426,9 +2426,9 @@ mod tests
         }
     }
 
-    /// A_RemoveFlags port fidelity (dsda p_enemy.c:3663-3685): both
+    /// A_RemoveFlags port fidelity (dsda p_enemy.c:3662-3686): both
     /// words clear, and removing MF_NOBLOCKMAP from a hidden thing
-    /// relinks it into the blockmap (`p_enemy.c:3676-3681`).
+    /// relinks it into the blockmap (`p_enemy.c:3675-3676`).
     #[test]
     fn remove_flags_clears_both_words_and_relinks_the_blockmap()
     {
@@ -2461,7 +2461,7 @@ mod tests
         }
     }
 
-    /// The remove relink arm is conditional (p_enemy.c:3676-3679):
+    /// The remove relink arm is conditional (p_enemy.c:3675-3676):
     /// clearing flags the thing does not carry is inert -- no
     /// unlink/relink churn, no state change at all.
     #[test]
@@ -2487,9 +2487,11 @@ mod tests
         }
     }
 
-    /// Add-then-remove round trip on the same masks restores BOTH
-    /// words byte-for-byte (the pair is `|=` / `&= ~` on the same
-    /// stores, p_enemy.c:3648-3649 / :3677-3678).
+    /// Add-then-remove round trip on the same masks: the add MOVES
+    /// both words (the masks start absent, so `|=` is not identity and
+    /// the NOBLOCKMAP relink actually runs), and the remove restores
+    /// BOTH words byte-for-byte (the pair is `|=` / `&= ~` on the same
+    /// stores, p_enemy.c:3649-3650 / :3681-3682).
     #[test]
     fn add_then_remove_round_trips_both_words()
     {
@@ -2499,8 +2501,8 @@ mod tests
         {
             let actor = mobj();
             place_subsector(actor, world._subsector_box.as_mut_ptr());
-            (*actor).flags = MF_SHOOTABLE | MF_NOBLOCKMAP;
-            (*actor).flags2 = 0x5;
+            (*actor).flags = MF_SHOOTABLE;
+            (*actor).flags2 = 0x2;
             let flags_orig = (*actor).flags;
             let flags2_orig = (*actor).flags2;
 
@@ -2510,19 +2512,27 @@ mod tests
                 [MF_NOBLOCKMAP as i64, 0x5, 0, 0, 0, 0, 0, 0]
             );
             action_add_flags(actor);
-            assert_eq!((*actor).flags, flags_orig, "add of present bits is identity");
-            assert_eq!((*actor).flags2, flags2_orig, "the mbf21 mask is idempotent");
+            assert_eq!(
+                (*actor).flags,
+                flags_orig | MF_NOBLOCKMAP,
+                "the add moves the standard word"
+            );
+            assert_eq!((*actor).flags2, 0x7, "the mbf21 mask ORs into the per-thing word");
 
             action_remove_flags(actor);
-            assert_eq!((*actor).flags, flags_orig & !MF_NOBLOCKMAP);
-            assert_eq!((*actor).flags2, 0);
+            assert_eq!((*actor).flags, flags_orig, "the remove returns the standard word exactly");
+            assert_eq!(
+                (*actor).flags2,
+                flags2_orig,
+                "the remove returns the mbf21 word exactly"
+            );
         }
 
         let _ = &mut world;
     }
 
     /// The tier self-gate (the reference opens both bodies with
-    /// `if (!mbf21 ...) return;`, p_enemy.c:3633-3635 / :3668-3670):
+    /// `if (!mbf21 ...) return;`, p_enemy.c:3635-3636 / :3667-3668):
     /// below the mbf21 tier neither body touches either word.
     #[test]
     fn flag_mutators_noop_below_the_tier()

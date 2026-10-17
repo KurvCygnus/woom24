@@ -223,8 +223,8 @@ pub struct mobj_t
     /// so a table keyed by address needs insert/cleanup at every
     /// allocation and removal site (spawn, saveg load, `P_RemoveMobj`,
     /// level teardown) and still risks aliasing; the reference itself
-    /// reads `actor->flags2` as a plain field (`p_enemy.c:3618`,
-    /// `:3639`, `:3671`), so the field IS the faithful shape.  (a) is
+    /// reads `actor->flags2` as a plain field (`p_enemy.c:3620`,
+    /// `:3650`, `:3682`), so the field IS the faithful shape.  (a) is
     /// legal because the runtime struct is NOT byte-pinned to the C
     /// oracle: the C-side probes (`doomgeneric-sys/test_helpers.c`)
     /// cover `state_t`/`mobjinfo_t` only, and the `struct_layouts.rs`

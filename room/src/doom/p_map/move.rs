@@ -479,7 +479,9 @@ pub unsafe extern "C" fn pit_check_thing(thing: *mut mobj_t) -> c_uint
 /// `MAXRADIUS` expansion, then lines without) are statement-order
 /// load-bearing: callback outcomes feed back through the scratchpad
 /// globals between iterations. The `validcount` bump is part of the
-/// cross-module stamp protocol shared with p_sight / p_maputl.
+/// cross-module stamp protocol shared with p_sight / p_maputl. At the
+/// Mbf21 tier a second, gated bump re-raises the counter between the
+/// sweeps (dsda `p_map.c:1338-1343`) -- see the arm below.
 ///
 /// ## On Calling
 ///
@@ -540,6 +542,23 @@ pub unsafe extern "C" fn check_position(thing: *mut mobj_t, x: fixed_t, y: fixed
     let xh = (tmbbox[BBox::RIGHT] - bmaporgx) >> MAPBLOCKSHIFT;
     let yl = (tmbbox[BBox::BOTTOM] - bmaporgy) >> MAPBLOCKSHIFT;
     let yh = (tmbbox[BBox::TOP] - bmaporgy) >> MAPBLOCKSHIFT;
+
+    // mbf21 (developer_spec.md:623-625; dsda `p_map.c:1338-1343`, at the
+    // same spot: after the lines block-range computation, immediately
+    // before the lines sweep): re-raise the traversal counter so a
+    // nested line-stamping traversal reached from the things pass (the
+    // RIP impact -> damage -> death -> spawn chains probing positions)
+    // cannot make this sweep dedup-skip the lines it stamped -- dsda:
+    // "Prevents edge cases where lines aren't checked when they should
+    // be". Gated exactly like the reference's `if (mbf21)`: the single
+    // top-of-function bump IS the lower tiers' byte-frozen stamp
+    // protocol, and the extra increment is observable through the dedup
+    // compare alone. (The spec-pinned 5ebd1c78 form was unconditional;
+    // dsda later gated it, so ours matches HEAD with no deviation.)
+    if crate::doom::compat::queries::mbf21_extra_validcount()
+    {
+        validcount = validcount.wrapping_add(1);
+    }
 
     for bx in xl..=xh { for by in yl..=yh { if P_BlockLinesIterator(bx, by, Some(pit_check_line)) == 0 { return 0; } } }
 
@@ -1079,7 +1098,7 @@ mod tests
     use crate::doom::violations::ENGINE_STATICS_TEST_LOCK;
 
     use super::super::state::{tmbbox, telefrag, tmthing, tmx, tmy};
-    use super::{pit_check_line, pit_stomp_thing, telefrag_latch};
+    use super::{check_position, pit_check_line, pit_stomp_thing, telefrag_latch};
 
     /// The F3-B friend/blockmonsters exclusion (killough 8/9/98, `mbf
     /// p_map.c:358-361`): `PIT_CheckLine` blocks a `ML_BLOCKMONSTERS`
@@ -1487,6 +1506,307 @@ mod tests
             bmapheight = h_before;
             bmaporgx = orgx_before;
             bmaporgy = orgy_before;
+            validcount = vc_before;
+            tmthing = tmthing_before;
+            tmbbox = tmbbox_before;
+            set_live_complevel(Complevel::Vanilla);
+            clear_boom_demo_state();
+        }
+    }
+
+    /// The T7a delta pin: one `check_position` call bumps the traversal
+    /// counter exactly ONCE at Vanilla/Boom/Mbf (the byte-frozen stamp
+    /// protocol -- the unchanged delta IS the lower-tier freeze proof)
+    /// and exactly TWICE at Mbf21 (the top bump plus the dsda-gated
+    /// re-raise before the lines sweep, dsda `p_map.c:1338-1343`). The
+    /// empty 1x1 blockmap runs no callback, so the counter delta is the
+    /// call's only observable state change.
+    #[test]
+    fn check_position_validcount_delta_follows_tier()
+    {
+        use std::ffi::c_short;
+
+        use crate::doom::c_ffi::subsector_t;
+        use crate::doom::p_setup::{
+            bmapheight, bmaporgx, bmaporgy, bmapwidth, blocklinks, blockmap, blockmaplump,
+            numnodes, subsectors,
+        };
+        use crate::doom::r_main::validcount;
+
+        let _g = ENGINE_STATICS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+
+        unsafe
+        {
+            // One blockmap cell that is empty for BOTH iterator flavors:
+            // the offset points at the terminator, and the doubled -1
+            // keeps the delimiter-skip arm (Boom/Mbf/Mbf21 advance one
+            // entry before reading) on a terminator too -- vanilla reads
+            // the first word, the higher tiers the second.
+            let mut lump: [c_short; 2] = [-1, -1];
+            let mut offsets: [c_short; 1] = [0];
+            let mut links: [*mut std::ffi::c_void; 1] = [std::ptr::null_mut()];
+
+            // `numnodes == 0` degenerates R_PointInSubsector to
+            // subsectors[0]; the leaf hands check_position its sector
+            // heights.
+            let mut sec: Box<sector_t> = Box::new(std::mem::zeroed());
+            sec.floorheight = 0;
+            sec.ceilingheight = 256 * FRACUNIT;
+            let mut subsec_array: [subsector_t; 1] = [std::mem::zeroed()];
+            subsec_array[0].sector = &mut *sec as *mut sector_t as *mut _;
+
+            // The probed thing: no flags, so no MF_NOCLIP early-out --
+            // the call crosses both sweeps (and at Mbf21 both bumps).
+            let mut mo: Box<mobj_t> = Box::new(std::mem::zeroed());
+            let mo_ptr: *mut mobj_t = &mut *mo;
+            (*mo_ptr).radius = 16 * FRACUNIT;
+            (*mo_ptr).height = 56 * FRACUNIT;
+
+            // Save/restore the engine statics the drive touches.
+            let bm_before = std::ptr::addr_of!(blockmap).read();
+            let bml_before = std::ptr::addr_of!(blockmaplump).read();
+            let w_before = std::ptr::addr_of!(bmapwidth).read();
+            let h_before = std::ptr::addr_of!(bmapheight).read();
+            let orgx_before = std::ptr::addr_of!(bmaporgx).read();
+            let orgy_before = std::ptr::addr_of!(bmaporgy).read();
+            let bl_before = std::ptr::addr_of!(blocklinks).read();
+            let nn_before = std::ptr::addr_of!(numnodes).read();
+            let ss_before = std::ptr::addr_of!(subsectors).read();
+            let vc_before = std::ptr::addr_of!(validcount).read();
+            let tmthing_before = std::ptr::addr_of!(tmthing).read();
+            let tmbbox_before = tmbbox;
+
+            blockmap = offsets.as_mut_ptr();
+            blockmaplump = lump.as_mut_ptr();
+            bmapwidth = 1;
+            bmapheight = 1;
+            bmaporgx = 0;
+            bmaporgy = 0;
+            blocklinks = links.as_mut_ptr();
+            numnodes = 0;
+            subsectors = subsec_array.as_mut_ptr();
+
+            let delta_at = |expect: c_int|
+            {
+                validcount = 100;
+                let before = validcount;
+                let fits = check_position(mo_ptr, 0, 0);
+                assert_eq!(fits, 1, "the empty cell fits");
+                assert_eq!(validcount - before, expect, "the validcount delta per call");
+            };
+
+            // Vanilla/Boom/Mbf: the single top-of-function bump -- the
+            // byte-frozen stamp protocol, unchanged from today.
+            set_live_complevel(Complevel::Vanilla);
+            clear_boom_demo_state();
+            delta_at(1);
+
+            set_live_complevel(Complevel::Boom);
+            latch_boom_demo_state(false, Default::default());
+            delta_at(1);
+
+            set_live_complevel(Complevel::Mbf);
+            latch_mbf_demo_state(MbfDemoState::default());
+            delta_at(1);
+
+            // Mbf21: the top bump + the gated re-raise between the
+            // sweeps -- the reference's per-call delta of two.
+            set_live_complevel(Complevel::Mbf21);
+            clear_boom_demo_state();
+            delta_at(2);
+
+            // Cleanup.
+            blockmap = bm_before;
+            blockmaplump = bml_before;
+            bmapwidth = w_before;
+            bmapheight = h_before;
+            bmaporgx = orgx_before;
+            bmaporgy = orgy_before;
+            blocklinks = bl_before;
+            numnodes = nn_before;
+            subsectors = ss_before;
+            validcount = vc_before;
+            tmthing = tmthing_before;
+            tmbbox = tmbbox_before;
+            set_live_complevel(Complevel::Vanilla);
+            clear_boom_demo_state();
+        }
+    }
+
+    /// The arm's observable effect (the RIP-gate semantics,
+    /// developer_spec.md:623-625): a line stamped during the things pass
+    /// -- the state a nested line-stamping traversal leaves behind --
+    /// is dedup-skipped by the lines sweep at Vanilla/Boom/Mbf, so
+    /// `check_position` reports "fits" across a geometrically blocking
+    /// wall; at Mbf21 the re-raise makes the stale stamp compare
+    /// unequal and the line is reprocessed (blocked). The control run
+    /// with a stale stamp blocks at every tier: the lower-tier skip is
+    /// purely the counter dedup, byte-frozen from today.
+    #[test]
+    fn mbf21_validcount_reraise_reprocesses_lines_stamped_during_the_things_pass()
+    {
+        use std::ffi::c_short;
+
+        use crate::doom::c_ffi::subsector_t;
+        use crate::doom::p_setup::{
+            bmapheight, bmaporgx, bmaporgy, bmapwidth, blocklinks, blockmap, blockmaplump, lines,
+            numnodes, subsectors,
+        };
+        use crate::doom::r_main::validcount;
+
+        let _g = ENGINE_STATICS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+
+        unsafe
+        {
+            // A one-sided vertical line at x = 0 straddled by the probed
+            // thing's bbox: `pit_check_line`'s one-sided arm blocks
+            // unconditionally (tmunstuck is false for a non-player), so
+            // a processed line turns the call into "blocked" and a
+            // dedup-skipped one into "fits" -- the observable.
+            let mut v1: Box<vertex_t> = Box::new(std::mem::zeroed());
+            let mut v2: Box<vertex_t> = Box::new(std::mem::zeroed());
+            let mut front: Box<sector_t> = Box::new(std::mem::zeroed());
+            let mut line: Box<line_t> = Box::new(std::mem::zeroed());
+            v1.x = 0;
+            v1.y = -128 * FRACUNIT;
+            v2.x = 0;
+            v2.y = 128 * FRACUNIT;
+            front.floorheight = 0;
+            front.ceilingheight = 256 * FRACUNIT;
+            let ld = &mut *line;
+            ld.v1 = &mut *v1;
+            ld.v2 = &mut *v2;
+            ld.dx = 0;
+            ld.dy = 256 * FRACUNIT;
+            ld.slopetype = 1; // ST_VERTICAL
+            ld.bbox = [
+                128 * FRACUNIT,  // TOP
+                -128 * FRACUNIT, // BOTTOM
+                0,               // LEFT
+                0,               // RIGHT
+            ];
+            ld.frontsector = &mut *front as *mut sector_t as *mut _;
+            ld.backsector = std::ptr::null_mut();
+            let mut lines_array: [line_t; 1] = [*ld];
+
+            // One blockmap cell listing linedef 0: the leading delimiter
+            // keeps both iterator flavors on the same single visit (the
+            // falloff fixture's shape).
+            let mut lump: [c_short; 3] = [0, 0, -1];
+            let mut offsets: [c_short; 1] = [0];
+            let mut links: [*mut std::ffi::c_void; 1] = [std::ptr::null_mut()];
+
+            let mut sec: Box<sector_t> = Box::new(std::mem::zeroed());
+            sec.floorheight = 0;
+            sec.ceilingheight = 256 * FRACUNIT;
+            let mut subsec_array: [subsector_t; 1] = [std::mem::zeroed()];
+            subsec_array[0].sector = &mut *sec as *mut sector_t as *mut _;
+
+            let mut mo: Box<mobj_t> = Box::new(std::mem::zeroed());
+            let mo_ptr: *mut mobj_t = &mut *mo;
+            (*mo_ptr).radius = 16 * FRACUNIT;
+            (*mo_ptr).height = 56 * FRACUNIT;
+
+            // Save/restore the engine statics the drive touches.
+            let lines_before = std::ptr::addr_of!(lines).read();
+            let bm_before = std::ptr::addr_of!(blockmap).read();
+            let bml_before = std::ptr::addr_of!(blockmaplump).read();
+            let w_before = std::ptr::addr_of!(bmapwidth).read();
+            let h_before = std::ptr::addr_of!(bmapheight).read();
+            let orgx_before = std::ptr::addr_of!(bmaporgx).read();
+            let orgy_before = std::ptr::addr_of!(bmaporgy).read();
+            let bl_before = std::ptr::addr_of!(blocklinks).read();
+            let nn_before = std::ptr::addr_of!(numnodes).read();
+            let ss_before = std::ptr::addr_of!(subsectors).read();
+            let vc_before = std::ptr::addr_of!(validcount).read();
+            let tmthing_before = std::ptr::addr_of!(tmthing).read();
+            let tmbbox_before = tmbbox;
+
+            lines = lines_array.as_mut_ptr();
+            blockmap = offsets.as_mut_ptr();
+            blockmaplump = lump.as_mut_ptr();
+            bmapwidth = 1;
+            bmapheight = 1;
+            bmaporgx = 0;
+            bmaporgy = 0;
+            blocklinks = links.as_mut_ptr();
+            numnodes = 0;
+            subsectors = subsec_array.as_mut_ptr();
+            let ld_ptr = lines_array.as_mut_ptr();
+
+            // Control: a stale stamp (0) processes the line at every
+            // tier -- the geometry blocks; the skip below is purely the
+            // dedup compare.
+            set_live_complevel(Complevel::Vanilla);
+            clear_boom_demo_state();
+            validcount = 42;
+            (*ld_ptr).validcount = 0;
+            assert_eq!(check_position(mo_ptr, 0, 0), 0, "vanilla processes a stale-stamped line");
+            set_live_complevel(Complevel::Boom);
+            latch_boom_demo_state(false, Default::default());
+            validcount = 42;
+            (*ld_ptr).validcount = 0;
+            assert_eq!(check_position(mo_ptr, 0, 0), 0, "boom processes a stale-stamped line");
+            set_live_complevel(Complevel::Mbf);
+            latch_mbf_demo_state(MbfDemoState::default());
+            validcount = 42;
+            (*ld_ptr).validcount = 0;
+            assert_eq!(check_position(mo_ptr, 0, 0), 0, "mbf processes a stale-stamped line");
+            set_live_complevel(Complevel::Mbf21);
+            clear_boom_demo_state();
+            validcount = 42;
+            (*ld_ptr).validcount = 0;
+            assert_eq!(check_position(mo_ptr, 0, 0), 0, "mbf21 processes a stale-stamped line");
+
+            // The nested-pass pre-stamp: the counter raised one past the
+            // top bump with the line stamped at it -- exactly what a
+            // nested check/iteration during the things sweep leaves.
+            // Vanilla/Boom/Mbf: the lines sweep runs at the same value
+            // and dedup-skips the wall ("fits"; the counter stays at the
+            // nested value -- today's byte-frozen shape). Mbf21: the
+            // re-raise moves the sweep past the nested stamps, the line
+            // reprocesses ("blocked"), and the counter lands one higher
+            // -- the reference's mbf21 delta.
+            set_live_complevel(Complevel::Vanilla);
+            clear_boom_demo_state();
+            validcount = 42;
+            (*ld_ptr).validcount = 43;
+            assert_eq!(check_position(mo_ptr, 0, 0), 1, "vanilla skips the things-pass stamp");
+            let vc_after = validcount;
+            assert_eq!(vc_after, 43, "vanilla leaves the nested counter");
+            set_live_complevel(Complevel::Boom);
+            latch_boom_demo_state(false, Default::default());
+            validcount = 42;
+            (*ld_ptr).validcount = 43;
+            assert_eq!(check_position(mo_ptr, 0, 0), 1, "boom skips the things-pass stamp");
+            set_live_complevel(Complevel::Mbf);
+            latch_mbf_demo_state(MbfDemoState::default());
+            validcount = 42;
+            (*ld_ptr).validcount = 43;
+            assert_eq!(check_position(mo_ptr, 0, 0), 1, "mbf skips the things-pass stamp");
+            set_live_complevel(Complevel::Mbf21);
+            clear_boom_demo_state();
+            validcount = 42;
+            (*ld_ptr).validcount = 43;
+            assert_eq!(
+                check_position(mo_ptr, 0, 0),
+                0,
+                "mbf21 reprocesses the things-pass stamp"
+            );
+            let vc_after = validcount;
+            assert_eq!(vc_after, 44, "mbf21 ends one increment higher");
+
+            // Cleanup.
+            lines = lines_before;
+            blockmap = bm_before;
+            blockmaplump = bml_before;
+            bmapwidth = w_before;
+            bmapheight = h_before;
+            bmaporgx = orgx_before;
+            bmaporgy = orgy_before;
+            blocklinks = bl_before;
+            numnodes = nn_before;
+            subsectors = ss_before;
             validcount = vc_before;
             tmthing = tmthing_before;
             tmbbox = tmbbox_before;
