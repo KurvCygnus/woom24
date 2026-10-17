@@ -484,14 +484,33 @@ fn apply_bex_codepointers(m: &DehBexCodepointers)
         }
 
         let frame = entry.frame as usize;
+        // The post-parse pass matches the FINAL action only (dsda
+        // d_deh.c:3422-3431), so resolving or clearing the pointer drops
+        // any stale pending row -- a leftover one would shadow the
+        // re-point (wrong argcount: it would suppress the mandated
+        // excess-args abort and mis-fill defaults).
         match entry.mnemonic.as_str()
         {
-            "(NULL)" | "NULL" | "A_NULL" => unsafe { states[frame].action = None; },
+            "(NULL)" | "NULL" | "A_NULL" =>
+            {
+                unsafe
+                {
+                    states[frame].action = None;
+                    PENDING_BEXPTR[frame] = None;
+                }
+            },
             name =>
             {
                 match deh_action_by_name(name)
                 {
-                    Some(action) => unsafe { states[frame].action = Some(action); },
+                    Some(action) =>
+                    {
+                        unsafe
+                        {
+                            states[frame].action = Some(action);
+                            PENDING_BEXPTR[frame] = None;
+                        }
+                    },
                     None =>
                     {
                         // An mbf21 mnemonic whose pointer BODY lands with
@@ -2080,6 +2099,28 @@ Duration = 3
         }
         // The scratch state resets with the pass.
         assert_eq!(unsafe { PENDING_BEXPTR[6] }, None);
+    }
+
+    #[test]
+    fn repointing_a_pending_frame_clears_the_stale_row()
+    {
+        let _rig = with_ext_tables();
+
+        // dsda's pass matches by FINAL action only (d_deh.c:3422-3431):
+        // `A_FindTracer` then `A_NULL` must leave the null row (argcount
+        // 0) in force, so with Args1 set the mandated excess-args abort
+        // still fires; a stale pending row (argcount 2) would suppress
+        // it and mis-fill defaults.
+        let doc = parse("[CODEPTR]\nFRAME 6 = A_FindTracer\nFRAME 6 = A_NULL\n\nFrame 6\nArgs1 = 7\n");
+        apply(&doc);
+        assert!(unsafe { states[6].action }.is_none());
+        assert_eq!(unsafe { PENDING_BEXPTR[6] }, None, "A_NULL drops the pending row");
+
+        // Same for a re-point onto a resolvable vanilla pointer.
+        let doc = parse("[CODEPTR]\nFRAME 6 = A_FindTracer\nFRAME 6 = A_Look\n");
+        apply(&doc);
+        assert_eq!(unsafe { PENDING_BEXPTR[6] }, None);
+        assert!(unsafe { states[6].action }.is_some());
     }
 
     #[test]

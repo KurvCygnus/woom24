@@ -272,6 +272,12 @@ pub fn translate_bits(value: u64, flags: &[(&str, u64)]) -> u64
 /// OR of the named masks plus the mnemonics no row matched -- the
 /// reference logs `Could not find MBF21 bit mnemonic %s` per unknown
 /// token (`d_deh.c:1571`), which the caller surfaces as a Warning.
+///
+/// The level-dependent branch of `deh_getBitsDelims` (`d_deh.c:106-115`:
+/// the `"+"`-only restricted set under `PC_BOOM_DEH_PARSER` at a
+/// boom..boom_202 level) is deliberately unmodeled: the MBF21 Bits keys
+/// carry meaning only at mbf21-family sessions, where dsda itself
+/// selects this full set, so the restricted set is unreachable for them.
 pub fn decode_mnemonic_bits(raw: &str, flags: &[(&str, u64)]) -> (u64, Vec<String>)
 {
     let mut value: u64           = 0;
