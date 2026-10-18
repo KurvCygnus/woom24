@@ -2160,15 +2160,16 @@ Duration = 3
     {
         let _rig = with_ext_tables();
 
-        // An mbf21-shaped patch pair: the pointer names A_SpawnObject
-        // (an UNLANDED mbf21 row -- its body lands with a later C3
-        // batch) and the Frame sets only Args2. The row's argcount 8
-        // drives the pass exactly as the resolved pointer will
-        // (d_deh.c:1515, :3440-3443).
-        let doc = parse("[CODEPTR]\nFRAME 6 = A_SpawnObject\n\nFrame 6\nArgs2 = 5\n");
+        // An mbf21-shaped patch pair: the pointer names A_RadiusDamage
+        // (an UNLANDED mbf21 row -- the attack/radius triple stays
+        // `None` past the T3d landing, pending the RNG-class /
+        // radius-attack decisions) and the Frame sets only Args2. The
+        // row's argcount 2 drives the pass exactly as the resolved
+        // pointer will (d_deh.c:1519, :3440-3443).
+        let doc = parse("[CODEPTR]\nFRAME 6 = A_RadiusDamage\n\nFrame 6\nArgs2 = 5\n");
 
         apply(&doc);
-        assert_eq!(unsafe { PENDING_BEXPTR[6] }, Some(0), "A_SpawnObject is row 0");
+        assert_eq!(unsafe { PENDING_BEXPTR[6] }, Some(4), "A_RadiusDamage is row 4");
 
         post_process_deh();
 
@@ -2177,9 +2178,10 @@ Duration = 3
         assert_eq!(ext.args[1], 5, "the patch-set arg survives");
         for slot in 2..8
         {
-            // The row's argcount is 8 (A_SpawnObject, d_deh.c:1515), so
-            // these slots are all IN argcount: each stays zero because
-            // the patch never set it and the row default is 0.
+            // The row's argcount is 2 (A_RadiusDamage, d_deh.c:1519), so
+            // these slots are all PAST argcount: each stays zero because
+            // the patch never set it (a set one would be the mandated
+            // excess-args abort).
             assert_eq!(ext.args[slot], 0, "unset slot {slot} takes the zero row default");
         }
         // The scratch state resets with the pass.
@@ -2253,26 +2255,28 @@ Duration = 3
         let _rig = with_ext_tables();
 
         // dsda's pass matches by FINAL action only (d_deh.c:3422-3431):
-        // an unlanded mbf21 row (`A_SpawnObject`) then `A_NULL` must
-        // leave the null row (argcount 0) in force, so with Args1 set
-        // the mandated excess-args abort still fires; a stale pending
-        // row (argcount 8) would suppress it and mis-fill defaults.
-        let doc = parse("[CODEPTR]\nFRAME 6 = A_SpawnObject\nFRAME 6 = A_NULL\n\nFrame 6\nArgs1 = 7\n");
+        // an unlanded mbf21 row (`A_RadiusDamage`, still `None` past
+        // T3d) then `A_NULL` must leave the null row (argcount 0) in
+        // force, so with Args1 set the mandated excess-args abort still
+        // fires; a stale pending row (argcount 2) would suppress it and
+        // mis-fill defaults.
+        let doc = parse("[CODEPTR]\nFRAME 6 = A_RadiusDamage\nFRAME 6 = A_NULL\n\nFrame 6\nArgs1 = 7\n");
 
         apply(&doc);
         assert!(unsafe { states[6].action }.is_none());
         assert_eq!(unsafe { PENDING_BEXPTR[6] }, None, "A_NULL drops the pending row");
 
         // Same for a re-point onto a resolvable vanilla pointer.
-        let doc = parse("[CODEPTR]\nFRAME 6 = A_SpawnObject\nFRAME 6 = A_Look\n");
+        let doc = parse("[CODEPTR]\nFRAME 6 = A_RadiusDamage\nFRAME 6 = A_Look\n");
 
         apply(&doc);
         assert_eq!(unsafe { PENDING_BEXPTR[6] }, None);
         assert!(unsafe { states[6].action }.is_some());
 
         // A landed row (C3) resolves on the FIRST arm, so the re-point
-        // finds no stale pending row either.
-        let doc = parse("[CODEPTR]\nFRAME 6 = A_HealChase\nFRAME 6 = A_NULL\n");
+        // finds no stale pending row either (A_SpawnObject landed with
+        // T3d -- the batch-4 spawn pair).
+        let doc = parse("[CODEPTR]\nFRAME 6 = A_SpawnObject\nFRAME 6 = A_NULL\n");
 
         apply(&doc);
         assert!(unsafe { states[6].action }.is_none(), "A_NULL cleared the landed pointer");

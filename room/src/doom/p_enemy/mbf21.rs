@@ -3,14 +3,45 @@
 //! `A_ClearTracer`, `A_NoiseAlert` -- batch 2 (T3b), the jump six
 //! -- `A_JumpIfHealthBelow`, `A_JumpIfTargetInSight`,
 //! `A_JumpIfTargetCloser`, `A_JumpIfTracerInSight`,
-//! `A_JumpIfTracerCloser`, `A_JumpIfFlagsSet` -- and batch 3 (T3c),
-//! the flag mutators `A_AddFlags` / `A_RemoveFlags` -- fresh ports of
-//! the dsda implementations (`reference/dsda-doom/prboom2/src/p_enemy.c:3406-3685`)
+//! `A_JumpIfTracerCloser`, `A_JumpIfFlagsSet` -- batch 3 (T3c),
+//! the flag mutators `A_AddFlags` / `A_RemoveFlags` -- and batch 4
+//! (T3d), the spawn half of the spawn/attack five -- `A_SpawnObject`,
+//! `A_MonsterProjectile` -- fresh ports of
+//! the dsda implementations (`reference/dsda-doom/prboom2/src/p_enemy.c:3197-3685`)
 //! and the helpers they reach (`P_HealCorpse` `p_enemy.c:1941-2036`,
 //! `PIT_VileCheck` `:1815-1873`, `P_SeekerMissile` / `P_FaceMobj`
 //! `p_mobj.c:3237-3419`, `P_RoughTargetSearch` / `RoughBlockCheck`
 //! `p_maputl.c:966-1122`, `P_CheckFov` `p_sight.c:999-1012`,
-//! `FixedToAngle` `tables.h:113-117`).
+//! `FixedToAngle` / `AngleToSlope` / `DegToSlope`
+//! `tables.h:113-140`).
+//!
+//! ## Batch 4 remainder (rows 2-4) -- pending, gated on an RNG-class
+//! decision
+//!
+//! `A_MonsterBulletAttack` / `A_MonsterMeleeAttack` draw their damage
+//! and spread through dsda's dedicated `pr_mbf21` class
+//! (`p_enemy.c:3345-3347`, `:3383`; the `P_RandomHitscanAngle` /
+//! `P_RandomHitscanSlope` helpers draw twice more through the same
+//! class, `m_random.c:170-200`) -- a class this tree's frozen
+//! `PrClass` enum does not carry (it ends at MBF's `pr_defect`,
+//! `m_random/boom.rs`, `NUM_PR_CLASS = 62`, while dsda continues
+//! `pr_heretic` #63 / `pr_mbf21` #64 / `pr_hexen` #65,
+//! `m_random.h:126-129). Landing the two attack bodies without the
+//! class would mean substituting a different draw cursor (a
+//! determinism deviation vs dsda, invisible in tests); appending the
+//! class is a frozen-order decision that is not this task's to make.
+//! `A_RadiusDamage` additionally needs dsda's 5-parameter
+//! `P_RadiusAttack(spot, source, damage, distance, flags)`
+//! (`p_map.c:2942`, with `P_SplashDamage` `:2805-2817`,
+//! `P_SplashImmune` `:2798-2803` and the `MF2_NORADIUSDMG` /
+//! `MF2_BOSS` / `MF2_FORCERADIUSDMG` immunity arm `:2856-2862`),
+//! whose vanilla-type flags2 defaults dsda seeds at boot
+//! (`dsda/global.c:291-300`: Cybie/Spidey carry `MF2_NORADIUSDMG`)
+//! while this tree's `MOBJ_EXT` rows are all zero (`deh/mbf21.rs`
+//! `MOBJ_EXT_DEFAULT`) -- a verbatim flags2 arm would silently drop
+//! the vanilla Cybie/Spidey splash immunity. All three rows stay
+//! `None` in `MBF21_BEXPTRS` and keep deferring through the pending
+//! mechanism until the controller decides both questions.
 //!
 //! ## Tier-blind resolution, runtime-gated bodies
 //!
@@ -36,10 +67,15 @@
 //! `p_mobj/movement.rs` probe precedent). The post-parse pass has
 //! already applied defaults and translations by the time a body runs.
 //!
-//! ## No RNG
+//! ## No RNG (batches 1-3; batch 4's landed half)
 //!
-//! None of the eleven draws: the batches add no random source and no
-//! `pr_*` class (the F3-C RNG note, spec section 2.8).
+//! None of the thirteen landed bodies draws a random source through a
+//! NEW `pr_*` class: batches 1-3 draw nothing, and the batch-4 spawn
+//! pair reaches the RNG only through shared primitives (`P_SpawnMobj`'s
+//! `pr_lastlook`, `P_SpawnMissile`'s shadow pair and tic jitter,
+//! `A_FaceTarget`'s shadow pair) -- the exact classes the reference's
+//! own shared paths use (`spec.md:221-269`; the batch-4 attack pair is
+//! the RNG exception, held pending above).
 use std::ffi::c_void;
 
 use std::os::raw::c_int;
@@ -55,8 +91,8 @@ use crate::doom::deh::mbf21::STATE_EXT;
 use crate::doom::g_game::deathmatch;
 
 use crate::doom::info::{
-    states, MF_CORPSE, MF_FRIEND, MF_JUSTHIT, MF_NOBLOCKMAP, MF_NOSECTOR, MF_SHOOTABLE, MF_SOLID,
-    MobjInfo, State, NUMSTATES, S_NULL,
+    states, MF_BOUNCES, MF_CORPSE, MF_FRIEND, MF_JUSTHIT, MF_MISSILE, MF_NOBLOCKMAP, MF_NOSECTOR,
+    MF_SHOOTABLE, MF_SOLID, MobjInfo, State, NUMMOBJTYPES, NUMSTATES, S_NULL,
 };
 
 use crate::doom::m_fixed::{fixed_t, FixedMul, FRACBITS, FRACUNIT};
@@ -67,7 +103,7 @@ use crate::doom::p_maputl::{
     P_AproxDistance, P_BlockThingsIterator, P_SetThingPosition, P_UnsetThingPosition,
 };
 
-use crate::doom::p_mobj::P_SetMobjState;
+use crate::doom::p_mobj::{P_SetMobjState, P_SpawnMissile, P_SpawnMobj};
 
 use crate::doom::p_setup::{blocklinks, bmapheight, bmaporgx, bmaporgy, bmapwidth};
 
@@ -79,7 +115,9 @@ use crate::doom::r_main::R_PointToAngle2;
 
 use crate::doom::s_sound::S_StartSound;
 
-use crate::doom::tables::{finecosine, finesine, ANG45, ANG180, ANGLETOFINESHIFT};
+use crate::doom::tables::{
+    finecosine, finetangent, finesine, ANG45, ANG180, ANG90, ANGLETOFINESHIFT,
+};
 
 use crate::types::Boolean;
 
@@ -111,6 +149,58 @@ fn abs(x: c_int) -> c_int
 /// arithmetic -- a negative `fixed_t` sign-extends and the low 32 bits
 /// land (the mbf21 A_SeekTracer/A_FindTracer args pass raw values).
 fn fixed_to_angle(a: c_int) -> angle_t { ((a as i64 as u64).wrapping_mul(ANG1 as u64) >> FRACBITS) as angle_t }
+
+/// The degree arg -> BAM conversion dsda's spawn/projectile bodies use
+/// INLINE (`(unsigned int)(((int64_t)angle << 16) / 360)`,
+/// `p_enemy.c:3244` / `:3300`): exact integer division by 360, with the
+/// i64 shift absorbing negative args and the truncation matching C99.
+/// This is deliberately NOT [`fixed_to_angle`] -- the two disagree by
+/// the ANG1 rounding remainder (e.g. 45 fixed degrees: this form lands
+/// at ANG45 exactly, the LUT multiply at `ANG45 - 32`), and the spawn
+/// pair's observable angle is the division form.
+fn deg_to_bam(deg: c_int) -> angle_t { (((deg as i64) << 16) / 360) as angle_t }
+
+/// `AngleToSlope` (dsda `tables.h:118-134`, the clamped finetangent
+/// projection the developer annex mandates for the pitch/spread args --
+/// "the same approximated slope calculation that Doom's monster aim /
+/// autoaim uses (finetangent table) ... rather than calculate true 3D
+/// pitch", `developer_spec.md:255/:268/:401/:416`). The `int` spelling
+/// is the reference's: `FixedToAngle`'s unsigned BAM wraps through the
+/// signed parameter, so a >360-degree arg compares negative.
+fn angle_to_slope(a: c_int) -> fixed_t
+{
+    if a > ANG90 as c_int { finetangent[0] }
+    // ! The reference's `-a` on `INT_MIN` is C UB; the wrapping negation
+    // keeps every defined input bit-exact without the debug panic.
+    else if a.wrapping_neg() > ANG90 as c_int { finetangent[4095] }
+    else
+    {
+        // ! The formula index reaches FINEANGLES/2 exactly at the
+        // `-a == ANG90` boundary (and at degree counts whose BAM wraps
+        // there) -- C then reads one past the 4096-slot table
+        // (`finetangent[FINEANGLES/2]`, `tables.h:100`; adjacent-static
+        // UB). The port saturates to the last slot -- the
+        // continuity-preserving choice, since the indexes just below
+        // the boundary are the huge-positive tan slopes -- leaving
+        // every in-range index untouched. The subtraction wraps exactly
+        // at that boundary (2*ANG90 overflows int); the reference's own
+        // arithmetic is C UB there.
+        let index = ((ANG90 as c_int).wrapping_sub(a) >> ANGLETOFINESHIFT) as usize;
+
+        finetangent[index.min(4095)]
+    }
+}
+
+/// `DegToSlope` (dsda `tables.h:135-140`): fixed-point degrees in,
+/// clamped finetangent slope out. The negative arm negates the BAM
+/// ANGLE, not the slope (`AngleToSlope(-(int)FixedToAngle(-a))`).
+fn deg_to_slope(a: fixed_t) -> fixed_t
+{
+    // ! `-a` on `INT_MIN` is the reference's own UB; wrapping keeps the
+    // defined range exact.
+    if a >= 0 { angle_to_slope(fixed_to_angle(a) as c_int) }
+    else { angle_to_slope((fixed_to_angle(a.wrapping_neg()) as c_int).wrapping_neg()) }
+}
 
 /// The caller's mbf21 args row (`dsda state_t::args[8]`): the action
 /// ABI carries only the actor, so the state index is recovered from the
@@ -1026,6 +1116,178 @@ pub unsafe extern "C" fn action_remove_flags(actor: *mut mobj_t)
     if update_blockmap { P_SetThingPosition(actor as *mut CffiMobj); }
 }
 
+//* --- Batch 4: the spawn/attack five (landed half: rows 0-1) ---------------
+//* `A_SpawnObject` / `A_MonsterProjectile` (dsda `p_enemy.c:3197-3316`,
+//* spec.md:225-269). The attack triple stays pending -- see the module
+//* doc's batch-4 note for the RNG-class and radius-attack blockers.
+/// `A_SpawnObject` (dsda `p_enemy.c:3208-3265`), the generic spawner:
+/// spawns the `args[0]` thing at the caller's position plus the
+/// angle-rotated `args[2]/args[3]` xy offset and the plain `args[4]` z
+/// offset, faces it along the caller's angle plus `args[1]` degrees
+/// ([`deg_to_bam`]), sets the rotated `args[5]/args[6]` and the plain
+/// `args[7]` velocity, and wires `target`/`tracer` when the spawnee is
+/// a missile or bouncer (spec.md:236-241: copied from a missile/bouncer
+/// spawner, monster-fired wiring otherwise). The reference's
+/// dont-inherit-friendliness hack of A_Spawn is deliberately absent
+/// (`p_enemy.c:3263-3265`).
+///
+/// # Safety
+///
+/// `actor` must be non-null with valid `info` and `state`; the zone
+/// heap must be initialised (the shared spawn path runs inside it).
+#[doc(alias = "A_SpawnObject")]
+#[export_name = "A_SpawnObject"]
+pub unsafe extern "C" fn action_spawn_object(actor: *mut mobj_t)
+{
+    if !mbf21_codepointers() || actor.is_null() { return; }
+
+    let args = state_args(actor);
+
+    // The reference's own inert arm (p_enemy.c:3213): an UNSET (zero)
+    // type arg never spawns -- the row default leaves every state whose
+    // patch never authored a type inert, exactly like the reference.
+    if args[0] == 0 { return; }
+
+    // ! The type arg is the deh numbering (1-based; the TI translation
+    // is the identity on this tree's fixed table, `deh/apply.rs`
+    // post-pass) and the reference subtracts the marker off with no
+    // range check (p_enemy.c:3218 `type = args[0] - 1` -- an
+    // out-of-table value is straight `mobjinfo[]` indexing UB there).
+    // This port refuses the spawn for anything outside the table;
+    // every in-table value is bit-exact.
+    let type_ = (args[0] - 1) as c_int;
+
+    if !(0..NUMMOBJTYPES as c_int).contains(&type_) { return; }
+
+    let angle = args[1] as c_int;
+    let ofs_x = args[2] as c_int;
+    let ofs_y = args[3] as c_int;
+    let ofs_z = args[4] as c_int;
+    let vel_x = args[5] as c_int;
+    let vel_y = args[6] as c_int;
+    let vel_z = args[7] as c_int;
+
+    // Calculate position offsets (p_enemy.c:3244-3247).
+    let an = (*actor).angle.wrapping_add(deg_to_bam(angle));
+    let fan = (an >> ANGLETOFINESHIFT) as usize;
+    let cos = *finecosine.0.add(fan);
+    let sin = finesine[fan];
+    let dx  = FixedMul(ofs_x, cos) - FixedMul(ofs_y, sin);
+    let dy  = FixedMul(ofs_x, sin) + FixedMul(ofs_y, cos);
+
+    // Spawn it, yo (p_enemy.c:3250). The reference's null arm
+    // (`if (!mo) return`) is structurally dead here: this tree's
+    // `P_SpawnMobj` never returns null (PU_LEVEL `Z_Malloc`), so the
+    // guard would be unreachable.
+    let mo = P_SpawnMobj((*actor).x + dx, (*actor).y + dy, (*actor).z + ofs_z, type_);
+
+    // Angle dangle (p_enemy.c:3253).
+    (*mo).angle = an;
+
+    // Set velocity (p_enemy.c:3256-3259).
+    (*mo).momx = FixedMul(vel_x, cos) - FixedMul(vel_y, sin);
+    (*mo).momy = FixedMul(vel_x, sin) + FixedMul(vel_y, cos);
+    (*mo).momz = vel_z;
+
+    // If spawned object is a missile, set target+tracer
+    // (p_enemy.c:3261-3275). The reference routes both stores through
+    // `P_SetTarget` (`p_tick.c:220-226`) -- a refcount bookkeeping
+    // wrapper (`thinker.references`) this tree does not carry; on a
+    // FRESH spawn both slots start null, so the store IS the whole
+    // observable (the batch-1 field-write precedent).
+    let missile = MF_MISSILE | MF_BOUNCES;
+
+    if ((*((*mo).info as *mut MobjInfo)).flags & missile) != 0
+    {
+        // If spawner is also a missile, copy 'em...
+        if ((*((*actor).info as *mut MobjInfo)).flags & missile) != 0
+        {
+            (*mo).target = (*actor).target;
+            (*mo).tracer = (*actor).tracer;
+        }
+        // ...otherwise, set 'em as if a monster fired 'em.
+        else
+        {
+            (*mo).target = actor;
+            (*mo).tracer = (*actor).target;
+        }
+    }
+}
+
+/// `A_MonsterProjectile` (dsda `p_enemy.c:3276-3316`), the generic
+/// monster projectile attack: faces the target, spawns the `args[0]`
+/// missile via the shared [`P_SpawnMissile`], re-aims it by
+/// `args[1]` degrees, tilts `momz` by the `args[2]` finetangent pitch
+/// ([`deg_to_slope`], the developer annex's approximation mandate,
+/// `developer_spec.md:255`), offsets the spawn position by `args[3]`
+/// side-steps and `args[4]` z steps, and ALWAYS sets the spawnee's
+/// `tracer` to the caller's target (spec.md:267 -- generic seeker
+/// support).
+///
+/// # Safety
+///
+/// `actor` must be non-null with a non-null live `target`, valid `info`
+/// and `state`; the zone heap must be initialised.
+#[doc(alias = "A_MonsterProjectile")]
+#[export_name = "A_MonsterProjectile"]
+pub unsafe extern "C" fn action_monster_projectile(actor: *mut mobj_t)
+{
+    // The reference's guard order (p_enemy.c:3285): tier, target, then
+    // the unset-type inert arm.
+    if !mbf21_codepointers() || actor.is_null() || (*actor).target.is_null() { return; }
+
+    let args = state_args(actor);
+
+    if args[0] == 0 { return; }
+
+    // ! Same deh-numbered type arg as [`action_spawn_object`]
+    // (p_enemy.c:3294 `type = args[0] - 1`, no range check in the
+    // reference) -- refuse the out-of-table spawn instead of indexing.
+    let type_ = (args[0] - 1) as c_int;
+
+    if !(0..NUMMOBJTYPES as c_int).contains(&type_) { return; }
+
+    let angle = args[1] as c_int;
+    let pitch       = args[2] as c_int;
+    let spawnofs_xy = args[3] as c_int;
+    let spawnofs_z  = args[4] as c_int;
+
+    super::attacks::action_face_target(actor);
+
+    let mo = P_SpawnMissile(actor, (*actor).target, type_);
+
+    // The reference's null arm (p_enemy.c:3298) -- structurally dead on
+    // this tree's spawn path (it never returns null).
+    if mo.is_null() { return; }
+
+    // Adjust angle (p_enemy.c:3300-3303): re-aim, then recompute xy
+    // momentum from the missile's own speed at the NEW angle.
+    (*mo).angle = (*mo).angle.wrapping_add(deg_to_bam(angle));
+
+    let an = ((*mo).angle >> ANGLETOFINESHIFT) as usize;
+
+    (*mo).momx = FixedMul((*((*mo).info as *mut MobjInfo)).speed as fixed_t, *finecosine.0.add(an));
+    (*mo).momy = FixedMul((*((*mo).info as *mut MobjInfo)).speed as fixed_t, finesine[an]);
+
+    // Adjust pitch (p_enemy.c:3305-3306), approximated via the
+    // finetangent table -- the annex mandate quoted on [`deg_to_slope`].
+    (*mo).momz += FixedMul((*((*mo).info as *mut MobjInfo)).speed as fixed_t, deg_to_slope(pitch));
+
+    // Adjust position (p_enemy.c:3308-3312): the xy offset steps
+    // SIDEWAYS relative to the CALLER's facing (angle - ANG90), the z
+    // offset is plain units.
+    let an = (((*actor).angle.wrapping_sub(ANG90)) >> ANGLETOFINESHIFT) as usize;
+
+    (*mo).x += FixedMul(spawnofs_xy, *finecosine.0.add(an));
+    (*mo).y += FixedMul(spawnofs_xy, finesine[an]);
+    (*mo).z += spawnofs_z;
+
+    // Always set the 'tracer' field, so this pointer can be used to
+    // fire seeker missiles at will (p_enemy.c:3314-3315; the
+    // P_SetTarget note on the spawner twin applies).
+    (*mo).tracer = (*actor).target;
+}
+
 // ---------------------------------------------------------------------------
 // Tests
 // ---------------------------------------------------------------------------
@@ -1048,7 +1310,8 @@ mod tests
 
     use crate::doom::info::
     {
-        MF_COUNTKILL, MF_NOCLIP, MT_TROOP, S_POSS_RAISE1, S_VILE_HEAL1, S_VILE_HEAL2, NUMMOBJTYPES,
+        MF_COUNTKILL, MF_NOCLIP, MT_BFG, MT_TROOP, S_POSS_RAISE1, S_VILE_HEAL1, S_VILE_HEAL2,
+        NUMMOBJTYPES,
     };
 
     use crate::doom::p_setup::{
@@ -1078,6 +1341,7 @@ mod tests
         _links_box: Box<[*mut c_void; 16]>,
         _nodes_box: Box<[cffi::node_t; 1]>,
         _segs_box: Box<[cffi::seg_t; 1]>,
+        _bmap_box: Box<[std::os::raw::c_short; 32]>,
         old: Snapshot
     }
 
@@ -1098,6 +1362,8 @@ mod tests
         bmapwidth: c_int,
         bmapheight: c_int,
         blocklinks: *mut *mut c_void,
+        blockmap: *mut std::os::raw::c_short,
+        blockmaplump: *mut std::os::raw::c_short,
         corpsehit: *mut mobj_t,
         vileobj: *mut mobj_t,
         viletryx: fixed_t,
@@ -1140,6 +1406,8 @@ mod tests
                 bmapwidth: unsafe { bmapwidth },
                 bmapheight: unsafe { bmapheight },
                 blocklinks: unsafe { std::ptr::addr_of!(blocklinks).read() },
+                blockmap: unsafe { crate::doom::p_setup::blockmap },
+                blockmaplump: unsafe { crate::doom::p_setup::blockmaplump },
                 corpsehit: unsafe { corpsehit },
                 vileobj: unsafe { vileobj },
                 viletryx: unsafe { viletryx },
@@ -1162,6 +1430,20 @@ mod tests
                 unsafe { Box::new(std::mem::zeroed::<[cffi::node_t; 1]>()) };
             let mut segs_box: Box<[cffi::seg_t; 1]> =
                 unsafe { Box::new(std::mem::zeroed::<[cffi::seg_t; 1]>()) };
+            // The blockmap lump: the 16 cells all point at offset 18,
+            // where a run of -1 terminators sits (the +1 skip arm of the
+            // Boom blockmap_skip reads one further, still inside the
+            // terminator run). `blockmap` is the lump past the 2-short
+            // header. Every lines sweep in the fabricated world then
+            // walks an empty line list.
+            let mut bmap_box: Box<[std::os::raw::c_short; 32]> =
+                unsafe { Box::new(std::mem::zeroed::<[std::os::raw::c_short; 32]>()) };
+
+            for slot in bmap_box[2..18].iter_mut() { *slot = 18; }
+
+            for slot in bmap_box[18..].iter_mut() { *slot = -1; }
+
+            let bmap_base: *mut std::os::raw::c_short = bmap_box.as_mut_ptr();
 
             let sector_ptr: *mut cffi::sector_t = sector_box.as_mut_ptr();
 
@@ -1186,6 +1468,8 @@ mod tests
                 bmapwidth = 4;
                 bmapheight = 4;
                 blocklinks = links_box.as_mut_ptr();
+                crate::doom::p_setup::blockmaplump = bmap_base;
+                crate::doom::p_setup::blockmap = bmap_base.add(2);
             }
 
             World
@@ -1197,6 +1481,7 @@ mod tests
                 _links_box: links_box,
                 _nodes_box: nodes_box,
                 _segs_box: segs_box,
+                _bmap_box: bmap_box,
                 old
             }
         }
@@ -1233,6 +1518,8 @@ mod tests
                 bmapwidth = self.old.bmapwidth;
                 bmapheight = self.old.bmapheight;
                 blocklinks = self.old.blocklinks;
+                crate::doom::p_setup::blockmap = self.old.blockmap;
+                crate::doom::p_setup::blockmaplump = self.old.blockmaplump;
                 corpsehit = self.old.corpsehit;
                 vileobj = self.old.vileobj;
                 viletryx = self.old.viletryx;
@@ -2317,6 +2604,10 @@ mod tests
         {
             crate::doom::z_zone::Z_Init();
             crate::doom::p_tick::P_InitThinkers();
+            // The level-init companion (the friend-thread caps self-point
+            // here; spawn registration at the mbf tier appends through
+            // them).
+            crate::doom::p_enemy::friends::mbf_init_thinkers();
         }
         );
     }
@@ -2689,6 +2980,568 @@ FRAME 7 = A_RemoveFlags\n";
             action_remove_flags(remover);
             assert_eq!((*remover).flags, MF_SHOOTABLE, "the translated mask cleared");
             assert_eq!((*remover).flags2, 0);
+        }
+
+        let _ = &mut world;
+    }
+
+    //* --- Batch 4: the spawn/attack five (landed half) -----------------------
+    /// The degree->BAM pin for the spawn pair's INLINE conversion
+    /// (`(unsigned int)(((int64_t)angle << 16) / 360)`, dsda
+    /// p_enemy.c:3244/:3300): exact at 45/90 degrees and wrapping for
+    /// negatives exactly like the C's unsigned cast -- and deliberately
+    /// NOT [`fixed_to_angle`], whose ANG1 LUT rounding lands 45 degrees
+    /// at ANG45-32.
+    #[test]
+    fn deg_to_bam_is_the_reference_division_form_not_the_lut()
+    {
+        assert_eq!(deg_to_bam(45 * FRACUNIT), ANG45);
+        assert_eq!(deg_to_bam(90 * FRACUNIT), ANG90);
+        assert_ne!(fixed_to_angle(45 * FRACUNIT), ANG45, "the LUT form differs");
+        assert_eq!(fixed_to_angle(45 * FRACUNIT), ANG45 - 32);
+        // Negative degrees: the i64 shift sign-extends, the division
+        // truncates toward zero, the u32 cast wraps.
+        assert_eq!(deg_to_bam(-FRACUNIT), (-11930464i32) as u32);
+    }
+
+    /// DegToSlope/AngleToSlope (dsda tables.h:118-140): zero pitch
+    /// routes to the table's zero-crossing slot, 1 fixed degree routes
+    /// through FixedToAngle into the finetangent index, >90 degrees
+    /// clamps to finetangent[0], and the negative arm negates the BAM
+    /// ANGLE (not the slope). The -a == ANG90 boundary -- where C reads
+    /// one past the table -- saturates to the last slot (the `// !`
+    /// guard).
+    #[test]
+    fn deg_to_slope_matches_the_finetangent_approximation()
+    {
+        // Zero: the table's zero-crossing slot -- the vendor data holds
+        // +25 there, not 0 (the approximation's half-step bias: no
+        // exact-tan(0) sample exists in 4096 entries).
+        assert_eq!(
+            deg_to_slope(0),
+            finetangent[((ANG90 as c_int) >> ANGLETOFINESHIFT) as usize]
+        );
+
+        // +/-1 fixed degree: the mandated approximation's index
+        // arithmetic, `(ANG90 -/+ FixedToAngle(deg)) >> ANGLETOFINESHIFT`.
+        let one_deg_bam = fixed_to_angle(FRACUNIT);
+        let plus = ((ANG90 as c_int - one_deg_bam as c_int) >> ANGLETOFINESHIFT) as usize;
+
+        assert_eq!(deg_to_slope(FRACUNIT), finetangent[plus]);
+
+        let minus = ((ANG90 as c_int + one_deg_bam as c_int) >> ANGLETOFINESHIFT) as usize;
+
+        assert_eq!(deg_to_slope(-FRACUNIT), finetangent[minus]);
+        assert_ne!(plus, minus, "the two signs index opposite table halves");
+
+        // +100 degrees: past ANG90 -> the high clamp arm.
+        assert_eq!(deg_to_slope(100 * FRACUNIT), finetangent[0]);
+
+        // The -a == ANG90 boundary: reference OOB, port saturates.
+        assert_eq!(angle_to_slope(-(ANG90 as c_int)), finetangent[4095]);
+    }
+
+    /// A_SpawnObject's geometry (dsda p_enemy.c:3244-3259): a
+    /// north-facing offset places the spawnee one forward-step along
+    /// the actor's angle + args[1] degrees (90 here, exact via the
+    /// division form), aims it, and sets the rotated xy velocity plus
+    /// the plain z velocity.
+    #[test]
+    fn spawn_object_places_aims_and_propels_the_spawnee()
+    {
+        boot_spawn_engine_once();
+
+        let _world = World::install();
+
+        // The spawn path draws lastlook -- snapshot the cursors so the
+        // sibling tests keep their chains.
+        let prnd_before = unsafe { crate::doom::m_random::prndindex };
+        let rnd_before = unsafe { crate::doom::m_random::rndindex };
+
+        unsafe
+        {
+            let actor = mobj();
+            (*actor).angle = 0; // facing east
+            (*actor).x = 192 * FRACUNIT;
+            (*actor).y = 192 * FRACUNIT;
+            arm_args(
+                actor,
+                S_VILE_HEAL1,
+                [
+                    MT_TROOP as i64 + 1,   // deh number of the imp
+                    90 * FRACUNIT as i64,  // 90 degrees left of the facing
+                    16 * FRACUNIT as i64,  // forward offset
+                    0,                     // side offset
+                    8 * FRACUNIT as i64,   // z offset
+                    2 * FRACUNIT as i64,   // forward velocity
+                    0,                     // side velocity
+                    -FRACUNIT as i64,      // z velocity
+                ]
+            );
+
+            action_spawn_object(actor);
+
+            // The spawnee joined cell (1,1) -- the actor sits mid-cell
+            // with margin, because the vendor cos sample at the exact
+            // quadrant is -25 (not 0), and a cell-edge actor would push
+            // the spawn a block over.
+            let mo = *blocklinks.offset(5) as *mut mobj_t;
+
+            assert!(!mo.is_null(), "the spawnee exists");
+            assert!(!std::ptr::eq(mo, actor), "it is a fresh thing, not the actor");
+            assert_eq!((*mo).mobjtype, MT_TROOP, "the deh number decoded to the imp");
+            // angle + 90 degrees; forward offsets rotate with it: the
+            // 16-unit forward step lands due NORTH of the actor.
+            assert_eq!((*mo).angle, ANG90);
+            let fan = (ANG90 >> ANGLETOFINESHIFT) as usize;
+            assert_eq!((*mo).x, 192 * FRACUNIT + FixedMul(16 * FRACUNIT, *finecosine.0.add(fan)));
+            assert_eq!((*mo).y, 192 * FRACUNIT + FixedMul(16 * FRACUNIT, finesine[fan]));
+            assert_eq!((*mo).z, 8 * FRACUNIT, "the z offset is plain units");
+            // Velocity rotates the same way.
+            assert_eq!((*mo).momx, FixedMul(2 * FRACUNIT, *finecosine.0.add(fan)));
+            assert_eq!((*mo).momy, FixedMul(2 * FRACUNIT, finesine[fan]));
+            assert_eq!((*mo).momz, -FRACUNIT);
+            // The imp is not a missile: no target/tracer wiring.
+            assert!((*mo).target.is_null() && (*mo).tracer.is_null());
+        }
+
+        unsafe
+        {
+            crate::doom::m_random::prndindex = prnd_before;
+            crate::doom::m_random::rndindex = rnd_before;
+        }
+    }
+
+    /// A_SpawnObject's missile wiring (dsda p_enemy.c:3261-3275): a
+    /// missile spawnee of a NON-missile actor gets the monster-fired
+    /// pointers (target = the actor, tracer = the actor's target); a
+    /// missile SPOWNER copies its own pair. The zero type arg stays
+    /// inert (the reference's own guard, p_enemy.c:3213).
+    #[test]
+    fn spawn_object_wires_missile_target_tracer_both_arms()
+    {
+        boot_spawn_engine_once();
+
+        let mut world = World::install();
+
+        let prnd_before = unsafe { crate::doom::m_random::prndindex };
+        let rnd_before = unsafe { crate::doom::m_random::rndindex };
+
+        unsafe
+        {
+            let actor = mobj();
+            let mark = mobj();
+            let rides = mobj();
+            (*actor).target = mark;
+            (*actor).tracer = rides;
+            arm_args(
+                actor,
+                S_VILE_HEAL1,
+                [MT_BFG as i64 + 1, 0, 0, 0, 0, 0, 0, 0] // the BFG ball is a missile
+            );
+
+            // Monster-fired wiring. The BFG ball is MF_NOBLOCKMAP, so
+            // the spawnee is read as the freshest thinker.
+            action_spawn_object(actor);
+
+            let mo = crate::doom::p_tick::thinkercap.prev as *mut mobj_t;
+
+            assert!(!mo.is_null() && !std::ptr::eq(mo, actor));
+            assert_eq!((*mo).target, actor, "the spawner becomes the target");
+            assert_eq!((*mo).tracer, mark, "the spawner's target becomes the tracer");
+
+            // Missile-spawner copy wiring: the fabricated actor's info
+            // record carries MF_MISSILE this round (the info pointer is
+            // the rich MobjInfo allocation behind the mirror alias).
+            (*((*actor).info as *mut MobjInfo)).flags = MF_MISSILE;
+            action_spawn_object(actor);
+
+            let mo2 = crate::doom::p_tick::thinkercap.prev as *mut mobj_t;
+
+            assert!(!mo2.is_null() && !std::ptr::eq(mo2, mo), "the second spawnee exists");
+            assert_eq!((*mo2).target, mark, "the missile spawner's target copies");
+            assert_eq!((*mo2).tracer, rides, "the missile spawner's tracer copies");
+
+            // Zero type arg: inert, no spawn (no lastlook draw).
+            arm_args(actor, S_VILE_HEAL1, [0, 0, 0, 0, 0, 0, 0, 0]);
+            let before = crate::doom::m_random::rndindex;
+            action_spawn_object(actor);
+            let after = crate::doom::m_random::rndindex;
+            assert_eq!(after, before, "the zero-type arm never spawns");
+        }
+
+        unsafe
+        {
+            crate::doom::m_random::prndindex = prnd_before;
+            crate::doom::m_random::rndindex = rnd_before;
+        }
+
+        let _ = &mut world;
+    }
+
+    /// A_SpawnObject's guards: an out-of-table type arg is reference UB
+    /// (p_enemy.c:3218 indexes mobjinfo unchecked) and is refused here;
+    /// below the tier the body no-ops even with a valid type; a null
+    /// actor is the safe no-op.
+    #[test]
+    fn spawn_object_guards_the_type_arg_and_the_tier()
+    {
+        boot_spawn_engine_once();
+
+        let _world = World::install();
+
+        let prnd_before = unsafe { crate::doom::m_random::prndindex };
+        let rnd_before = unsafe { crate::doom::m_random::rndindex };
+
+        unsafe
+        {
+            // Past the table (deh number NUMMOBJTYPES+1 -> index
+            // NUMMOBJTYPES) and negative (the patch wrote -1).
+            for bad in [NUMMOBJTYPES as i64 + 1, -1]
+            {
+                let actor = mobj();
+                arm_args(actor, S_VILE_HEAL1, [bad, 0, 0, 0, 0, 0, 0, 0]);
+                let before = crate::doom::m_random::rndindex;
+                action_spawn_object(actor);
+                let after = crate::doom::m_random::rndindex;
+                assert_eq!(
+                    after,
+                    before,
+                    "the out-of-table type {bad} never spawns"
+                );
+            }
+        }
+
+        set_live_complevel(Complevel::Vanilla);
+
+        unsafe
+        {
+            let actor = mobj();
+            arm_args(actor, S_VILE_HEAL1, [MT_TROOP as i64 + 1, 0, 0, 0, 0, 0, 0, 0]);
+            let before = crate::doom::m_random::rndindex;
+            action_spawn_object(actor);
+            let after = crate::doom::m_random::rndindex;
+            assert_eq!(after, before, "below the tier: no spawn");
+            action_spawn_object(std::ptr::null_mut());
+        }
+
+        unsafe
+        {
+            crate::doom::m_random::prndindex = prnd_before;
+            crate::doom::m_random::rndindex = rnd_before;
+        }
+    }
+
+    /// A_MonsterProjectile end to end (dsda p_enemy.c:3285-3315): the
+    /// shared P_SpawnMissile launch, the finetangent pitch tilt
+    /// (developer_spec.md:255 -- the approximation, not true 3D), the
+    /// sideways offset measured from the CALLER's facing (angle -
+    /// ANG90), and the always-set tracer.
+    #[test]
+    fn monster_projectile_flies_with_the_finetangent_pitch()
+    {
+        boot_spawn_engine_once();
+
+        let mut world = World::install();
+
+        let prnd_before = unsafe { crate::doom::m_random::prndindex };
+        let rnd_before = unsafe { crate::doom::m_random::rndindex };
+
+        unsafe
+        {
+            // A real room height: the launch probe (check_missile_spawn)
+            // height-checks against the fabricated sector, whose zeroed
+            // ceiling would explode the missile on the spot.
+            world._sector_box[0].ceilingheight = 128 * FRACUNIT;
+            let actor = mobj();
+            let target = mobj();
+            (*target).x = 1000 * FRACUNIT; // due east of the actor
+            (*actor).target = target;
+            // args: BFG ball, no re-aim, 1 fixed degree of pitch,
+            // 8 units of side offset, 5 units of z offset.
+            arm_args(
+                actor,
+                S_VILE_HEAL1,
+                [MT_BFG as i64 + 1, 0, FRACUNIT as i64, 8 * FRACUNIT as i64, 5 * FRACUNIT as i64, 0, 0, 0]
+            );
+
+            action_monster_projectile(actor);
+
+            // The missile is the FRESHEST thinker (P_AddThinker appends
+            // at the cap's tail; the BFG ball is MF_NOBLOCKMAP, so it
+            // never joins the blockmap cells).
+            let mo = crate::doom::p_tick::thinkercap.prev as *mut mobj_t;
+
+            assert!(!mo.is_null() && !std::ptr::eq(mo, actor));
+            assert_eq!((*actor).angle, 0, "A_FaceTarget squared up");
+            assert_eq!((*mo).mobjtype, MT_BFG);
+            assert_eq!((*mo).target, actor, "the shared spawner credits the actor");
+            assert_eq!((*mo).tracer, target, "the tracer is ALWAYS the caller's target");
+
+            // No re-aim: the launch angle stands (R_PointToAngle2 at a
+            // due-east target is 0), and the body recomputed xy momentum
+            // from the missile's OWN info speed at that angle. The
+            // vendor fine-table samples ride along (sin[0] = 25,
+            // cos[0] = 65535 -- the tables carry no exact-0/peak
+            // sample).
+            let speed = (*((*mo).info as *mut MobjInfo)).speed as fixed_t;
+            assert_eq!((*mo).angle, 0);
+            assert_eq!((*mo).momx, FixedMul(speed, *finecosine.0.add(0)));
+            assert_eq!((*mo).momy, FixedMul(speed, finesine[0]));
+
+            // The pitch: momz = launch momz (0, level shot) plus
+            // speed * finetangent[(ANG90 - 1 degree BAM) >> shift] --
+            // the annex approximation.
+            let pitch_idx =
+                ((ANG90 as c_int - fixed_to_angle(FRACUNIT) as c_int) >> ANGLETOFINESHIFT) as usize;
+            assert_eq!((*mo).momz, FixedMul(speed, finetangent[pitch_idx]));
+
+            // The xy offset steps SIDEWAYS from the caller's facing
+            // (angle - ANG90), after check_missile_spawn's half-momentum
+            // probe advance.
+            let side = ((0u32.wrapping_sub(ANG90)) >> ANGLETOFINESHIFT) as usize;
+            assert_eq!(
+                (*mo).x,
+                (FixedMul(speed, *finecosine.0.add(0)) >> 1) +
+                    FixedMul(8 * FRACUNIT, *finecosine.0.add(side)),
+                "the sideways offset runs along the caller's angle - ANG90"
+            );
+            assert_eq!(
+                (*mo).y,
+                (FixedMul(speed, finesine[0]) >> 1) + FixedMul(8 * FRACUNIT, finesine[side])
+            );
+            assert_eq!((*mo).z, 32 * FRACUNIT + 5 * FRACUNIT, "the z offset is plain units");
+        }
+
+        unsafe
+        {
+            crate::doom::m_random::prndindex = prnd_before;
+            crate::doom::m_random::rndindex = rnd_before;
+        }
+
+        let _ = &mut world;
+    }
+
+    /// A_MonsterProjectile's re-aim and guards: args[1] degrees rotate
+    /// the missile's angle AND recompute its xy momentum at the new
+    /// angle (p_enemy.c:3300-3303); the null-target arm, the zero-type
+    /// inert arm and the out-of-table type all refuse before any spawn;
+    /// below the tier the body no-ops.
+    #[test]
+    fn monster_projectile_reaims_and_guards()
+    {
+        boot_spawn_engine_once();
+
+        let mut world = World::install();
+
+        let prnd_before = unsafe { crate::doom::m_random::prndindex };
+        let rnd_before = unsafe { crate::doom::m_random::rndindex };
+
+        unsafe
+        {
+            // The launch probe needs a room (see the flight test).
+            world._sector_box[0].ceilingheight = 128 * FRACUNIT;
+            let actor = mobj();
+            let target = mobj();
+            (*target).x = 1000 * FRACUNIT;
+            (*actor).target = target;
+
+            // Null target: the reference's own guard (p_enemy.c:3285).
+            (*actor).target = std::ptr::null_mut();
+            arm_args(
+                actor,
+                S_VILE_HEAL1,
+                [MT_BFG as i64 + 1, 45 * FRACUNIT as i64, 0, 0, 0, 0, 0, 0]
+            );
+            let before = crate::doom::m_random::rndindex;
+            action_monster_projectile(actor);
+            let after = crate::doom::m_random::rndindex;
+            assert_eq!(after, before, "null target: no launch");
+
+            // Zero type: the inert arm.
+            (*actor).target = target;
+            arm_args(actor, S_VILE_HEAL1, [0, 0, 0, 0, 0, 0, 0, 0]);
+            action_monster_projectile(actor);
+            let after = crate::doom::m_random::rndindex;
+            assert_eq!(after, before, "zero type: no launch");
+
+            // Out-of-table type: the UB pocket refused.
+            arm_args(actor, S_VILE_HEAL1, [NUMMOBJTYPES as i64 + 1, 0, 0, 0, 0, 0, 0, 0]);
+            action_monster_projectile(actor);
+            let after = crate::doom::m_random::rndindex;
+            assert_eq!(after, before, "bad type: no launch");
+
+            // The re-aim: face east, fire 45 degrees left, momentum
+            // recomputed from the MISSILE's speed at the new angle.
+            arm_args(
+                actor,
+                S_VILE_HEAL1,
+                [MT_BFG as i64 + 1, 45 * FRACUNIT as i64, 0, 0, 0, 0, 0, 0]
+            );
+            action_monster_projectile(actor);
+
+            // The freshest thinker is this launch (the cap's tail;
+            // NOBLOCKMAP: no blockmap head to read).
+            let mo = crate::doom::p_tick::thinkercap.prev as *mut mobj_t;
+
+            assert!(!mo.is_null());
+            assert_eq!((*mo).angle, ANG45, "45 degrees via the exact division form");
+            let an = (ANG45 >> ANGLETOFINESHIFT) as usize;
+            let speed = (*((*mo).info as *mut MobjInfo)).speed as fixed_t;
+            assert_eq!((*mo).momx, FixedMul(speed, *finecosine.0.add(an)));
+            assert_eq!((*mo).momy, FixedMul(speed, finesine[an]));
+        }
+
+        set_live_complevel(Complevel::Vanilla);
+
+        unsafe
+        {
+            let actor = mobj();
+            let target = mobj();
+            (*target).x = 1000 * FRACUNIT;
+            (*actor).target = target;
+            arm_args(actor, S_VILE_HEAL1, [MT_BFG as i64 + 1, 0, 0, 0, 0, 0, 0, 0]);
+            let before = crate::doom::m_random::rndindex;
+            action_monster_projectile(actor);
+            let after = crate::doom::m_random::rndindex;
+            assert_eq!(after, before, "below the tier: no launch");
+        }
+
+        unsafe
+        {
+            crate::doom::m_random::prndindex = prnd_before;
+            crate::doom::m_random::rndindex = rnd_before;
+        }
+
+        let _ = &mut world;
+    }
+
+    /// THE TI-arg translation pin, end to end: a real patch writes the
+    /// deh NUMBER (imp = 12, 1-based) through `Args1`, the post-pass
+    /// leaves it verbatim (the identity translation on this tree's
+    /// fixed table, `deh/apply.rs`), resolution lands the row-0 body,
+    /// and the body's `args[0] - 1` spawns exactly the imp -- patch
+    /// deh-num to spawned type with no intermediate renumbering.
+    #[test]
+    fn ti_arg_translation_end_to_end_spawn_the_patched_type()
+    {
+        boot_spawn_engine_once();
+
+        let mut world = World::install();
+
+        let prnd_before = unsafe { crate::doom::m_random::prndindex };
+        let rnd_before = unsafe { crate::doom::m_random::rndindex };
+
+        let patch = b"Frame 6\nArgs1 = 12\n\n[CODEPTR]\nFRAME 6 = A_SpawnObject\n";
+        let doc = crate::doom::deh::parse_document("ti-e2e", patch);
+
+        assert!(
+            doc.mutations.iter().all(|m| !matches!(m, crate::doom::deh::DehMutation::Unknown(_))),
+            "the mbf21 patch fell into the raw capture"
+        );
+        crate::doom::deh::apply_document(&doc, false, &mut |_file, _notext| false);
+        crate::doom::deh::apply::post_process_deh();
+
+        unsafe
+        {
+            // Resolution landed the row-0 body at apply time, tier-blind.
+            let row = &crate::doom::deh::mbf21::MBF21_BEXPTRS[0];
+            let body: Option<unsafe extern "C" fn()> = std::mem::transmute(row.action);
+            assert!(
+                std::ptr::fn_addr_eq(
+                    std::ptr::addr_of!(states[6].action).read().unwrap(),
+                    body.unwrap()
+                ),
+                "FRAME 6 resolved to the A_SpawnObject body"
+            );
+            // The identity translation: the deh number rides verbatim.
+            assert_eq!(STATE_EXT[6].args[0], 12, "the deh number is untranslated");
+
+            let actor = mobj();
+            (*actor).state = std::ptr::addr_of!(states[6]) as *mut crate::doom::p_telept::state_t;
+            action_spawn_object(actor);
+
+            let mo = std::ptr::addr_of!(*blocklinks).read() as *mut mobj_t;
+
+            assert_eq!((*mo).mobjtype, MT_TROOP, "deh 12 - 1 = the imp index");
+        }
+
+        unsafe
+        {
+            crate::doom::m_random::prndindex = prnd_before;
+            crate::doom::m_random::rndindex = rnd_before;
+        }
+
+        let _ = &mut world;
+    }
+
+    /// The attack pair's DEFAULTS, pinned at the post-pass exactly as
+    /// dsda fills them (d_deh.c:3440-3443 against the d_deh.c:1517-1518
+    /// rows) while the rows stay pending: a bullet patch that sets only
+    /// the spreads carries {0,0,1,3,5} into STATE_EXT (the vanilla
+    /// monster 3d5 damage ladder), a bare melee frame takes the full
+    /// {3,8} damage pair. Rows 2-3 remain `None` (the RNG-class
+    /// decision pending) -- the pending mechanism stays alive.
+    #[test]
+    fn attack_row_defaults_flow_through_the_pass_while_pending()
+    {
+        let mut world = World::install();
+
+        // Model fresh frames: the process-global states may carry a
+        // sibling test's leftover action, and the pending path never
+        // touches the action slot (it defers the write).
+        unsafe
+        {
+            std::ptr::addr_of_mut!(states[6].action).write(None);
+            std::ptr::addr_of_mut!(states[7].action).write(None);
+        }
+
+        let patch = "\
+Frame 6\n\
+Args1 = 45\n\
+Args2 = 45\n\
+\n\
+Frame 7\n\
+\n\
+[CODEPTR]\n\
+FRAME 6 = A_MonsterBulletAttack\n\
+FRAME 7 = A_MonsterMeleeAttack\n";
+        let doc = crate::doom::deh::parse_document("defaults-pending", patch.as_bytes());
+
+        assert!(
+            doc.mutations.iter().all(|m| !matches!(m, crate::doom::deh::DehMutation::Unknown(_))),
+            "the mbf21 patch fell into the raw capture"
+        );
+        crate::doom::deh::apply_document(&doc, false, &mut |_file, _notext| false);
+
+        // Both rows deferred: the bodies are the unlanded ones, so the
+        // states carry NO action here -- and the default fill below can
+        // then only have come through the pending-row metadata path (a
+        // NULL row's argcount 0 would fill nothing).
+        assert!(unsafe { states[6].action }.is_none(), "the bullet row is pending");
+        assert!(unsafe { states[7].action }.is_none(), "the melee row is pending");
+
+        crate::doom::deh::apply::post_process_deh();
+
+        unsafe
+        {
+            // Rows 2-3 stay body-less -- the pending write path is what
+            // carried the patch intent through the pass.
+            assert!(crate::doom::deh::mbf21::MBF21_BEXPTRS[2].action.is_none());
+            assert!(crate::doom::deh::mbf21::MBF21_BEXPTRS[3].action.is_none());
+
+            // The bullet row: patch spreads + the {1, 3, 5} defaults.
+            assert_eq!(STATE_EXT[6].args[0], 45, "the patched hspread");
+            assert_eq!(STATE_EXT[6].args[1], 45, "the patched vspread");
+            assert_eq!(STATE_EXT[6].args[2], 1, "numbullets default");
+            assert_eq!(STATE_EXT[6].args[3], 3, "damagebase default (3d5)");
+            assert_eq!(STATE_EXT[6].args[4], 5, "damagedice default");
+
+            // The melee row: the bare frame takes the whole {3, 8} pair.
+            assert_eq!(STATE_EXT[7].args[0], 3, "melee damagebase default");
+            assert_eq!(STATE_EXT[7].args[1], 8, "melee damagedice default");
+            assert_eq!(STATE_EXT[7].args[2], 0, "no hit sound by default");
+            assert_eq!(STATE_EXT[7].args[3], 0, "range 0 -> the actor's meleerange");
         }
 
         let _ = &mut world;

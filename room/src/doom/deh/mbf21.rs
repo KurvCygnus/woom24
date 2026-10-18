@@ -337,12 +337,16 @@ pub const TI_ARGSSHIFT: u16 = 2;
 /// One row's mbf21 arg metadata -- the `argcount` / `default_args` /
 /// `ti_flags` / `cptr` columns of dsda's `deh_bexptr` (`d_deh.c:1402-1409`).
 /// The action POINTER carries the C3-landed bodies: the landed rows
-/// are 5-17 (`p_enemy/mbf21.rs` -- the batch-1 tracer/heal/alert
-/// five, the batch-2 jump six, the batch-3 flag mutators
-/// `A_AddFlags` / `A_RemoveFlags`); rows 0-4 (the spawn/attack batch)
-/// and the rest stay `None` until their C3 dispatch, and a
-/// `[CODEPTR]` naming one defers the pointer write through the
-/// pending-row mechanism.
+/// are 0-1 and 5-17 (`p_enemy/mbf21.rs` -- the batch-4 spawn pair
+/// `A_SpawnObject` / `A_MonsterProjectile`, the batch-1 tracer/heal/
+/// alert five, the batch-2 jump six, the batch-3 flag mutators
+/// `A_AddFlags` / `A_RemoveFlags`); rows 2-4 (the attack triple) and
+/// the rest stay `None` -- the attack pair pending the `pr_mbf21`
+/// RNG-class decision, `A_RadiusDamage` pending the 5-param radius
+/// attack + the vanilla flags2-defaults ruling (the `p_enemy/mbf21.rs`
+/// module doc carries the full blocker evidence) -- and a `[CODEPTR]`
+/// naming a `None` row defers the pointer write through the pending-row
+/// mechanism.
 pub struct BexptrArgs
 {
     /// The BEX mnemonic as dsda's table spells it (`d_deh.c:1515-1542`).
@@ -395,8 +399,8 @@ const fn bexptr(
 /// computes them.
 pub const MBF21_BEXPTRS: &[BexptrArgs] =
 &[
-    bexptr("A_SpawnObject", 8, [0; 8], TI_ARGS1, None),
-    bexptr("A_MonsterProjectile", 5, [0; 8], TI_ARGS1, None),
+    bexptr("A_SpawnObject", 8, [0; 8], TI_ARGS1, Some(crate::doom::p_enemy::mbf21::action_spawn_object)),
+    bexptr("A_MonsterProjectile", 5, [0; 8], TI_ARGS1, Some(crate::doom::p_enemy::mbf21::action_monster_projectile)),
     bexptr("A_MonsterBulletAttack", 5, [0, 0, 1, 3, 5, 0, 0, 0], 0, None),
     bexptr("A_MonsterMeleeAttack", 4, [3, 8, 0, 0, 0, 0, 0, 0], 0, None),
     bexptr("A_RadiusDamage", 2, [0; 8], 0, None),
