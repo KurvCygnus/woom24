@@ -194,8 +194,17 @@ const MOBJ_EXT_DEFAULT: MobjMbf21 = MobjMbf21
 //* `override_masks_match_their_mnemonic_rows`.
 const MF2_SHORTMRANGE: u64 = 1 << 1;
 const MF2_DMGIGNORED: u64 = 1 << 2;
-const MF2_NORADIUSDMG: u64 = 1 << 3;
+/// The radius-attack immunity mask (`spec.md:114` NORADIUSDMG, row 3):
+/// pub for the `A_RadiusDamage` pit (`p_enemy/mbf21.rs`), the only
+/// engine consumer outside this table.
+pub const MF2_NORADIUSDMG: u64 = 1 << 3;
 const MF2_HIGHERMPROB: u64 = 1 << 5;
+/// `spec.md:118` FORCERADIUSDMG, row 4: the spot-side override that
+/// pierces the target-side immunity (`p_map.c:2860`).
+pub const MF2_FORCERADIUSDMG: u64 = 1 << 4;
+/// `spec.md:120` BOSS, row 9: the heretic-lineage splash immunity
+/// (`p_map.c:2860`).
+pub const MF2_BOSS: u64 = 1 << 9;
 const MF2_RANGEHALF: u64 = 1 << 6;
 const MF2_NOTHRESHOLD: u64 = 1 << 7;
 const MF2_LONGMELEE: u64 = 1 << 8;
@@ -440,17 +449,14 @@ pub const TI_ARGSSHIFT: u16 = 2;
 
 /// One row's mbf21 arg metadata -- the `argcount` / `default_args` /
 /// `ti_flags` / `cptr` columns of dsda's `deh_bexptr` (`d_deh.c:1402-1409`).
-/// The action POINTER carries the C3-landed bodies: the landed rows
-/// are 0-1 and 5-17 (`p_enemy/mbf21.rs` -- the batch-4 spawn pair
-/// `A_SpawnObject` / `A_MonsterProjectile`, the batch-1 tracer/heal/
-/// alert five, the batch-2 jump six, the batch-3 flag mutators
-/// `A_AddFlags` / `A_RemoveFlags`); rows 2-4 (the attack triple) and
-/// the rest stay `None` -- the attack pair pending the `pr_mbf21`
-/// RNG-class decision, `A_RadiusDamage` pending the 5-param radius
-/// attack alone (its flags2-defaults blocker is gone: the defaults
-/// carry dsda's per-type init end state) -- and a `[CODEPTR]`
-/// naming a `None` row defers the pointer write through the pending-row
-/// mechanism.
+/// The action POINTER carries the C3-landed bodies: rows 0-17, the
+/// whole ACTOR half of the table (`p_enemy/mbf21.rs` -- the batch-4
+/// spawn/attack five, the batch-1 tracer/heal/alert five, the batch-2
+/// jump six, the batch-3 flag mutators `A_AddFlags` /
+/// `A_RemoveFlags`). Rows 18-27 (the weapon half) stay `None` until
+/// their C4 dispatch, and a `[CODEPTR]` naming a `None` row defers the
+/// pointer write through the pending-row mechanism -- the only
+/// remaining path that populates it.
 pub struct BexptrArgs
 {
     /// The BEX mnemonic as dsda's table spells it (`d_deh.c:1515-1542`).
@@ -505,9 +511,9 @@ pub const MBF21_BEXPTRS: &[BexptrArgs] =
 &[
     bexptr("A_SpawnObject", 8, [0; 8], TI_ARGS1, Some(crate::doom::p_enemy::mbf21::action_spawn_object)),
     bexptr("A_MonsterProjectile", 5, [0; 8], TI_ARGS1, Some(crate::doom::p_enemy::mbf21::action_monster_projectile)),
-    bexptr("A_MonsterBulletAttack", 5, [0, 0, 1, 3, 5, 0, 0, 0], 0, None),
-    bexptr("A_MonsterMeleeAttack", 4, [3, 8, 0, 0, 0, 0, 0, 0], 0, None),
-    bexptr("A_RadiusDamage", 2, [0; 8], 0, None),
+    bexptr("A_MonsterBulletAttack", 5, [0, 0, 1, 3, 5, 0, 0, 0], 0, Some(crate::doom::p_enemy::mbf21::action_monster_bullet_attack)),
+    bexptr("A_MonsterMeleeAttack", 4, [3, 8, 0, 0, 0, 0, 0, 0], 0, Some(crate::doom::p_enemy::mbf21::action_monster_melee_attack)),
+    bexptr("A_RadiusDamage", 2, [0; 8], 0, Some(crate::doom::p_enemy::mbf21::action_radius_damage)),
     bexptr("A_NoiseAlert", 0, [0; 8], 0, Some(crate::doom::p_enemy::mbf21::action_noise_alert)),
     bexptr("A_HealChase", 2, [0; 8], 0, Some(crate::doom::p_enemy::mbf21::action_heal_chase)),
     bexptr("A_SeekTracer", 2, [0; 8], 0, Some(crate::doom::p_enemy::mbf21::action_seek_tracer)),

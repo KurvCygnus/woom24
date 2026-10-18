@@ -2160,16 +2160,15 @@ Duration = 3
     {
         let _rig = with_ext_tables();
 
-        // An mbf21-shaped patch pair: the pointer names A_RadiusDamage
-        // (an UNLANDED mbf21 row -- the attack/radius triple stays
-        // `None` past the T3d landing, pending the RNG-class /
-        // radius-attack decisions) and the Frame sets only Args2. The
-        // row's argcount 2 drives the pass exactly as the resolved
-        // pointer will (d_deh.c:1519, :3440-3443).
-        let doc = parse("[CODEPTR]\nFRAME 6 = A_RadiusDamage\n\nFrame 6\nArgs2 = 5\n");
+        // An mbf21-shaped patch pair: the pointer names A_WeaponSound
+        // (an UNLANDED mbf21 row -- the weapon half of the table, rows
+        // 18-27, stays `None` until C4) and the Frame sets only Args2.
+        // The row's argcount 2 drives the pass exactly as the resolved
+        // pointer will (d_deh.c:1536, :3440-3443).
+        let doc = parse("[CODEPTR]\nFRAME 6 = A_WeaponSound\n\nFrame 6\nArgs2 = 5\n");
 
         apply(&doc);
-        assert_eq!(unsafe { PENDING_BEXPTR[6] }, Some(4), "A_RadiusDamage is row 4");
+        assert_eq!(unsafe { PENDING_BEXPTR[6] }, Some(21), "A_WeaponSound is row 21");
 
         post_process_deh();
 
@@ -2178,7 +2177,7 @@ Duration = 3
         assert_eq!(ext.args[1], 5, "the patch-set arg survives");
         for slot in 2..8
         {
-            // The row's argcount is 2 (A_RadiusDamage, d_deh.c:1519), so
+            // The row's argcount is 2 (A_WeaponSound, d_deh.c:1536), so
             // these slots are all PAST argcount: each stays zero because
             // the patch never set it (a set one would be the mandated
             // excess-args abort).
@@ -2255,19 +2254,19 @@ Duration = 3
         let _rig = with_ext_tables();
 
         // dsda's pass matches by FINAL action only (d_deh.c:3422-3431):
-        // an unlanded mbf21 row (`A_RadiusDamage`, still `None` past
-        // T3d) then `A_NULL` must leave the null row (argcount 0) in
+        // an unlanded mbf21 row (`A_WeaponSound`, still `None` until
+        // C4) then `A_NULL` must leave the null row (argcount 0) in
         // force, so with Args1 set the mandated excess-args abort still
         // fires; a stale pending row (argcount 2) would suppress it and
         // mis-fill defaults.
-        let doc = parse("[CODEPTR]\nFRAME 6 = A_RadiusDamage\nFRAME 6 = A_NULL\n\nFrame 6\nArgs1 = 7\n");
+        let doc = parse("[CODEPTR]\nFRAME 6 = A_WeaponSound\nFRAME 6 = A_NULL\n\nFrame 6\nArgs1 = 7\n");
 
         apply(&doc);
         assert!(unsafe { states[6].action }.is_none());
         assert_eq!(unsafe { PENDING_BEXPTR[6] }, None, "A_NULL drops the pending row");
 
         // Same for a re-point onto a resolvable vanilla pointer.
-        let doc = parse("[CODEPTR]\nFRAME 6 = A_RadiusDamage\nFRAME 6 = A_Look\n");
+        let doc = parse("[CODEPTR]\nFRAME 6 = A_WeaponSound\nFRAME 6 = A_Look\n");
 
         apply(&doc);
         assert_eq!(unsafe { PENDING_BEXPTR[6] }, None);

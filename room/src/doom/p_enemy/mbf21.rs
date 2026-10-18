@@ -15,33 +15,35 @@
 //! `FixedToAngle` / `AngleToSlope` / `DegToSlope`
 //! `tables.h:113-140`).
 //!
-//! ## Batch 4 remainder (rows 2-4) -- pending, gated on the attack
-//! bodies' task
+//! ## Batch 4 complete: the attack triple (rows 2-4)
 //!
 //! `A_MonsterBulletAttack` / `A_MonsterMeleeAttack` draw their damage
 //! and spread through dsda's dedicated `pr_mbf21` class
 //! (`p_enemy.c:3345-3347`, `:3383`; the `P_RandomHitscanAngle` /
 //! `P_RandomHitscanSlope` helpers draw twice more through the same
-//! class, `m_random.c:170-200`). The RNG question is now settled:
-//! dsda's frozen tail landed additively (F3-C C3-T3d-A) --
-//! `m_random/boom.rs` carries `PrClass::Mbf21` (ordinal 63, after
-//! `pr_heretic` 62, before `pr_hexen` 64, `dsda m_random.h:126-129`)
-//! with the M4-T2-shape prefix-stability proof, and the helpers are up
-//! in `m_random/random.rs`. The two attack rows stay `None` only until
-//! the bodies themselves land (the next C3 task) -- they own the draw
-//! sites, so the rows move with them.
-//! `A_RadiusDamage` additionally needs dsda's 5-parameter
+//! class, `m_random.c:170-200`). dsda's frozen tail landed additively
+//! (F3-C C3-T3d-A) -- `m_random/boom.rs` carries `PrClass::Mbf21`
+//! (ordinal 63, after `pr_heretic` 62, before `pr_hexen` 64,
+//! `dsda m_random.h:126-129`) with the M4-T2-shape prefix-stability
+//! proof, and the formula-exact helpers live in `m_random/random.rs`;
+//! the bodies below are their only engine consumers, at dsda's exact
+//! draw sites.
+//!
+//! `A_RadiusDamage` needed dsda's 5-parameter
 //! `P_RadiusAttack(spot, source, damage, distance, flags)`
 //! (`p_map.c:2942`, with `P_SplashDamage` `:2805-2817`,
 //! `P_SplashImmune` `:2798-2803` and the `MF2_NORADIUSDMG` /
-//! `MF2_BOSS` / `MF2_FORCERADIUSDMG` immunity arm `:2856-2862`),
-//! whose vanilla-type flags2 defaults dsda seeds at boot
+//! `MF2_BOSS` / `MF2_FORCERADIUSDMG` immunity arm `:2856-2862`), whose
+//! vanilla-type flags2 defaults dsda seeds at boot
 //! (`dsda/global.c:291-300`: Cybie/Spidey carry `MF2_NORADIUSDMG`).
-//! That substrate blocker is gone (C3-T3d-B): the `deh/mbf21.rs`
-//! defaults now carry the per-type init end state, so a verbatim
-//! flags2 immunity arm reads dsda's true defaults through the spawn
-//! seed. The row stays `None` in `MBF21_BEXPTRS` only until the
-//! radius-attack port itself lands.
+//! That substrate landed (C3-T3d-B): the `deh/mbf21.rs` defaults carry
+//! the per-type init end state, so the verbatim flags2 immunity arm
+//! reads dsda's true defaults through the spawn seed. The freeze-zone
+//! `p_map/radius.rs` is untouched -- the doom-format core of dsda's
+//! radius attack is ported BELOW ([`radius_attack_mbf21`] and its pit),
+//! reusing the leaf primitives (`P_BlockThingsIterator`,
+//! `P_CheckSight`, `P_DamageMobj`) and module-local bomb statics (the
+//! [`HEAL_RADIUS`] precedent).
 //!
 //! ## Tier-blind resolution, runtime-gated bodies
 //!
@@ -67,15 +69,22 @@
 //! `p_mobj/movement.rs` probe precedent). The post-parse pass has
 //! already applied defaults and translations by the time a body runs.
 //!
-//! ## No RNG (batches 1-3; batch 4's landed half)
+//! ## RNG: batch 4's attack pair owns `pr_mbf21`
 //!
-//! None of the thirteen landed bodies draws a random source through a
-//! NEW `pr_*` class: batches 1-3 draw nothing, and the batch-4 spawn
-//! pair reaches the RNG only through shared primitives (`P_SpawnMobj`'s
+//! Batches 1-3 and the batch-4 spawn pair draw no NEW class: whatever
+//! randomness they reach comes through shared primitives (`P_SpawnMobj`'s
 //! `pr_lastlook`, `P_SpawnMissile`'s shadow pair and tic jitter,
 //! `A_FaceTarget`'s shadow pair) -- the exact classes the reference's
-//! own shared paths use (`spec.md:221-269`; the batch-4 attack pair is
-//! the RNG exception, held pending above).
+//! own shared paths use (`spec.md:221-269`). The attack pair is the
+//! exception and the OWNER: `A_MonsterBulletAttack` draws
+//! `P_Random(pr_mbf21)` once per bullet for damage, then the spread
+//! pair through `P_RandomHitscanAngle` / `P_RandomHitscanSlope`
+//! (`p_enemy.c:3345-3347`; 1 + 2 + 2 draws per bullet -- the slope
+//! helper re-calls the angle helper, `m_random.c:189-191`);
+//! `A_MonsterMeleeAttack` draws `P_Random(pr_mbf21)` once for damage
+//! (`:3383`). All route `PrClass::Mbf21` through the landed
+//! `m_random` helpers at dsda's exact call sites; nothing else in the
+//! tree draws that class.
 use std::ffi::c_void;
 
 use std::os::raw::c_int;
@@ -86,7 +95,7 @@ use crate::doom::c_ffi::MAPBLOCKSHIFT;
 
 use crate::doom::compat::queries::{mbf21_codepointers, mbf_friends, vile_ghost_fix};
 
-use crate::doom::deh::mbf21::STATE_EXT;
+use crate::doom::deh::mbf21::{MOBJ_EXT, STATE_EXT, MF2_BOSS, MF2_FORCERADIUSDMG, MF2_NORADIUSDMG};
 
 use crate::doom::g_game::deathmatch;
 
@@ -97,7 +106,11 @@ use crate::doom::info::{
 
 use crate::doom::m_fixed::{fixed_t, FixedMul, FRACBITS, FRACUNIT};
 
-use crate::doom::p_map::P_CheckPosition;
+use crate::doom::m_random::{P_Random_class, P_RandomHitscanAngle, P_RandomHitscanSlope, PrClass};
+
+use crate::doom::p_inter::P_DamageMobj;
+
+use crate::doom::p_map::{P_AimLineAttack, P_CheckPosition, P_LineAttack};
 
 use crate::doom::p_maputl::{
     P_AproxDistance, P_BlockThingsIterator, P_SetThingPosition, P_UnsetThingPosition,
@@ -1288,6 +1301,383 @@ pub unsafe extern "C" fn action_monster_projectile(actor: *mut mobj_t)
     (*mo).tracer = (*actor).target;
 }
 
+//* --- Batch 4, rows 2-4: the attack triple ----------------------------------
+//* `A_MonsterBulletAttack` / `A_MonsterMeleeAttack` / `A_RadiusDamage`
+//* (dsda `p_enemy.c:3326-3403`, spec.md:271-320), plus the two leaf
+//* helpers the reference reaches that this tree lacks: `P_CheckRange`
+//* (`p_enemy.c:150-172`), and the doom-format core of dsda's
+//* 5-parameter radius attack (`p_map.c:2798-2977`) ported
+//* module-locally -- the freeze-zone `p_map/radius.rs` stays untouched.
+/// `MISSILERANGE` (dsda `p_map.h:42`): the fixed hitscan reach both
+/// attack bodies pass.
+const MISSILERANGE: fixed_t = 32 * 64 * FRACUNIT;
+
+/// `MAXRADIUS` (dsda `p_local.h:38` / doom `p_local.h`): the largest
+/// thing radius, the block-sweep expansion of the radius attack
+/// (`p_map.c:2948`). `p_map/consts.rs` keeps its copy `pub(super)`, so
+/// the module-local port carries its own (the `MISSILERANGE`
+/// precedent).
+const MAXRADIUS: c_int = 32 * FRACUNIT;
+
+/// `MELEERANGE` (dsda `p_map.h:41`): the melee default behind the
+/// zero range arg (the same value the `MOBJ_EXT` meleerange column
+/// seeds, `deh/mbf21.rs`).
+const MELEERANGE: fixed_t = 64 * FRACUNIT;
+
+/// `BF_DAMAGESOURCE` (dsda `p_map.h:55`): the only radius-attack flag
+/// bit the reference's `A_RadiusDamage` passes (`p_enemy.c:3401`).
+/// The doom-format pit consumes NO flag bits (the flag word is read
+/// only in the hexen source-exemption and zdoom thrust arms, both
+/// structurally dead here), so the port carries the constant at the
+/// call and stores nothing.
+const BF_DAMAGESOURCE: c_int = 0x01;
+
+/// The explosion state of the in-flight mbf21 radius attack (dsda's
+/// `static bomb_t bomb`, `p_map.c:2792` + `:2878-2884`): module-local
+/// so the freeze-zone `bombspot` / `bombsource` / `bombdamage` words
+/// keep serving the vanilla pit alone (the [`HEAL_RADIUS`] precedent
+/// for parameterized module-local state).
+static mut BOMB_SPOT: *mut mobj_t = std::ptr::null_mut();
+
+/// The creature credited with the kill (may be null -- `A_RadiusDamage`
+/// passes `actor->target`, `p_enemy.c:3401`).
+static mut BOMB_SOURCE: *mut mobj_t = std::ptr::null_mut();
+
+/// `bomb.damage`: the authored max damage (independent of the sweep
+/// radius).
+static mut BOMB_DAMAGE: c_int = 0;
+
+/// `bomb.distance`: the authored blast radius in map units -- the
+/// block-sweep extent (`:2880`) and the range cutoff (`:2902`), both
+/// decoupled from the damage for the first time in mbf21.
+static mut BOMB_DISTANCE: c_int = 0;
+
+/// `P_SplashImmune` (dsda `p_map.c:2798-2803`): same non-default
+/// splash group between the victim and the bomb spot -- the mbf21
+/// deh-authored group columns (`MOBJ_EXT.splash_group`, engine slot
+/// `SG_DEFAULT` = 0 when untouched).
+///
+/// # Safety
+///
+/// Both arguments must be live `mobj_t`s.
+unsafe fn splash_immune(target: *mut mobj_t, spot: *mut mobj_t) -> bool
+{
+    let target_group = MOBJ_EXT[(*target).mobjtype as usize].splash_group;
+    let spot_group = MOBJ_EXT[(*spot).mobjtype as usize].splash_group;
+
+    target_group != 0 && target_group == spot_group
+}
+
+/// `P_SplashDamage` (dsda `p_map.c:2805-2817`, the "[XA] independent
+/// damage/distance calculation", Eternity's formula): the vanilla
+/// linear falloff exactly when damage equals distance (every
+/// vanilla-shaped explosion, where the two args were one), else the
+/// proportional form with the +1 floor-lift. Callers only reach the
+/// proportional arm with `dist < bomb.distance` (the range cutoff,
+/// `:2902`), so the divisor is never zero there -- the reference's
+/// division is total on every reachable input.
+///
+/// # Safety
+///
+/// [`BOMB_DAMAGE`] / [`BOMB_DISTANCE`] must be set by
+/// [`radius_attack_mbf21`].
+unsafe fn splash_damage(dist: c_int) -> c_int
+{
+    if BOMB_DAMAGE == BOMB_DISTANCE
+    {
+        BOMB_DAMAGE - dist
+    }
+    else
+    {
+        (BOMB_DAMAGE * (BOMB_DISTANCE - dist) / BOMB_DISTANCE) + 1
+    }
+}
+
+/// The mbf21 radius-attack victim probe (dsda `PIT_RadiusAttack`,
+/// `p_map.c:2819-2905`), doom-format core: the heretic/hexen/zdoom
+/// arms (the raven source exemption, the 2*distance z gate, the
+/// splash-thrust) are dead in this tree -- no Raven tier, no zdoom map
+/// format (the batch-1 dead-arm posture). The mbf21 arms port
+/// verbatim: the `MF_BOUNCES` join on the shootable test (`:2829`),
+/// the splash-group immunity, the flags2 immunity arm with its
+/// bouncer-cyborg special case (`:2849-2861`), the independent
+/// distance cutoff, and the two-form splash damage.
+///
+/// # Safety
+///
+/// `thing` must be a live `mobj_t`; the [`BOMB_SPOT`] family of
+/// statics must be set by [`radius_attack_mbf21`]; the blockmap
+/// globals must be initialised.
+unsafe extern "C" fn pit_mbf21_radius_attack(thing: *mut c_void) -> c_uint
+{
+    let thing = thing as *mut mobj_t;
+
+    // killough 8/20/98 (`:2826-2829`): bouncers take splash damage
+    // even though they are not shootable.
+    if ((*thing).flags & (MF_SHOOTABLE | MF_BOUNCES)) == 0 { return 1; }
+
+    if splash_immune(thing, BOMB_SPOT) { return 1; }
+
+    // The immunity arm (`:2849-2861`). A BOUNCING bomb spot swaps the
+    // whole ladder for the cyborg-vs-cyborg rule (killough 8/10/98:
+    // grenades hurt everyone unless fired BY a cyborg); otherwise the
+    // mbf21 flags2 gate -- a NORADIUSDMG or BOSS victim is immune
+    // unless the SPOT carries FORCERADIUSDMG.
+    // ! The reference derefs `bomb.source->type` unchecked in the
+    // bouncer arm (`:2853`) -- `A_RadiusDamage` passes `actor->target`
+    // as the source, and a target-less actor makes that null there
+    // (C UB). The port reads the null as "not both cyborgs": the
+    // immunity does not apply, every non-null source behaves
+    // bit-exactly.
+    let immune =
+        if (*BOMB_SPOT).flags & MF_BOUNCES != 0
+        {
+            !BOMB_SOURCE.is_null() &&
+                (*thing).mobjtype == crate::doom::info::MT_CYBORG &&
+                (*BOMB_SOURCE).mobjtype == crate::doom::info::MT_CYBORG
+        }
+        else
+        {
+            ((*thing).flags2 & (MF2_NORADIUSDMG | MF2_BOSS)) != 0 &&
+                ((*BOMB_SPOT).flags2 & MF2_FORCERADIUSDMG) == 0
+        };
+
+    if immune { return 1; }
+
+    // Chebyshev xy distance, minus the victim radius, in map units
+    // (`:2869-2882` -- the zdoom 3D arm is dead here).
+    let dx = ((*thing).x - (*BOMB_SPOT).x).wrapping_abs();
+    let dy = ((*thing).y - (*BOMB_SPOT).y).wrapping_abs();
+    let mut dist = if dx > dy { dx } else { dy };
+    dist -= (*thing).radius;
+    if dist < 0 { dist = 0; }
+    dist >>= FRACBITS;
+
+    if dist >= BOMB_DISTANCE { return 1; }
+
+    if P_CheckSight(thing, BOMB_SPOT) != 0
+    {
+        // must be in direct path (`:2908`)
+        let damage = splash_damage(dist);
+
+        P_DamageMobj(thing, BOMB_SPOT, BOMB_SOURCE, damage);
+    }
+
+    1
+}
+
+/// dsda's 5-parameter `P_RadiusAttack` (`p_map.c:2942-2976`), doom-
+/// format core: the sweep extent comes from `distance` (decoupled from
+/// the damage for the first time in mbf21), the per-victim ladder is
+/// [`pit_mbf21_radius_attack`]. The `flags` parameter is consumed by no
+/// doom-format arm (see [`BF_DAMAGESOURCE`]); `P_GetSafeBlockX/Y`
+/// (`p_maputl.c:1136-1148`) reduce to the plain shift -- their
+/// `comperr(comperr_blockmap)` wrap arm has no engine surface here.
+/// The zdoom destructible sweep after the loop is dead (no zdoom map
+/// format).
+///
+/// # Safety
+///
+/// `spot` must be a live `mobj_t` (`source` may be null); the blockmap
+/// globals must be initialised; single-threaded sim only (the
+/// [`BOMB_SPOT`] static family).
+unsafe fn radius_attack_mbf21(spot: *mut mobj_t, source: *mut mobj_t, damage: c_int, distance: c_int)
+{
+    // dsda's `dist = (distance+MAXRADIUS)<<FRACBITS` (`:2948`): the
+    // DISTANCE arg drives the sweep extent where the vanilla 3-param
+    // attack used the damage.
+    let dist = (distance + MAXRADIUS) << FRACBITS;
+    let yh = ((*spot).y + dist - bmaporgy) >> MAPBLOCKSHIFT;
+    let yl = ((*spot).y - dist - bmaporgy) >> MAPBLOCKSHIFT;
+    let xh = ((*spot).x + dist - bmaporgx) >> MAPBLOCKSHIFT;
+    let xl = ((*spot).x - dist - bmaporgx) >> MAPBLOCKSHIFT;
+
+    BOMB_SPOT = spot;
+    // The heretic pod arm (`:2887-2892`) is dead: no Raven tier.
+    BOMB_SOURCE = source;
+    BOMB_DAMAGE = damage;
+    BOMB_DISTANCE = distance;
+
+    for y in yl..=yh
+    {
+        for x in xl..=xh
+        {
+            if P_BlockThingsIterator(
+                x,
+                y,
+                Some(
+                core::mem::transmute::<
+                unsafe extern "C" fn(*mut c_void) -> c_uint,
+                unsafe extern "C" fn(*mut CffiMobj) -> c_uint,
+                >(pit_mbf21_radius_attack)
+                )
+                ) == 0
+            {
+                return;
+            }
+        }
+    }
+}
+
+/// `P_CheckRange` (dsda `p_enemy.c:150-172`, MBF's melee gate): the
+/// caller's target exists, is not a same-team friend (the killough
+/// 7/18/98 friendly-monster rule), is within `range` by the approximate
+/// xy distance, and is visible. The `raven` disjunct (`:166-171`) is
+/// dead here -- no Raven tier, so the z-overlap check never runs (the
+/// batch-1 dead-arm posture), exactly like the reference at
+/// `raven == false`.
+///
+/// # Safety
+///
+/// `actor` must be a live `mobj_t` with a valid (or null) `target`;
+/// both things' `subsector`s must be valid for the sight call.
+unsafe fn check_range(actor: *mut mobj_t, range: fixed_t) -> bool
+{
+    let pl = (*actor).target;
+
+    if pl.is_null() { return false; }
+
+    if ((*actor).flags & (*pl).flags) & MF_FRIEND != 0 { return false; }
+
+    if P_AproxDistance((*pl).x - (*actor).x, (*pl).y - (*actor).y) >= range { return false; }
+
+    P_CheckSight(actor, pl) != 0
+}
+
+/// `A_MonsterBulletAttack` (dsda `p_enemy.c:3326-3353`), the
+/// parameterized monster bullet attack: faces the target, plays the
+/// actor's attack sound, aims once down the view line, then fires
+/// `args[2]` hitscans, each with its own damage roll and spread pair.
+/// Args: `args[0]`/`args[1]` = h/v spread (fixed degrees),
+/// `args[2]` = bullet count (default 1), `args[3]`/`args[4]` = the
+/// damage NdM ladder (defaults 3d5, `d_deh.c:1517` -- Doom's own
+/// monster damage, spec.md:296-298).
+///
+/// # Safety
+///
+/// `actor` must be non-null with a valid (or null) `target`, `info`
+/// and `state`; the map data must be initialised (the hitscan runs the
+/// full traversal).
+#[doc(alias = "A_MonsterBulletAttack")]
+#[export_name = "A_MonsterBulletAttack"]
+pub unsafe extern "C" fn action_monster_bullet_attack(actor: *mut mobj_t)
+{
+    if !mbf21_codepointers() || actor.is_null() || (*actor).target.is_null() { return; }
+
+    let args = state_args(actor);
+    let hspread    = args[0] as c_int;
+    let vspread    = args[1] as c_int;
+    let numbullets = args[2] as c_int;
+    let damagebase = args[3] as c_int;
+    let damagemod  = args[4] as c_int;
+
+    super::attacks::action_face_target(actor);
+    // The reference's S_StartMobjSound wrapper lands on our single
+    // sound entry; a `Sfx::None` id (0) drops before any origin deref
+    // (the heal-test precedent).
+    S_StartSound(actor as *mut c_void, (*((*actor).info as *mut MobjInfo)).attacksound as c_int);
+
+    let aimslope = P_AimLineAttack(actor as *mut CffiMobj, (*actor).angle, MISSILERANGE);
+
+    // ! The reference's `% damagemod` is a division by zero for a
+    // patch-authored 0 (`p_enemy.c:3345` -- SIGFPE there, no defined
+    // behavior to preserve). The port refuses the attack after the
+    // reference's observable prefix (face, sound, aim) and documents:
+    // every in-range modulus behaves bit-exactly.
+    if damagemod == 0 { return; }
+
+    for _ in 0..numbullets
+    {
+        // The per-bullet draw ladder, dsda's exact order and classes
+        // (`:3345-3347`): one `P_Random(pr_mbf21)` for the damage roll,
+        // then TWO draws through `P_RandomHitscanAngle` and TWO more
+        // through `P_RandomHitscanSlope` (which re-calls the angle
+        // helper, `m_random.c:189-191`) -- five `PrClass::Mbf21` draws
+        // per bullet.
+        let damage = (P_Random_class(PrClass::Mbf21) % damagemod + 1) * damagebase;
+        // `(int)actor->angle + int` in the reference (`:3346`): gcc's
+        // wrapping int add, converted back to `angle_t` at the
+        // `P_LineAttack` call -- the same bits through the i32
+        // round trip.
+        let angle = ((*actor).angle as c_int)
+            .wrapping_add(P_RandomHitscanAngle(PrClass::Mbf21, hspread)) as u32;
+        let slope = aimslope + P_RandomHitscanSlope(PrClass::Mbf21, vspread);
+
+        P_LineAttack(actor as *mut CffiMobj, angle, MISSILERANGE, slope, damage);
+    }
+}
+
+/// `A_MonsterMeleeAttack` (dsda `p_enemy.c:3363-3389`), the
+/// parameterized monster melee: the NdM damage ladder (defaults 3d8,
+/// `d_deh.c:1518`), a hit sound, and the MBF-style melee gate with the
+/// target-radius range adjustment. Args: `args[0]`/`args[1]` =
+/// damage base/modulus (defaults 3/8), `args[2]` = hit sound,
+/// `args[3]` = range (fixed; 0 = the actor's `meleerange` property --
+/// the mbf21 deh-authored column, `MOBJ_EXT.meleerange`).
+///
+/// # Safety
+///
+/// `actor` must be non-null with a valid (or null) `target`, `info`,
+/// `state` and `mobjtype`; the target's `info` must be valid when
+/// non-null.
+#[doc(alias = "A_MonsterMeleeAttack")]
+#[export_name = "A_MonsterMeleeAttack"]
+pub unsafe extern "C" fn action_monster_melee_attack(actor: *mut mobj_t)
+{
+    if !mbf21_codepointers() || actor.is_null() || (*actor).target.is_null() { return; }
+
+    let args = state_args(actor);
+    let damagebase = args[0] as c_int;
+    let damagemod  = args[1] as c_int;
+    let hitsound   = args[2] as c_int;
+    let mut range  = args[3] as c_int;
+
+    // The zero range arg means the actor's meleerange property
+    // (`:3374-3376`) -- the mbf21 deh column, what dsda's
+    // `actor->info->meleerange` reads.
+    if range == 0 { range = MOBJ_EXT[(*actor).mobjtype as usize].meleerange; }
+
+    // The target-radius adjustment (`:3378`).
+    range += (*((*(*actor).target).info as *mut MobjInfo)).radius - 20 * FRACUNIT;
+
+    super::attacks::action_face_target(actor);
+
+    if !check_range(actor, range as fixed_t) { return; }
+
+    S_StartSound(actor as *mut c_void, hitsound);
+
+    // ! Same `% damagemod == 0` refusal as the bullet twin
+    // (`p_enemy.c:3383`): the reference SIGFPEs; the port stops after
+    // the observable prefix (face, range gate, sound).
+    if damagemod == 0 { return; }
+
+    let damage = (P_Random_class(PrClass::Mbf21) % damagemod + 1) * damagebase;
+
+    P_DamageMobj((*actor).target, actor, actor, damage);
+}
+
+/// `A_RadiusDamage` (dsda `p_enemy.c:3397-3403`), the parameterized
+/// A_Explode: hands the actor and its target to the mbf21 radius
+/// attack with `args[0]` damage, `args[1]` radius (map units) and the
+/// `BF_DAMAGESOURCE` flag (whose bits no doom-format arm reads -- see
+/// [`BF_DAMAGESOURCE`]). The reference's `!actor->state` guard carries
+/// over verbatim.
+///
+/// # Safety
+///
+/// `actor` must be non-null with a valid `state` (the target may be
+/// null); the blockmap globals must be initialised.
+#[doc(alias = "A_RadiusDamage")]
+#[export_name = "A_RadiusDamage"]
+pub unsafe extern "C" fn action_radius_damage(actor: *mut mobj_t)
+{
+    if !mbf21_codepointers() || actor.is_null() || (*actor).state.is_null() { return; }
+
+    let args = state_args(actor);
+
+    radius_attack_mbf21(actor, (*actor).target, args[0] as c_int, args[1] as c_int);
+}
+
 // ---------------------------------------------------------------------------
 // Tests
 // ---------------------------------------------------------------------------
@@ -1310,8 +1700,8 @@ mod tests
 
     use crate::doom::info::
     {
-        MF_COUNTKILL, MF_NOCLIP, MT_BFG, MT_SPIDER, MT_TROOP, S_POSS_RAISE1, S_VILE_HEAL1,
-        S_VILE_HEAL2, NUMMOBJTYPES,
+        MF_COUNTKILL, MF_NOCLIP, MT_BFG, MT_CYBORG, MT_POSSESSED, MT_SPIDER, MT_TROOP,
+        S_POSS_RAISE1, S_VILE_HEAL1, S_VILE_HEAL2, NUMMOBJTYPES,
     };
 
     use crate::doom::p_setup::{
@@ -3490,21 +3880,22 @@ FRAME 7 = A_RemoveFlags\n";
         let _ = &mut world;
     }
 
-    /// The attack pair's DEFAULTS, pinned at the post-pass exactly as
-    /// dsda fills them (d_deh.c:3440-3443 against the d_deh.c:1517-1518
-    /// rows) while the rows stay pending: a bullet patch that sets only
-    /// the spreads carries {0,0,1,3,5} into STATE_EXT (the vanilla
-    /// monster 3d5 damage ladder), a bare melee frame takes the full
-    /// {3,8} damage pair. Rows 2-3 remain `None` (the RNG-class
-    /// decision pending) -- the pending mechanism stays alive.
+    /// The attack pair's DEFAULTS, pinned from the post-pass INTO the
+    /// behavior (d_deh.c:3440-3443 against the d_deh.c:1517-1518 rows):
+    /// a bullet patch that sets only the spreads carries {0,0,1,3,5}
+    /// into STATE_EXT (the vanilla monster 3d5 damage ladder), a bare
+    /// melee frame takes the full {3,8} pair -- and the default bullet
+    /// count of ONE is observable in the body's draw count. Rows 2-3
+    /// resolve tier-blind at apply time now (the last actor rows).
     #[test]
-    fn attack_row_defaults_flow_through_the_pass_while_pending()
+    fn attack_row_defaults_flow_through_the_pass_into_behavior()
     {
+        boot_spawn_engine_once();
+
         let mut world = World::install();
 
         // Model fresh frames: the process-global states may carry a
-        // sibling test's leftover action, and the pending path never
-        // touches the action slot (it defers the write).
+        // sibling test's leftover action.
         unsafe
         {
             std::ptr::addr_of_mut!(states[6].action).write(None);
@@ -3521,29 +3912,37 @@ Frame 7\n\
 [CODEPTR]\n\
 FRAME 6 = A_MonsterBulletAttack\n\
 FRAME 7 = A_MonsterMeleeAttack\n";
-        let doc = crate::doom::deh::parse_document("defaults-pending", patch.as_bytes());
+        let doc = crate::doom::deh::parse_document("defaults-landed", patch.as_bytes());
 
         assert!(
             doc.mutations.iter().all(|m| !matches!(m, crate::doom::deh::DehMutation::Unknown(_))),
             "the mbf21 patch fell into the raw capture"
         );
         crate::doom::deh::apply_document(&doc, false, &mut |_file, _notext| false);
-
-        // Both rows deferred: the bodies are the unlanded ones, so the
-        // states carry NO action here -- and the default fill below can
-        // then only have come through the pending-row metadata path (a
-        // NULL row's argcount 0 would fill nothing).
-        assert!(unsafe { states[6].action }.is_none(), "the bullet row is pending");
-        assert!(unsafe { states[7].action }.is_none(), "the melee row is pending");
-
         crate::doom::deh::apply::post_process_deh();
 
         unsafe
         {
-            // Rows 2-3 stay body-less -- the pending write path is what
-            // carried the patch intent through the pass.
-            assert!(crate::doom::deh::mbf21::MBF21_BEXPTRS[2].action.is_none());
-            assert!(crate::doom::deh::mbf21::MBF21_BEXPTRS[3].action.is_none());
+            // Both rows resolved at apply time (tier-blind, like a
+            // vanilla pointer).
+            for (slot, row, body) in [
+                (6usize, 2usize, action_monster_bullet_attack as unsafe extern "C" fn(*mut mobj_t)),
+                (7, 3, action_monster_melee_attack as unsafe extern "C" fn(*mut mobj_t))
+            ]
+            {
+                let resolved = crate::doom::deh::mbf21::MBF21_BEXPTRS[row].action;
+                assert!(
+                    std::ptr::fn_addr_eq(crate::doom::deh::mbf21::MBF21_BEXPTRS[row].action.unwrap(), body),
+                    "row {row} carries the landed body"
+                );
+                assert!(
+                    std::ptr::fn_addr_eq(
+                        std::ptr::addr_of!(states[slot].action).read().unwrap(),
+                        resolved.unwrap()
+                    ),
+                    "FRAME {slot} resolved to its landed body"
+                );
+            }
 
             // The bullet row: patch spreads + the {1, 3, 5} defaults.
             assert_eq!(STATE_EXT[6].args[0], 45, "the patched hspread");
@@ -3557,6 +3956,550 @@ FRAME 7 = A_MonsterMeleeAttack\n";
             assert_eq!(STATE_EXT[7].args[1], 8, "melee damagedice default");
             assert_eq!(STATE_EXT[7].args[2], 0, "no hit sound by default");
             assert_eq!(STATE_EXT[7].args[3], 0, "range 0 -> the actor's meleerange");
+
+            // The default numbullets = 1 is observable in the void:
+            // exactly FIVE pr_mbf21 draws for the single bullet (the
+            // damage roll + two spread pairs, `p_enemy.c:3345-3347`).
+            // The target only has to be non-null (the reference's own
+            // guard); it stays unlinked, so the shots vanish into the
+            // void with no side draws.
+            let actor = mobj();
+            let void_target = mobj();
+            (*void_target).flags = MF_SHOOTABLE;
+            (*actor).target = void_target;
+            (*actor).state = std::ptr::addr_of!(states[6]) as *mut crate::doom::p_telept::state_t;
+            crate::doom::m_random::boom::reseed();
+            let before = crate::doom::m_random::rndindex;
+            action_monster_bullet_attack(actor);
+            let after = crate::doom::m_random::rndindex;
+            assert_eq!(after - before, 5, "one default bullet, five draws");
+        }
+
+        let _ = &mut world;
+    }
+
+    //* --- Batch 4, rows 2-4: the attack triple -------------------------------
+    /// The deterministic `pr_mbf21` draw replica behind the attack pins.
+    /// `reseed()` seeds every class from Boom's compiled-in default
+    /// rngseed (`boom m_random.c:71` = 1993) via `s = rngseed*2+1`, one
+    /// `*= 69069` step per class in frozen order; slot 49 is
+    /// `pr_all_in_one`, the collapse bucket every non-`pr_misc` class
+    /// shares at `demo_insurance == 0` (the World latches no demo), and
+    /// each draw returns `(seed >> 20) & 255` then advances
+    /// `seed = seed*1664525 + 221297 + slot*2` (`boom m_random.c:95-102`).
+    struct Mbf21Replica
+    {
+        cursor: u32
+    }
+
+    impl Mbf21Replica
+    {
+        /// The class cursor after a fresh `reseed()`.
+        fn after_reseed() -> Mbf21Replica
+        {
+            let mut cursor: u32 = 1993u32.wrapping_mul(2).wrapping_add(1);
+
+            for _ in 0..=49 { cursor = cursor.wrapping_mul(69069); }
+
+            Mbf21Replica { cursor }
+        }
+
+        /// One draw, exactly the landed `draw()` arithmetic.
+        fn draw(&mut self) -> c_int
+        {
+            let v = ((self.cursor >> 20) & 255) as c_int;
+
+            self.cursor = self.cursor.wrapping_mul(1664525).wrapping_add(221297).wrapping_add(49 * 2);
+
+            v
+        }
+    }
+
+    /// The bullet attack's draw ladder (dsda `p_enemy.c:3345-3347`),
+    /// pinned by count in the void: exactly FIVE `PrClass::Mbf21` draws
+    /// per bullet (one damage roll, two in the hspread pair, two in the
+    /// vspread pair), zero below the tier, zero without a target, zero
+    /// for a zero count, and the `% damagemod == 0` refusal stops after
+    /// the RNG-free prefix (face, sound, aim).
+    #[test]
+    fn monster_bullet_attack_draw_ladder_and_guards()
+    {
+        boot_spawn_engine_once();
+
+        let mut world = World::install();
+
+        unsafe
+        {
+            let actor = mobj();
+            let target = mobj();
+            (*target).flags = MF_SHOOTABLE;
+            (*actor).target = target;
+            // 2 bullets, wide spreads: ten draws total.
+            arm_args(actor, S_VILE_HEAL1, [45 * FRACUNIT as i64, 30 * FRACUNIT as i64, 2, 3, 5, 0, 0, 0]);
+
+            crate::doom::m_random::boom::reseed();
+            let before = crate::doom::m_random::rndindex;
+            action_monster_bullet_attack(actor);
+            let after = crate::doom::m_random::rndindex;
+            assert_eq!(after - before, 10, "two bullets, five draws each");
+
+            // Zero count: no draws at all.
+            arm_args(actor, S_VILE_HEAL1, [45 * FRACUNIT as i64, 30 * FRACUNIT as i64, 0, 3, 5, 0, 0, 0]);
+            let before = crate::doom::m_random::rndindex;
+            action_monster_bullet_attack(actor);
+            let after = crate::doom::m_random::rndindex;
+            assert_eq!(after - before, 0, "a zero bullet count never draws");
+
+            // Null target: the reference's own guard, before any draw.
+            (*actor).target = std::ptr::null_mut();
+            arm_args(actor, S_VILE_HEAL1, [45 * FRACUNIT as i64, 30 * FRACUNIT as i64, 2, 3, 5, 0, 0, 0]);
+            let before = crate::doom::m_random::rndindex;
+            action_monster_bullet_attack(actor);
+            let after = crate::doom::m_random::rndindex;
+            assert_eq!(after - before, 0, "null target: no draws");
+
+            // The damagemod-0 refusal: the face/sound/aim prefix is
+            // RNG-free, so the stop is total.
+            (*actor).target = target;
+            arm_args(actor, S_VILE_HEAL1, [45 * FRACUNIT as i64, 30 * FRACUNIT as i64, 2, 3, 0, 0, 0, 0]);
+            let before = crate::doom::m_random::rndindex;
+            action_monster_bullet_attack(actor);
+            let after = crate::doom::m_random::rndindex;
+            assert_eq!(after - before, 0, "damagemod 0: no draws");
+        }
+
+        set_live_complevel(Complevel::Vanilla);
+
+        unsafe
+        {
+            let actor = mobj();
+            let target = mobj();
+            (*target).flags = MF_SHOOTABLE;
+            (*actor).target = target;
+            arm_args(actor, S_VILE_HEAL1, [45 * FRACUNIT as i64, 30 * FRACUNIT as i64, 2, 3, 5, 0, 0, 0]);
+            let before = crate::doom::m_random::rndindex;
+            action_monster_bullet_attack(actor);
+            let after = crate::doom::m_random::rndindex;
+            assert_eq!(after - before, 0, "below the tier: no draws");
+        }
+
+        let _ = &mut world;
+    }
+
+    /// The bullet attack's damage ladder, EXACT: with zero spreads one
+    /// hitscan lands on the linked fat target, and the health drop is
+    /// `(v1 % 5 + 1) * 3` -- the replica's first draw, through the
+    /// dsda defaults {1, 3, 5} (d_deh.c:1517).
+    #[test]
+    fn monster_bullet_attack_damage_is_the_replica_ladder()
+    {
+        boot_spawn_engine_once();
+
+        let mut world = World::install();
+
+        unsafe
+        {
+            let actor = mobj();
+            let target = mobj();
+            (*target).flags = MF_SHOOTABLE;
+            (*target).x = 320 * FRACUNIT; // two cells east of the actor
+            (*target).y = 192 * FRACUNIT; // dead east: the aim is level
+            (*target).health = 1000;
+            (*target).radius = 32 * FRACUNIT;
+            (*target).height = 56 * FRACUNIT;
+            (*((*target).info as *mut MobjInfo)).mass = 100; // the thrust divisor
+            place_subsector(actor, world._subsector_box.as_mut_ptr());
+            place_subsector(target, world._subsector_box.as_mut_ptr());
+            world.link_thing(2, 1, target);
+            (*actor).target = target;
+            (*actor).x = 192 * FRACUNIT;
+            (*actor).y = 192 * FRACUNIT;
+            // Zero spreads: the ray stands on the aim slope and hits.
+            arm_args(actor, S_VILE_HEAL1, [0, 0, 1, 3, 5, 0, 0, 0]);
+
+            crate::doom::m_random::boom::reseed();
+            let mut replica = Mbf21Replica::after_reseed();
+            let v1 = replica.draw();
+            let expected = (v1 % 5 + 1) * 3;
+
+            action_monster_bullet_attack(actor);
+
+            assert_eq!(
+                (*target).health,
+                1000 - expected,
+                "the health drop is the replica's 3d5 roll"
+            );
+        }
+
+        let _ = &mut world;
+    }
+
+    /// The melee attack (dsda `p_enemy.c:3363-3389`): the {3,8} ladder
+    /// lands `(v % 8 + 1) * 3` on the in-range target (`P_CheckRange`
+    /// with the target-radius adjustment and the MBF friend gate), the
+    /// out-of-range and same-team arms refuse before any draw, and the
+    /// zero range arg reads the actor's `MOBJ_EXT` meleerange column.
+    #[test]
+    fn monster_melee_attack_ladder_gates_and_range()
+    {
+        boot_spawn_engine_once();
+
+        let mut world = World::install();
+
+        unsafe
+        {
+            let actor = mobj();
+            let target = mobj();
+            (*target).flags = MF_SHOOTABLE;
+            (*actor).x = 192 * FRACUNIT;
+            (*actor).y = 192 * FRACUNIT;
+            (*target).x = 224 * FRACUNIT; // 32 map units east: inside 64
+            (*target).y = 192 * FRACUNIT;
+            (*target).health = 100;
+            (*((*target).info as *mut MobjInfo)).radius = 20 * FRACUNIT;
+            (*((*target).info as *mut MobjInfo)).mass = 100; // the thrust divisor
+            place_subsector(actor, world._subsector_box.as_mut_ptr());
+            place_subsector(target, world._subsector_box.as_mut_ptr());
+            (*actor).target = target;
+            // The {3,8} ladder; zero sound, zero range -> the actor's
+            // meleerange column (MELEERANGE 64, adjusted +20 -20).
+            arm_args(actor, S_VILE_HEAL1, [3, 8, 0, 0, 0, 0, 0, 0]);
+
+            crate::doom::m_random::boom::reseed();
+            let mut replica = Mbf21Replica::after_reseed();
+            let v1 = replica.draw();
+            let expected = (v1 % 8 + 1) * 3;
+
+            action_monster_melee_attack(actor);
+
+            assert_eq!(
+                (*target).health,
+                100 - expected,
+                "the health drop is the replica's 3d8 roll"
+            );
+
+            // Out of range: the P_CheckRange gate refuses before the
+            // draw (the face itself is RNG-free without MF_SHADOW).
+            (*target).x = 492 * FRACUNIT;
+            (*actor).state = std::ptr::addr_of!(states[S_VILE_HEAL1 as usize]) as *mut crate::doom::p_telept::state_t;
+            let before = crate::doom::m_random::rndindex;
+            action_monster_melee_attack(actor);
+            let after = crate::doom::m_random::rndindex;
+            assert_eq!((*target).health, 100 - expected, "the far target is untouched");
+            assert_eq!(after - before, 0, "the range gate stops before the roll");
+
+            // Back in range, but the same-team friend gate (MBF's
+            // killough 7/18/98 rule, p_enemy.c:157-158) refuses too.
+            (*target).x = 224 * FRACUNIT;
+            (*actor).flags = MF_FRIEND;
+            (*target).flags = MF_SHOOTABLE | MF_FRIEND;
+            let before = crate::doom::m_random::rndindex;
+            action_monster_melee_attack(actor);
+            let after = crate::doom::m_random::rndindex;
+            assert_eq!((*target).health, 100 - expected, "the friend target is untouched");
+            assert_eq!(after - before, 0, "the friend gate stops before the roll");
+            (*actor).flags = 0;
+            (*target).flags = MF_SHOOTABLE;
+
+            // The damagemod-0 refusal: gate passes, sound drops, no roll.
+            arm_args(actor, S_VILE_HEAL1, [3, 0, 0, 0, 0, 0, 0, 0]);
+            let before = crate::doom::m_random::rndindex;
+            action_monster_melee_attack(actor);
+            let after = crate::doom::m_random::rndindex;
+            assert_eq!(after - before, 0, "damagemod 0: no roll");
+
+            // Null target: the reference's own guard.
+            (*actor).target = std::ptr::null_mut();
+            arm_args(actor, S_VILE_HEAL1, [3, 8, 0, 0, 0, 0, 0, 0]);
+            let before = crate::doom::m_random::rndindex;
+            action_monster_melee_attack(actor);
+            let after = crate::doom::m_random::rndindex;
+            assert_eq!(after - before, 0, "null target: no roll");
+        }
+
+        set_live_complevel(Complevel::Vanilla);
+
+        unsafe
+        {
+            let actor = mobj();
+            let target = mobj();
+            (*target).flags = MF_SHOOTABLE;
+            (*target).health = 100;
+            (*actor).target = target;
+            place_subsector(actor, world._subsector_box.as_mut_ptr());
+            place_subsector(target, world._subsector_box.as_mut_ptr());
+            arm_args(actor, S_VILE_HEAL1, [3, 8, 0, 0, 0, 0, 0, 0]);
+
+            action_monster_melee_attack(actor);
+
+            assert_eq!((*target).health, 100, "below the tier: no damage");
+        }
+
+        let _ = &mut world;
+    }
+
+    /// `A_RadiusDamage`'s arg pass-through and the mbf21 pit arms: the
+    /// independent damage/radius pair picks BOTH splash-damage forms
+    /// (vanilla linear at damage == distance, proportional +1
+    /// otherwise), the flags2 immunity gates on the per-thing word
+    /// (NORADIUSDMG / BOSS victims, the spot's FORCERADIUSDMG
+    /// override), the splash-group immunity reads the `MOBJ_EXT`
+    /// columns, a bouncer victim takes splash without MF_SHOOTABLE,
+    /// and a zero radius reaches nothing.
+    #[test]
+    fn radius_damage_passes_args_and_honors_the_pit_arms()
+    {
+        boot_spawn_engine_once();
+
+        let mut world = World::install();
+
+        unsafe
+        {
+            let spot = mobj();
+            (*spot).x = 192 * FRACUNIT;
+            (*spot).y = 192 * FRACUNIT;
+            (*spot).state = std::ptr::addr_of!(states[S_VILE_HEAL1 as usize]) as *mut crate::doom::p_telept::state_t;
+            place_subsector(spot, world._subsector_box.as_mut_ptr());
+
+            // The vanilla linear form at damage == distance == 80: the
+            // victim 48 map units east with radius 16 takes 80 - 32.
+            let victim = mobj();
+            (*victim).flags = MF_SHOOTABLE;
+            (*victim).x = 240 * FRACUNIT;
+            (*victim).y = 192 * FRACUNIT;
+            (*victim).health = 1000;
+            (*victim).radius = 16 * FRACUNIT;
+            (*((*victim).info as *mut MobjInfo)).mass = 100; // the thrust divisor
+            place_subsector(victim, world._subsector_box.as_mut_ptr());
+            world.link_thing(1, 1, victim);
+            arm_args(spot, S_VILE_HEAL1, [80, 80, 0, 0, 0, 0, 0, 0]);
+
+            action_radius_damage(spot);
+
+            assert_eq!((*victim).health, 1000 - (80 - 32), "the linear falloff");
+
+            // The proportional form at damage 60, radius 80 (decoupled
+            // args): 60 * (80 - 32) / 80 + 1 = 37.
+            (*victim).health = 1000;
+            arm_args(spot, S_VILE_HEAL1, [60, 80, 0, 0, 0, 0, 0, 0]);
+
+            action_radius_damage(spot);
+
+            assert_eq!((*victim).health, 1000 - (60 * (80 - 32) / 80 + 1), "the independent form");
+
+            // The flags2 immunity: NORADIUSDMG on the victim -> nothing
+            // (its fabricated flags2 starts at 0, so this isolates the
+            // word itself); the spot's FORCERADIUSDMG pierces it.
+            (*victim).health = 1000;
+            (*victim).flags2 = MF2_NORADIUSDMG;
+            action_radius_damage(spot);
+            assert_eq!((*victim).health, 1000, "the NORADIUSDMG victim is immune");
+
+            (*spot).flags2 = MF2_FORCERADIUSDMG;
+            action_radius_damage(spot);
+            assert_eq!((*victim).health, 1000 - (60 * (80 - 32) / 80 + 1), "FORCE pierces the immunity");
+            (*spot).flags2 = 0;
+            (*victim).flags2 = 0;
+
+            // The BOSS bit is the same gate's other half.
+            (*victim).health = 1000;
+            (*victim).flags2 = MF2_BOSS;
+            action_radius_damage(spot);
+            assert_eq!((*victim).health, 1000, "the BOSS victim is immune");
+            (*victim).flags2 = 0;
+
+            // The splash-group immunity (p_map.c:2798-2803): the spot
+            // and the victim share a patched non-default group -> the
+            // group-mate is spared while a default-group thing beside
+            // it takes the splash.
+            crate::doom::deh::mbf21::MOBJ_EXT[MT_TROOP as usize].splash_group = 5;
+            (*spot).mobjtype = MT_TROOP;
+            (*victim).mobjtype = MT_TROOP;
+            (*victim).health = 1000;
+            action_radius_damage(spot);
+            assert_eq!((*victim).health, 1000, "the same splash group is immune");
+
+            let outsider = mobj();
+            (*outsider).flags = MF_SHOOTABLE;
+            (*outsider).x = 240 * FRACUNIT;
+            (*outsider).y = 192 * FRACUNIT;
+            (*outsider).health = 1000;
+            (*outsider).radius = 16 * FRACUNIT;
+            (*outsider).mobjtype = MT_POSSESSED;
+            (*((*outsider).info as *mut MobjInfo)).mass = 100; // the thrust divisor
+            place_subsector(outsider, world._subsector_box.as_mut_ptr());
+            world.link_thing(1, 1, outsider);
+            action_radius_damage(spot);
+            assert_eq!(
+                (*outsider).health,
+                1000 - (60 * (80 - 32) / 80 + 1),
+                "the default-group thing beside it takes the splash"
+            );
+            crate::doom::deh::mbf21::MOBJ_EXT[MT_TROOP as usize].splash_group = 0;
+            (*spot).mobjtype = 0;
+            (*victim).mobjtype = 0;
+
+            // A bouncer victim passes the pit's shootable test without
+            // MF_SHOOTABLE (killough 8/20/98, p_map.c:2826-2829) -- but
+            // the landed `P_DamageMobj` still refuses it: its first-line
+            // gate is the vanilla `MF_SHOOTABLE`-only shape, while dsda
+            // widened it to `MF_SHOOTABLE | MF_BOUNCES` (killough
+            // 8/31/98, p_inter.c:1229-1230). That widening is a
+            // p_inter-surface change outside this pointer's scope, so
+            // the pin stays truthful to the current tree: the pit
+            // selects, the damage entry refuses.
+            (*victim).flags = MF_BOUNCES;
+            (*victim).health = 1000;
+            action_radius_damage(spot);
+            assert_eq!((*victim).health, 1000, "the pit selects; the landed P_DamageMobj refuses");
+            (*victim).flags = MF_SHOOTABLE;
+
+            // Zero radius reaches nothing (the cutoff `dist >= 0`).
+            arm_args(spot, S_VILE_HEAL1, [60, 0, 0, 0, 0, 0, 0, 0]);
+            (*victim).health = 1000;
+            action_radius_damage(spot);
+            assert_eq!((*victim).health, 1000, "a zero radius is inert");
+        }
+
+        set_live_complevel(Complevel::Vanilla);
+
+        unsafe
+        {
+            let spot = mobj();
+            let victim = mobj();
+            (*victim).flags = MF_SHOOTABLE;
+            (*victim).health = 1000;
+            (*spot).state = std::ptr::addr_of!(states[S_VILE_HEAL1 as usize]) as *mut crate::doom::p_telept::state_t;
+            place_subsector(spot, world._subsector_box.as_mut_ptr());
+            arm_args(spot, S_VILE_HEAL1, [60, 80, 0, 0, 0, 0, 0, 0]);
+
+            action_radius_damage(spot);
+
+            assert_eq!((*victim).health, 1000, "below the tier: no splash");
+        }
+
+        let _ = &mut world;
+    }
+
+    /// The seeded-default proof for the radius pit (the C3-T3d-B
+    /// substrate): REAL spawns carry dsda's per-type flags2 end state,
+    /// so a spawned Cyberdemon (NORADIUSDMG in its seed, `global.c:292`)
+    /// shrugs off the blast while a spawned trooper beside it takes the
+    /// proportional splash -- no fabricated flags needed. The
+    /// bouncer-cyborg special case rides the same spawn path: a
+    /// BOUNCING spot fired by a cyborg spares cyborg victims
+    /// (killough 8/10/98, `p_map.c:2849-2853`).
+    #[test]
+    fn radius_damage_reads_the_seeded_flags2_defaults()
+    {
+        boot_spawn_engine_once();
+
+        let mut world = World::install();
+
+        // The spawns draw lastlook + tic jitter -- snapshot the cursors.
+        let prnd_before = unsafe { crate::doom::m_random::prndindex };
+        let rnd_before = unsafe { crate::doom::m_random::rndindex };
+
+        unsafe
+        {
+            let onfloorz: c_int = i32::MIN;
+
+            // The damaged victims roll their pain states on real info
+            // rows, and a real painsound id would walk the audio
+            // listener path (players[0].mo is null in the fabricated
+            // world) -- silence the two rows for the test and put them
+            // back after (the shared-table save/restore shape).
+            let troop_row = std::ptr::addr_of_mut!(crate::doom::info::mobjinfo[MT_TROOP as usize]);
+            let cybie_row = std::ptr::addr_of_mut!(crate::doom::info::mobjinfo[MT_CYBORG as usize]);
+            let troop_painsound = (*troop_row).painsound;
+            let cybie_painsound = (*cybie_row).painsound;
+            let troop_painchance = (*troop_row).painchance;
+            let cybie_painchance = (*cybie_row).painchance;
+            (*troop_row).painsound = crate::doom::sounds::Sfx::None;
+            (*cybie_row).painsound = crate::doom::sounds::Sfx::None;
+            // No pain states at all: a pain-state dispatch walks the
+            // real state actions (the cyberdemon's run state carries
+            // A_Hoof), and the audio listener path is not initialized
+            // in the fabricated world.
+            (*troop_row).painchance = 0;
+            (*cybie_row).painchance = 0;
+
+            let spot = mobj();
+            (*spot).x = 192 * FRACUNIT;
+            (*spot).y = 192 * FRACUNIT;
+            (*spot).state = std::ptr::addr_of!(states[S_VILE_HEAL1 as usize]) as *mut crate::doom::p_telept::state_t;
+            place_subsector(spot, world._subsector_box.as_mut_ptr());
+
+            // Both victims 48 map units east, on the floor.
+            let cybie = crate::doom::p_mobj::P_SpawnMobj(240 * FRACUNIT, 192 * FRACUNIT, onfloorz, MT_CYBORG);
+            let troop = crate::doom::p_mobj::P_SpawnMobj(240 * FRACUNIT, 192 * FRACUNIT, onfloorz, MT_TROOP);
+
+            assert_eq!(
+                (*cybie).flags2 & MF2_NORADIUSDMG,
+                MF2_NORADIUSDMG,
+                "the spawn seeded dsda's cyborg flags2"
+            );
+
+            // Take both victims out of their spawn states: the damage
+            // path wakes a hurt monster that still stands in its
+            // spawnstate by switching it to the seestate, and the
+            // landed set_mobj_state dispatches the new state's action
+            // immediately -- the cyberdemon's run state carries A_Hoof,
+            // whose sound walks the uninitialized audio listener. The
+            // S_NULL slot is a benign no-action target; the pointer
+            // only has to differ from the spawnstate for the wake-up
+            // arm to stay off.
+            (*cybie).state = std::ptr::addr_of!(crate::doom::info::states[0]) as *mut crate::doom::p_telept::state_t;
+            (*troop).state = std::ptr::addr_of!(crate::doom::info::states[0]) as *mut crate::doom::p_telept::state_t;
+
+            arm_args(spot, S_VILE_HEAL1, [60, 80, 0, 0, 0, 0, 0, 0]);
+
+            // The expected splash for each victim, from its own radius:
+            // Chebyshev 48 map units minus the radius, in map units.
+            let cybie_health = (*cybie).health;
+            let troop_health = (*troop).health;
+            let troop_dist = 48 - ((*troop).radius >> FRACBITS);
+            let troop_damage = 60 * (80 - troop_dist) / 80 + 1;
+
+            action_radius_damage(spot);
+
+            assert_eq!((*cybie).health, cybie_health, "the seeded NORADIUSDMG cyborg is immune");
+            assert_eq!(
+                (*troop).health,
+                troop_health - troop_damage,
+                "the trooper beside it takes the proportional splash"
+            );
+
+            // The bouncer-cyborg arm: a bouncing spot fired by a cyborg
+            // spares cyborg victims even non-NORADIUSDMG ones (clear
+            // the per-thing word to prove the arm, not the seed).
+            (*spot).flags |= MF_BOUNCES;
+            let shooter = mobj();
+            (*shooter).mobjtype = MT_CYBORG;
+            (*spot).target = shooter;
+            (*cybie).flags2 = 0;
+            action_radius_damage(spot);
+            assert_eq!((*cybie).health, cybie_health, "the bouncer-cyborg rule spares the victim");
+
+            // A non-cyborg source lifts the special case: the victim's
+            // flags2 word is still zero, so the splash lands.
+            let cybie_dist = 48 - ((*cybie).radius >> FRACBITS);
+            let cybie_damage = 60 * (80 - cybie_dist) / 80 + 1;
+            (*shooter).mobjtype = MT_TROOP;
+            action_radius_damage(spot);
+            assert_eq!(
+                (*cybie).health,
+                cybie_health - cybie_damage,
+                "a non-cyborg source pierces the bouncer special case"
+            );
+
+            // Put the shared info rows back.
+            (*troop_row).painsound = troop_painsound;
+            (*cybie_row).painsound = cybie_painsound;
+            (*troop_row).painchance = troop_painchance;
+            (*cybie_row).painchance = cybie_painchance;
+            crate::doom::m_random::prndindex = prnd_before;
+            crate::doom::m_random::rndindex = rnd_before;
         }
 
         let _ = &mut world;
