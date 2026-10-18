@@ -15,21 +15,21 @@
 //! `FixedToAngle` / `AngleToSlope` / `DegToSlope`
 //! `tables.h:113-140`).
 //!
-//! ## Batch 4 remainder (rows 2-4) -- pending, gated on an RNG-class
-//! decision
+//! ## Batch 4 remainder (rows 2-4) -- pending, gated on the attack
+//! bodies' task
 //!
 //! `A_MonsterBulletAttack` / `A_MonsterMeleeAttack` draw their damage
 //! and spread through dsda's dedicated `pr_mbf21` class
 //! (`p_enemy.c:3345-3347`, `:3383`; the `P_RandomHitscanAngle` /
 //! `P_RandomHitscanSlope` helpers draw twice more through the same
-//! class, `m_random.c:170-200`) -- a class this tree's frozen
-//! `PrClass` enum does not carry (it ends at MBF's `pr_defect`,
-//! `m_random/boom.rs`, `NUM_PR_CLASS = 62`, while dsda continues
-//! `pr_heretic` #63 / `pr_mbf21` #64 / `pr_hexen` #65,
-//! `m_random.h:126-129). Landing the two attack bodies without the
-//! class would mean substituting a different draw cursor (a
-//! determinism deviation vs dsda, invisible in tests); appending the
-//! class is a frozen-order decision that is not this task's to make.
+//! class, `m_random.c:170-200`). The RNG question is now settled:
+//! dsda's frozen tail landed additively (F3-C C3-T3d-A) --
+//! `m_random/boom.rs` carries `PrClass::Mbf21` (ordinal 63, after
+//! `pr_heretic` 62, before `pr_hexen` 64, `dsda m_random.h:126-129`)
+//! with the M4-T2-shape prefix-stability proof, and the helpers are up
+//! in `m_random/random.rs`. The two attack rows stay `None` only until
+//! the bodies themselves land (the next C3 task) -- they own the draw
+//! sites, so the rows move with them.
 //! `A_RadiusDamage` additionally needs dsda's 5-parameter
 //! `P_RadiusAttack(spot, source, damage, distance, flags)`
 //! (`p_map.c:2942`, with `P_SplashDamage` `:2805-2817`,
@@ -39,9 +39,9 @@
 //! (`dsda/global.c:291-300`: Cybie/Spidey carry `MF2_NORADIUSDMG`)
 //! while this tree's `MOBJ_EXT` rows are all zero (`deh/mbf21.rs`
 //! `MOBJ_EXT_DEFAULT`) -- a verbatim flags2 arm would silently drop
-//! the vanilla Cybie/Spidey splash immunity. All three rows stay
-//! `None` in `MBF21_BEXPTRS` and keep deferring through the pending
-//! mechanism until the controller decides both questions.
+//! the vanilla Cybie/Spidey splash immunity. That row stays
+//! `None` in `MBF21_BEXPTRS` and keeps deferring through the pending
+//! mechanism until the controller decides it.
 //!
 //! ## Tier-blind resolution, runtime-gated bodies
 //!

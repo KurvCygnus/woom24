@@ -13,14 +13,29 @@
 //! the entire point of the Boom rewrite. MBF APPENDS 12 classes to the
 //! enum's end (`mbf m_random.h:110-121`, frozen order; the header
 //! comment at `mbf m_random.h:50-58` pins the discipline), growing
-//! `NUM_PR_CLASS` 50 -> 62 without touching a Boom-class ordinal.
+//! `NUM_PR_CLASS` 50 -> 62 without touching a Boom-class ordinal. dsda
+//! APPENDS THREE MORE in the same spot ("Start new entries -- add new
+//! entries below", `dsda m_random.h:126-129`): `pr_heretic` #63 /
+//! `pr_mbf21` #64 / `pr_hexen` #65 (F3-C C3-T3d-A). They are PLAIN
+//! CHAINED CLASSES -- `P_Random` branches per class only on `pr_misc`
+//! (cursor choice + collapse exemption, `dsda m_random.c:108-119`);
+//! every other class takes the identical LCG step
+//! `seed*1664525 + 221297 + class*2` and the identical
+//! `(old >> 20) & 255` return (`:122-144`), so the tail needs no new
+//! draw logic, only three more frozen ordinals. Nothing in this tree
+//! draws the new classes yet: `pr_mbf21`'s consumers are the mbf21
+//! attack codepointers (the C3 spawn/attack batch, next task) and
+//! dsda's `pr_heretic`/`pr_hexen` draws (`HITDICE`, `P_SubRandom`,
+//! `P_UseHexenRNG`, `m_random.h:160-161`, `m_random.c:202-215`) belong
+//! to tiers this project does not target -- zero behavior change at
+//! every complevel until those bodies land.
 //!
 //! ## Original Fn Name Mapping
 //!
 //! | Original (C) | New location | Notes |
 //! |--------------|--------------|-------|
-//! | `pr_class_t` | [`PrClass`] | the enum order is FROZEN (`boom m_random.h:42-56`: "Changing the order of this list breaks all previous versions' demos"); explicit discriminants pin it. MBF appends `pr_opendoor`..`pr_defect` after `pr_all_in_one` (`mbf m_random.h:110-121`; `pr_targetsearch`/`pr_threshold` are reserved -- no call site in `reference/mbf/src`) |
-//! | `NUMPRCLASS` | [`NUM_PR_CLASS`] | 62: Boom's 50 (`boom m_random.h:108-112`) + MBF's 12 appended (`mbf m_random.h:110-121`) |
+//! | `pr_class_t` | [`PrClass`] | the enum order is FROZEN (`boom m_random.h:42-56`: "Changing the order of this list breaks all previous versions' demos"); explicit discriminants pin it. MBF appends `pr_opendoor`..`pr_defect` after `pr_all_in_one` (`mbf m_random.h:110-121`; `pr_targetsearch`/`pr_threshold` are reserved -- no call site in `reference/mbf/src`); dsda appends `pr_heretic`/`pr_mbf21`/`pr_hexen` after `pr_defect` (`dsda m_random.h:126-129`) |
+//! | `NUMPRCLASS` | [`NUM_PR_CLASS`] | 65: Boom's 50 (`boom m_random.h:108-112`) + MBF's 12 appended (`mbf m_random.h:110-121`) + dsda's 3-class tail (`dsda m_random.h:126-129`, `NUMPRCLASS` counts all 65 there) |
 //! | `rng.seed[]` | [`BOOM_SEED`] | the per-class LCG states (`boom m_random.h:116-119`) |
 //! | `P_Random(pr_class_t)` | [`draw`] | the LCG step; the `demo_compatibility` rndtable arm (`boom m_random.c:104-105`) is unreachable in this port -- the Boom tier is reachable only through Boom-format demos (or forced `-complevel boom`), where `demo_compatibility` is false by construction (`boom g_game.c:1993`) |
 //! | `M_ClearRandom` seed half | [`reseed`] | `seed = rngseed*2+1`, then `seed *= 69069` per class in enum order (`boom m_random.c:126-133`; MBF's loop is the identical chain over 62 entries, `mbf m_random.c:127-134` -- PREFIX-STABLE: classes 0..50 receive Boom's exact seeds, so no Boom sequence can move; pinned by test) |
@@ -39,17 +54,21 @@
 //! basetic now instead of levelstarttic"): at the Mbf tier the insured
 //! draw adds `(gametic - basetic) * 7`, gated on the `MbfRngClasses`
 //! capability so the graduated module never matches the tier.
-
 use std::ffi::c_int;
 
 use super::state::{prndindex, rndindex};
+
 use crate::doom::d_loop::gametic;
+
 use crate::doom::g_game::basetic;
+
 use crate::doom::g_game::levelstarttic;
 
 /// The RNG classes, in Boom's FROZEN enum order
 /// (`reference/boom/src/m_random.h:58-113`), extended by MBF's 12
-/// appended classes (`reference/mbf/src/m_random.h:110-121`). The ordinal
+/// appended classes (`reference/mbf/src/m_random.h:110-121`) and dsda's
+/// 3-class tail (`reference/dsda-doom/prboom2/src/m_random.h:126-129`).
+/// The ordinal
 /// IS demo-visible state: it picks the LCG seed and feeds the
 /// `+ class*2` addend (`boom m_random.c:102`), so reordering or removing
 /// entries breaks every Boom demo ever recorded -- MBF's own header
@@ -218,14 +237,41 @@ pub enum PrClass
     /// `pr_defect` (MBF #62, ordinal 61) -- the infighting defect roll
     /// (`mbf p_enemy.c:187-188`).
     Defect = 61,
+    //* dsda's 3-class tail (`dsda m_random.h:126-129`, the header's own
+    //* "Start new entries -- add new entries below" continuation after
+    //* MBF's batch). NO consumer draws from these until the C3 spawn/
+    //* attack pointer batch lands (`pr_mbf21`); `pr_heretic`/`pr_hexen`
+    //* have no consumer in any tier this project targets (dsda's own
+    //* draws are heretic/hexen-tier helpers, `m_random.c:160-161,
+    //* 202-215`). The variants, seeds and vectors land here so the
+    //* chain is already 65 wide -- the M4-T2 append posture, reused.
+    /// `pr_heretic` (dsda #63, ordinal 62) -- RESERVED here: dsda's
+    /// heretic dice class (`HITDICE` / `P_SubRandom`,
+    /// `m_random.h:160-161`, `m_random.c:204-208`); no call site in any
+    /// tier this project targets, kept for frozen-order fidelity.
+    Heretic = 62,
+    /// `pr_mbf21` (dsda #64, ordinal 63) -- the mbf21 attack-pointers
+    /// class: dsda's `A_MonsterBulletAttack` / `A_MonsterMeleeAttack`
+    /// damage rolls and the `P_RandomHitscanAngle`/`P_RandomHitscanSlope`
+    /// spread pairs all draw here (`p_enemy.c:3345-3347`, `:3383`;
+    /// `m_random.c:170-200`). Consumers land with the C3 attack batch;
+    /// nothing draws it yet.
+    Mbf21 = 63,
+    /// `pr_hexen` (dsda #65, ordinal 64) -- RESERVED here: dsda's
+    /// hexen-table class (`P_UseHexenRNG` swaps the compat rndtable,
+    /// `m_random.c:212-215`); the compat rndtable arm is unreachable in
+    /// this port (see [`draw`]) and no tier this project targets draws
+    /// the class -- kept for frozen-order fidelity.
+    Hexen = 64
 }
 
 /// `NUMPRCLASS`: every LCG state, `pr_misc` and the collapse bucket
 /// included -- Boom's 50 (`boom m_random.h:112`) plus MBF's 12 appended
-/// classes (`mbf m_random.h:110-121`, `NUMPRCLASS` = 62 there). The
-/// growth is purely additive: `reseed`'s chain just runs 12 steps
-/// further, leaving seeds 0..50 byte-identical to Boom's.
-pub const NUM_PR_CLASS: usize = 62;
+/// classes (`mbf m_random.h:110-121`, `NUMPRCLASS` = 62 there) plus
+/// dsda's 3-class tail (`dsda m_random.h:126-129`, `NUMPRCLASS` = 65
+/// there). The growth is purely additive: `reseed`'s chain just runs 3
+/// steps further, leaving seeds 0..62 byte-identical to the M4-T2 tree.
+pub const NUM_PR_CLASS: usize = 65;
 
 /// Every class in frozen order -- the tests' iteration spine (the array
 /// order is itself asserted against the discriminants, so the enum and
@@ -295,6 +341,10 @@ const ALL_CLASSES: [PrClass; NUM_PR_CLASS] = [
     PrClass::Dropoff,
     PrClass::RandomJump,
     PrClass::Defect,
+    //* dsda's 3-class tail (`dsda m_random.h:126-129`), frozen order.
+    PrClass::Heretic,
+    PrClass::Mbf21,
+    PrClass::Hexen,
 ];
 
 /// Boom's compiled-in default seed (`boom m_random.c:71`) -- what a fresh
@@ -316,17 +366,11 @@ static mut BOOM_SEED: [u32; NUM_PR_CLASS] = [0; NUM_PR_CLASS];
 /// is in play, Boom's compiled-in default otherwise. Read once per
 /// `M_ClearRandom` -- mirrors Boom's global being written by
 /// `G_ReadOptions` before `G_InitNew` reseeds (`boom g_game.c:1875-1884`).
-fn rngseed() -> u32
-{
-    crate::doom::compat::demo::boom_options().map(|o| o.rngseed).unwrap_or(DEFAULT_RNG_SEED)
-}
+fn rngseed() -> u32 { crate::doom::compat::demo::boom_options().map(|o| o.rngseed).unwrap_or(DEFAULT_RNG_SEED) }
 
 /// The `demo_insurance` latch: the latched Boom demo's byte 9 during
 /// playback (`boom g_game.c:1871`), 0 otherwise -- the collapse shape.
-fn demo_insurance() -> u32
-{
-    crate::doom::compat::demo::boom_options().map(|o| o.demo_insurance as u32).unwrap_or(0)
-}
+fn demo_insurance() -> u32 { crate::doom::compat::demo::boom_options().map(|o| o.demo_insurance as u32).unwrap_or(0) }
 
 /// Seed every class's LCG (`M_ClearRandom`'s arithmetic,
 /// `boom m_random.c:126-133`): `s = rngseed*2+1`, then one
@@ -336,6 +380,7 @@ fn demo_insurance() -> u32
 pub fn reseed()
 {
     let mut s = rngseed().wrapping_mul(2).wrapping_add(1);
+
     unsafe
     {
         for i in 0..NUM_PR_CLASS
@@ -417,12 +462,21 @@ mod tests
     use std::ffi::c_int;
 
     use super::{draw, reseed, ALL_CLASSES, PrClass, NUM_PR_CLASS};
+
     use crate::doom::compat::complevel::{set_live_complevel, Complevel};
+
     use crate::doom::compat::demo::{clear_boom_demo_state, latch_boom_demo_state, BoomOptions};
+
     use crate::doom::compat::queries::mbf_rng_classes;
+
     use crate::doom::d_loop::gametic;
+
     use crate::doom::g_game::{basetic, levelstarttic};
+
+    use crate::doom::m_fixed::FRACUNIT;
+
     use crate::doom::m_random::state::{prndindex, rndindex};
+
     use crate::doom::violations::ENGINE_STATICS_TEST_LOCK;
 
     /// Restores the RNG-adjacent statics the tests touch: the Boom demo
@@ -434,6 +488,7 @@ mod tests
     {
         clear_boom_demo_state();
         set_live_complevel(Complevel::Boom);
+
         unsafe
         {
             prndindex = 0;
@@ -449,7 +504,7 @@ mod tests
     {
         latch_boom_demo_state(
             false,
-            BoomOptions { rngseed, demo_insurance, ..Default::default() },
+            BoomOptions { rngseed, demo_insurance, ..Default::default() }
         );
     }
 
@@ -461,6 +516,7 @@ mod tests
     /// the latch -- or a non-Vanilla tier -- into the rest of the
     /// binary.
     struct ClearBoomLatch;
+
     impl Drop for ClearBoomLatch
     {
         fn drop(&mut self)
@@ -475,9 +531,13 @@ mod tests
     /// reordering would silently reshuffle every Boom demo. The Boom
     /// extremes pin the documented ordinals (`pr_misc` 48,
     /// `pr_all_in_one` 49), MBF's appended extremes pin theirs
-    /// (`pr_opendoor` 50, `pr_defect` 61, `mbf m_random.h:110-121`), and
-    /// the table/discriminant agreement check catches any drift in
-    /// between -- the whole 62-wide table, Boom prefix and MBF extension.
+    /// (`pr_opendoor` 50, `pr_defect` 61, `mbf m_random.h:110-121`),
+    /// dsda's tail pins the continuation (`pr_heretic` 62, `pr_mbf21`
+    /// 63, `pr_hexen` 64, `dsda m_random.h:126-129` -- the header's
+    /// 1-based comments call them #63/#64/#65), and the
+    /// table/discriminant agreement check catches any drift in
+    /// between -- the whole 65-wide table, Boom prefix and both
+    /// extensions.
     #[test]
     fn class_ordinals_are_frozen()
     {
@@ -486,8 +546,12 @@ mod tests
         assert_eq!(PrClass::AllInOne as usize, 49);
         assert_eq!(PrClass::OpenDoor as usize, 50);
         assert_eq!(PrClass::Defect as usize, 61);
-        assert_eq!(NUM_PR_CLASS, 62);
-        for (i, class) in ALL_CLASSES.iter().enumerate()
+        assert_eq!(PrClass::Heretic as usize, 62);
+        assert_eq!(PrClass::Mbf21 as usize, 63);
+        assert_eq!(PrClass::Hexen as usize, 64);
+        assert_eq!(NUM_PR_CLASS, 65);
+
+        for(i, class) in ALL_CLASSES.iter().enumerate()
         {
             assert_eq!(*class as usize, i, "ALL_CLASSES[{i}] drifted off the frozen ordinal");
         }
@@ -496,18 +560,23 @@ mod tests
     /// The seed chain reproduces `M_ClearRandom`'s arithmetic by hand for
     /// the default seed 1993: `s = 1993*2+1 = 3987`, then
     /// `s *= 69069` per class. First, second, mid and last Boom links
-    /// are pinned -- and the two MBF extension links prove the chain
-    /// merely CONTINUES (`mbf m_random.c:127-134` runs the identical
-    /// loop to 62): `seed[50]` and `seed[61]` are chain steps 51 and 62
-    /// of the same recurrence, hand-computed from the reference
-    /// constants.
+    /// are pinned -- and the extension links prove the chain merely
+    /// CONTINUES (`mbf m_random.c:127-134` runs the identical loop to
+    /// 62, dsda's `m_random.c:154-161` to `NUMPRCLASS` = 65):
+    /// `seed[50]`/`seed[61]` are chain steps 51/62 and the dsda tail's
+    /// `seed[62]`/`seed[63]`/`seed[64]` are steps 63/64/65 of the SAME
+    /// recurrence, hand-computed from the reference constants -- so the
+    /// append cannot have moved a prefix link (steps 1..62 are inputs
+    /// to nothing but themselves).
     #[test]
     fn reseed_follows_the_reference_chain()
     {
         let _g = ENGINE_STATICS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let _boom_latch = ClearBoomLatch;
+
         reset_rng_state();
         reseed();
+
         unsafe
         {
             assert_eq!(super::BOOM_SEED[0], 0x1069_EFB7);
@@ -517,6 +586,9 @@ mod tests
             assert_eq!(super::BOOM_SEED[49], 0xC246_A8CB);
             assert_eq!(super::BOOM_SEED[50], 0xD1F2_798F);
             assert_eq!(super::BOOM_SEED[61], 0xF234_325B);
+            assert_eq!(super::BOOM_SEED[62], 0xCCB5_F1DF);
+            assert_eq!(super::BOOM_SEED[63], 0x1CDA_0293);
+            assert_eq!(super::BOOM_SEED[64], 0x2F48_86B7);
         }
     }
 
@@ -529,12 +601,17 @@ mod tests
     {
         let _g = ENGINE_STATICS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let _boom_latch = ClearBoomLatch;
+
         reset_rng_state();
         reseed();
+
         let expected: [c_int; 10] = [36, 10, 193, 98, 219, 53, 91, 132, 22, 212];
-        for (i, want) in expected.iter().enumerate()
+
+        for(i, want) in expected.iter().enumerate()
         {
-            let class = if i % 2 == 0 { PrClass::Damage } else { PrClass::Saw };
+            let class = if i % 2 == 0 { PrClass::Damage }
+            else { PrClass::Saw };
+
             assert_eq!(draw(class), *want, "collapsed draw {i}");
         }
     }
@@ -546,13 +623,13 @@ mod tests
     {
         let _g = ENGINE_STATICS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let _boom_latch = ClearBoomLatch;
+
         reset_rng_state();
         reseed();
+
         let expected: [c_int; 6] = [219, 223, 101, 18, 59, 213];
-        for (i, want) in expected.iter().enumerate()
-        {
-            assert_eq!(draw(PrClass::Misc), *want, "misc draw {i}");
-        }
+
+        for(i, want) in expected.iter().enumerate() { assert_eq!(draw(PrClass::Misc), *want, "misc draw {i}"); }
     }
 
     /// Insurance keeps every class on its own seed: with the tic shuffle
@@ -567,20 +644,20 @@ mod tests
     {
         let _g = ENGINE_STATICS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let _boom_latch = ClearBoomLatch;
+
         reset_rng_state();
         latch_options(1993, 2);
         reseed();
+
         let expected: [c_int; 50] = [
             6, 91, 5, 192, 62, 76, 132, 29, 133, 108,
             11, 74, 199, 55, 101, 249, 58, 167, 192, 72,
             138, 215, 54, 218, 126, 87, 64, 32, 0, 46,
             30, 217, 161, 143, 50, 183, 135, 58, 66, 65,
-            203, 144, 176, 216, 72, 85, 163, 243, 219, 36,
+            203, 144, 176, 216, 72, 85, 163, 243, 219, 36
         ];
-        for (cls, want) in expected.iter().enumerate()
-        {
-            assert_eq!(draw(ALL_CLASSES[cls]), *want, "class {cls} first draw");
-        }
+
+        for(cls, want) in expected.iter().enumerate() { assert_eq!(draw(ALL_CLASSES[cls]), *want, "class {cls} first draw"); }
     }
 
     /// The insured level-start shuffle: each draw adds
@@ -600,14 +677,17 @@ mod tests
             reset_rng_state();
             latch_options(1993, 2);
             reseed();
+
             unsafe
             {
                 levelstarttic = 100;
                 gametic = 100 + delta_tics;
             }
+
             draw(PrClass::Damage)
         };
         let base = probe(0);
+
         assert_eq!(base, 91);
         assert_eq!(probe(3), (base + 21) & 255);
         assert_eq!(probe(12), (base + 84) & 255);
@@ -621,15 +701,20 @@ mod tests
     {
         let _g = ENGINE_STATICS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let _boom_latch = ClearBoomLatch;
+
         reset_rng_state();
         reseed();
         draw(PrClass::Damage);
         draw(PrClass::Damage);
+
         let (rnd, prnd) = unsafe { (rndindex, prndindex) };
+
         assert_eq!(rnd, 2);
         assert_eq!(prnd, 0);
         draw(PrClass::Misc);
+
         let (rnd, prnd) = unsafe { (rndindex, prndindex) };
+
         assert_eq!(rnd, 2);
         assert_eq!(prnd, 1);
     }
@@ -656,7 +741,7 @@ mod tests
             PrClass::Lights,
             PrClass::Respawn,
             PrClass::SpawnThing,
-            PrClass::MissRange,
+            PrClass::MissRange
         ];
         let run = | |
         {
@@ -665,15 +750,15 @@ mod tests
             reseed();
             script.map(draw)
         };
-        let first = run();
+        let first  = run();
         let second = run();
+
         assert_eq!(first, second);
         assert_eq!(first, [49, 34, 177, 215, 235, 6, 0, 240, 173, 127, 239, 187]);
     }
 
     //* --- MBF extension (F2-M4-T2): the 12 appended classes, the
     //* prefix-stability proof and the `basetic` insurance switch.
-
     /// MBF's 12 appended classes draw from their own insured seeds: with
     /// the tic shuffle neutralized, the FIRST draw of each is
     /// `(seed[class] >> 20) & 255` where `seed[class]` is chain steps
@@ -687,15 +772,15 @@ mod tests
     {
         let _g = ENGINE_STATICS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let _boom_latch = ClearBoomLatch;
+
         reset_rng_state();
         latch_options(1993, 2);
         set_live_complevel(Complevel::Mbf);
         reseed();
+
         let expected: [c_int; 12] = [31, 142, 16, 146, 6, 192, 68, 2, 22, 137, 51, 35];
-        for (i, want) in expected.iter().enumerate()
-        {
-            assert_eq!(draw(ALL_CLASSES[50 + i]), *want, "MBF class {} first draw", 50 + i);
-        }
+
+        for(i, want) in expected.iter().enumerate() { assert_eq!(draw(ALL_CLASSES[50 + i]), *want, "MBF class {} first draw", 50 + i); }
     }
 
     /// Multi-draw sequences hand-computed from the reference LCG
@@ -713,25 +798,84 @@ mod tests
     {
         let _g = ENGINE_STATICS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let _boom_latch = ClearBoomLatch;
+
         reset_rng_state();
         latch_options(1993, 2);
         set_live_complevel(Complevel::Mbf);
         reseed();
+
         let opendoor: [c_int; 6] = [31, 75, 169, 221, 84, 192];
-        for (i, want) in opendoor.iter().enumerate()
-        {
-            assert_eq!(draw(PrClass::OpenDoor), *want, "opendoor draw {i}");
-        }
+
+        for(i, want) in opendoor.iter().enumerate() { assert_eq!(draw(PrClass::OpenDoor), *want, "opendoor draw {i}"); }
+
         let friends: [c_int; 6] = [16, 29, 83, 116, 42, 249];
-        for (i, want) in friends.iter().enumerate()
-        {
-            assert_eq!(draw(PrClass::Friends), *want, "friends draw {i}");
-        }
+
+        for(i, want) in friends.iter().enumerate() { assert_eq!(draw(PrClass::Friends), *want, "friends draw {i}"); }
+
         let defect: [c_int; 6] = [35, 57, 115, 200, 223, 207];
-        for (i, want) in defect.iter().enumerate()
+
+        for(i, want) in defect.iter().enumerate() { assert_eq!(draw(PrClass::Defect), *want, "defect draw {i}"); }
+    }
+
+    //* --- dsda tail (F3-C C3-T3d-A): the 3 appended classes. ---
+    /// dsda's 3 appended classes draw from their own insured seeds: with
+    /// the tic shuffle neutralized, the FIRST draw of each is
+    /// `(seed[class] >> 20) & 255` where `seed[class]` is chain steps
+    /// 63-65 of the SAME `rngseed*2+1; *= 69069` recurrence (dsda's
+    /// `M_ClearRandom`, `m_random.c:154-161`, loops to `NUMPRCLASS` =
+    /// 65). The vector is hand-computed from the reference constants.
+    /// The tier stays Boom (the `reset_rng_state` default): the tier's
+    /// only draw delta is the insured shuffle's tic anchor, and the
+    /// neutral `gametic == base` pair makes both anchors add 0 -- the
+    /// draws below are tier-identical by construction.
+    #[test]
+    fn dsda_tail_classes_first_draws_match_the_reference()
+    {
+        let _g = ENGINE_STATICS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _boom_latch = ClearBoomLatch;
+
+        reset_rng_state();
+        latch_options(1993, 2);
+        reseed();
+
+        let expected: [c_int; 3] = [203, 205, 244];
+
+        for(i, want) in expected.iter().enumerate()
         {
-            assert_eq!(draw(PrClass::Defect), *want, "defect draw {i}");
+            assert_eq!(draw(ALL_CLASSES[62 + i]), *want, "dsda tail class {} first draw", 62 + i);
         }
+    }
+
+    /// Multi-draw sequences hand-computed from the reference LCG
+    /// constants (`seed = seed*1664525 + 221297 + class*2`, return
+    /// `(old >> 20) & 255`, `dsda m_random.c:122-144`): all three tail
+    /// classes, six draws each, insured with a neutral tic pair --
+    /// `pr_heretic` (`+124` addend), `pr_mbf21` (`+126`, the class the
+    /// C3 attack bodies draw through `P_RandomHitscanAngle`/
+    /// `P_RandomHitscanSlope` and the damage rolls) and `pr_hexen`
+    /// (`+128`). Each class owns its seed slot, so the three scripts
+    /// share one session.
+    #[test]
+    fn dsda_tail_class_sequences_hand_computed()
+    {
+        let _g = ENGINE_STATICS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _boom_latch = ClearBoomLatch;
+
+        reset_rng_state();
+        latch_options(1993, 2);
+        reseed();
+
+        let heretic: [c_int; 6] = [203, 38, 140, 44, 190, 126];
+
+        for(i, want) in heretic.iter().enumerate() { assert_eq!(draw(PrClass::Heretic), *want, "heretic draw {i}"); }
+
+        let mbf21: [c_int; 6] = [205, 71, 162, 230, 26, 71];
+
+        for(i, want) in mbf21.iter().enumerate() { assert_eq!(draw(PrClass::Mbf21), *want, "mbf21 draw {i}"); }
+
+        let hexen: [c_int; 6] = [244, 67, 10, 44, 27, 240];
+
+        for(i, want) in hexen.iter().enumerate() { assert_eq!(draw(PrClass::Hexen), *want, "hexen draw {i}"); }
     }
 
     /// THE prefix-stability pin (F2-M4-T2): extending the class set
@@ -749,8 +893,7 @@ mod tests
     {
         let _g = ENGINE_STATICS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let _boom_latch = ClearBoomLatch;
-        let script: Vec<PrClass> =
-            ALL_CLASSES[..50].iter().copied().chain(ALL_CLASSES[..50].iter().copied()).collect();
+        let script: Vec<PrClass> = ALL_CLASSES[..50].iter().copied().chain(ALL_CLASSES[..50].iter().copied()).collect();
 
         let run_uninsured = |tier: Complevel|
         {
@@ -760,6 +903,7 @@ mod tests
             reseed();
             script.iter().copied().map(draw).collect::<Vec<_>>()
         };
+
         assert_eq!(run_uninsured(Complevel::Boom), run_uninsured(Complevel::Mbf));
 
         let run_insured = |tier: Complevel|
@@ -767,15 +911,18 @@ mod tests
             reset_rng_state();
             latch_options(1993, 2);
             set_live_complevel(tier);
+
             unsafe
             {
                 levelstarttic = 100;
                 basetic = 100;
                 gametic = 137;
             }
+
             reseed();
             script.iter().copied().map(draw).collect::<Vec<_>>()
         };
+
         assert_eq!(run_insured(Complevel::Boom), run_insured(Complevel::Mbf));
     }
 
@@ -800,14 +947,17 @@ mod tests
             latch_options(1993, 2);
             set_live_complevel(tier);
             reseed();
+
             unsafe
             {
                 levelstarttic = level_tic;
                 basetic = base_tic;
                 gametic = 200;
             }
+
             draw(PrClass::Damage)
         };
+
         reset_rng_state();
         assert!(!mbf_rng_classes(), "the switch is off below Mbf");
         set_live_complevel(Complevel::Mbf);
@@ -815,11 +965,138 @@ mod tests
 
         let boom_base = probe(Complevel::Boom, 100, 100);
         let mbf_base = probe(Complevel::Mbf, 100, 100);
+
         assert_eq!(boom_base, mbf_base, "equal anchors: identical insured streams");
 
         assert_eq!(probe(Complevel::Boom, 103, 100), (boom_base - 21) & 255, "boom reads levelstarttic");
         assert_eq!(probe(Complevel::Boom, 100, 103), boom_base, "boom is blind to basetic");
         assert_eq!(probe(Complevel::Mbf, 100, 103), (mbf_base - 21) & 255, "mbf reads basetic");
         assert_eq!(probe(Complevel::Mbf, 103, 100), mbf_base, "mbf is blind to levelstarttic");
+    }
+
+    //* --- dsda tail (F3-C C3-T3d-A): the frozen pre-append pin. ---
+    /// THE pre-append pin for the dsda tail landing (C3-T3d-A): every
+    /// existing class's draw sequence, frozen as literal vectors while
+    /// the tree is still 62 classes wide. Appending `pr_heretic` /
+    /// `pr_mbf21` / `pr_hexen` (dsda `m_random.h:126-129`) must not move
+    /// one byte here: the tail only extends `reseed`'s chain (dsda
+    /// `m_random.c:154-161` loops to `NUMPRCLASS`, so classes 0..62 keep
+    /// their exact chain steps) and every existing ordinal, seed slot and
+    /// `+ class*2` addend is untouched by a strictly-terminal append --
+    /// the identical argument MBF's own 50 -> 62 extension relied on
+    /// (witnessed above by `boom_sequences_are_prefix_stable_across_the_mbf_extension`).
+    /// The script runs every existing class twice (mixed, so the
+    /// collapse bucket, `pr_misc`'s private seed and the per-class
+    /// insured slots are all exercised), uninsured at the default-tier
+    /// custom seed AND insured with a live `(gametic - levelstarttic)`
+    /// shuffle.
+    #[test]
+    fn existing_class_sequences_are_frozen_through_the_dsda_tail()
+    {
+        let _g = ENGINE_STATICS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _boom_latch = ClearBoomLatch;
+        let script: Vec<PrClass> = ALL_CLASSES[..62].iter().copied().chain(ALL_CLASSES[..62].iter().copied()).collect();
+
+        let run_uninsured = | |
+        {
+            reset_rng_state();
+            latch_options(0xDEAD_BEEF, 0);
+            reseed();
+            script.iter().copied().map(draw).collect::<Vec<_>>()
+        };
+        let expected_uninsured: [c_int; 124] = [
+            49, 34, 177, 215, 235, 6, 240, 173, 127, 239,
+            187, 26, 92, 16, 13, 27, 38, 55, 4, 181,
+            11, 108, 125, 194, 138, 115, 79, 58, 232, 118,
+            86, 76, 163, 19, 146, 111, 12, 9, 153, 190,
+            100, 205, 161, 213, 159, 69, 88, 121, 0, 36,
+            223, 214, 52, 190, 88, 222, 73, 3, 90, 183,
+            29, 106, 72, 215, 107, 88, 105, 161, 120, 102,
+            184, 121, 145, 18, 153, 108, 7, 41, 177, 170,
+            241, 37, 34, 23, 243, 189, 107, 43, 71, 238,
+            45, 109, 78, 175, 20, 189, 224, 160, 31, 176,
+            161, 240, 152, 74, 160, 169, 222, 62, 112, 194,
+            229, 105, 14, 13, 23, 27, 57, 195, 158, 73,
+            190, 85, 8, 152
+        ];
+
+        assert_eq!(run_uninsured(), expected_uninsured, "uninsured 62-class script moved");
+
+        let run_insured = | |
+        {
+            reset_rng_state();
+            latch_options(1993, 2);
+
+            unsafe
+            {
+                levelstarttic = 100;
+                gametic = 137;
+            }
+
+            reseed();
+            script.iter().copied().map(draw).collect::<Vec<_>>()
+        };
+        let expected_insured: [c_int; 124] = [
+            9, 94, 8, 195, 65, 79, 135, 32, 136, 111,
+            14, 77, 202, 58, 104, 252, 61, 170, 195, 75,
+            141, 218, 57, 221, 129, 90, 67, 35, 3, 49,
+            33, 220, 164, 146, 53, 186, 138, 61, 69, 68,
+            206, 147, 179, 219, 75, 88, 166, 246, 222, 39,
+            34, 145, 19, 149, 9, 195, 71, 5, 25, 140,
+            54, 38, 63, 29, 72, 13, 66, 88, 185, 102,
+            103, 27, 128, 235, 191, 117, 29, 84, 185, 5,
+            183, 220, 126, 65, 246, 164, 12, 172, 14, 126,
+            241, 251, 250, 45, 196, 47, 233, 22, 67, 155,
+            213, 92, 45, 219, 80, 114, 189, 187, 130, 21,
+            226, 13, 78, 196, 32, 115, 178, 148, 37, 19,
+            80, 136, 10, 60
+        ];
+
+        assert_eq!(run_insured(), expected_insured, "insured 62-class script moved");
+    }
+
+    /// The `(int)` cast of the hitscan product (dsda `m_random.c:179`):
+    /// a quotient beyond the int range lands WRAPPED -- gcc's
+    /// modulo-2^32 truncation -- and the wrapped positive then takes
+    /// the slope helper's `> ANG90` clamp arm instead of the negative
+    /// one. Driven with a crafted `pr_mbf21` seed (this test module is
+    /// the only place that reaches `BOOM_SEED` directly, hence the
+    /// placement outside `random.rs`): seed `0x03B0_0000` makes the
+    /// class's next pair (59, 255), so at a 240-fixed-degree spread
+    /// (`spread_bam` = 2863311360) the quotient is -2200819712, which
+    /// does not fit `int`; the cast wraps it to +2094147584
+    /// (hand-computed from the reference constants) and the slope comes
+    /// out `finetangent[0]`, not `finetangent[4095]`.
+    #[test]
+    fn hitscan_int_cast_wraps_like_gcc()
+    {
+        let _g = ENGINE_STATICS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _boom_latch = ClearBoomLatch;
+
+        reset_rng_state();
+        latch_options(1993, 2);
+        reseed();
+
+        unsafe
+        {
+            super::BOOM_SEED[PrClass::Mbf21 as usize] = 0x03B0_0000;
+        }
+
+        let angle = crate::doom::m_random::P_RandomHitscanAngle(PrClass::Mbf21, 240 * FRACUNIT);
+
+        assert_eq!(angle, 2094147584, "the cast wrapped the out-of-int quotient");
+
+        reset_rng_state();
+        latch_options(1993, 2);
+        reseed();
+
+        unsafe
+        {
+            super::BOOM_SEED[PrClass::Mbf21 as usize] = 0x03B0_0000;
+        }
+
+        let slope = crate::doom::m_random::P_RandomHitscanSlope(PrClass::Mbf21, 240 * FRACUNIT);
+
+        assert_eq!(slope, crate::doom::tables::finetangent[0], "wrapped positive takes the >ANG90 arm");
     }
 }
