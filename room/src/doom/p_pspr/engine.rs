@@ -84,6 +84,57 @@ pub unsafe extern "C" fn P_SetPsprite(player: *mut PlayerT, position: c_int, stn
     }
 }
 
+/// dsda's `P_SetPspritePtr` (`p_pspr.c:97-155`): [`P_SetPsprite`]'s
+/// state-runner loop on the CALLER's psprite slot -- the mbf21 weapon
+/// jump family (`A_WeaponJump` / `A_CheckAmmo` / `A_RefireTo`) receives
+/// the running `psp` and must re-point THAT slot, not a position-indexed
+/// one (vanilla never needed the ptr spelling, so this landed with the
+/// C3 weapon batch). The loop is [`P_SetPsprite`]'s verbatim twin minus
+/// the slot computation; no C declarer exists for the dsda-only name,
+/// so it stays an unexported Rust entry (zero wasm export churn).
+///
+/// # Safety
+///
+/// Same contract as [`P_SetPsprite`]: `player` must be a valid,
+/// non-null pointer to an initialised `PlayerT`; `psp` must point into
+/// that player's `psprites`; `stnum` must be a valid state index or 0.
+pub unsafe extern "C" fn P_SetPspritePtr(player: *mut PlayerT, psp: *mut PspdefT, stnum: c_int)
+{
+    let mut stnum = stnum;
+    loop
+    {
+        if stnum == 0
+        {
+            (*psp).state = std::ptr::null_mut();
+            break;
+        }
+
+        let state = &mut info::states[stnum as usize] as *mut State;
+        (*psp).state = state as *mut crate::doom::d_player::state_t;
+        (*psp).tics = (*state).tics;
+
+        if (*state).misc1 != 0
+        {
+            (*psp).sx = (*state).misc1 << FRACBITS;
+            (*psp).sy = (*state).misc2 << FRACBITS;
+        }
+
+        // Call action routine.
+        if let Some(action) = (*state).action
+        {
+            let action: unsafe extern "C" fn(*mut PlayerT, *mut PspdefT) =
+                std::mem::transmute(action);
+            action(player, psp);
+            if(*psp).state.is_null() { break; }
+        }
+
+        // Read nextstate from psp->state (action may have changed it).
+        stnum = ((*psp).state as *mut State).read().nextstate;
+
+        if(*psp).tics != 0 { break; }
+    }
+}
+
 /// Recompute the horizontal (`swingx`) and vertical (`swingy`) weapon-bob
 /// offsets for the current tic using the player's `bob` amplitude.
 ///

@@ -63,6 +63,14 @@ pub static mut attackrange: fixed_t = 0;
 #[no_mangle]
 pub static mut aimslope: fixed_t = 0;
 
+/// The killough friend-aim mask of the current auto-aim traversal
+/// (dsda `p_map.c:2191` `static uint64_t aim_flags_mask`). Written by
+/// [`aim_line_attack_masked`] around its traversal and read by
+/// `ptr_aim_traverse`; zero outside a masked call, which makes the
+/// traverse arm provably dead for every vanilla caller (they cannot
+/// write it -- the pinned vanilla entry takes no mask).
+static mut AIM_FLAGS_MASK: c_int = 0;
+
 /// Path-traversal callback for `aim_line_attack` auto-aim.
 ///
 /// For each line intercept, narrows the vertical aim window (`topslope` /
@@ -125,6 +133,20 @@ pub unsafe extern "C" fn ptr_aim_traverse(in_: *mut intercept_t) -> c_uint
     let th = in_.d.thing as *mut mobj_t;
     if th == shootthing { return 1; }
     if(*th).flags & MF_SHOOTABLE == 0 { return 1; }
+
+    // killough 7/19/98, 8/2/98 (dsda `p_map.c:2282`): friends don't aim
+    // at friends (except players), at least not first. Only the mbf21
+    // weapon attack family passes a nonzero mask (the vanilla entry
+    // structurally cannot); the `!= 0` gate short-circuits the shared
+    // three-way AND to false for mask 0 -- bit-exact with the reference
+    // expression for every caller.
+    if AIM_FLAGS_MASK != 0
+        && ((*th).flags & (*shootthing).flags & AIM_FLAGS_MASK) != 0
+        && (*th).player.is_null()
+    {
+        return 1;
+    }
+
     let dist = FixedMul(attackrange, in_.frac);
     let thingtopslope = FixedDiv((*th).z + (*th).height - shootz, dist);
     if thingtopslope < bottomslope { return 1; }
@@ -358,6 +380,42 @@ pub unsafe extern "C" fn aim_line_attack(
     );
     if !linetarget.is_null() { return aimslope; }
     0
+}
+
+/// The MBF-lineage 4-parameter `P_AimLineAttack` (dsda `p_map.c:2538`,
+/// `aim_flags_mask` store at `:2561`): the vanilla auto-aim with a
+/// target-mask threaded to the traversal -- friends of the shooter
+/// sharing a mask bit are skipped as aims (unless they are players).
+/// Landed for the mbf21 weapon attack family, which is its only
+/// consumer set (`A_WeaponMeleeAttack` aims `MF_FRIEND`-masked;
+/// `p_pspr/mbf21.rs`'s player-missile twin aims the same way, dsda
+/// `dsda/aim.c:80`); the pinned vanilla [`aim_line_attack`] entry above
+/// keeps its 3-parameter C ABI untouched and reads the mask at its
+/// default 0.
+///
+/// The mask store wraps the shared traversal and resets it afterwards:
+/// the reference overwrites the static on every call, so a trailing
+/// reset is unobservable there, while here it is what keeps the
+/// vanilla entry (which cannot write the static) mask-clean for the
+/// next caller.
+///
+/// # Safety
+///
+/// Same contract as [`aim_line_attack`]: `t1` must be a valid pointer
+/// to a live `mobj_t` (null is substituted); map data must be
+/// initialised. Single-threaded sim only (the mask static).
+#[doc(alias = "P_AimLineAttack")]
+pub unsafe extern "C" fn aim_line_attack_masked(
+    t1: *mut mobj_t,
+    angle: c_uint,
+    distance: fixed_t,
+    mask: c_int,
+) -> fixed_t
+{
+    AIM_FLAGS_MASK = mask;
+    let slope = aim_line_attack(t1, angle, distance);
+    AIM_FLAGS_MASK = 0;
+    slope
 }
 
 /// Fire a hitscan attack from `t1` with the given `angle`, `distance`,

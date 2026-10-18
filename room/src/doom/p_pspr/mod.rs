@@ -24,6 +24,13 @@
 //!   `A_FireMissile`, `A_FirePlasma`, `A_FireBFG`, `A_BFGSpray`) and
 //!   the shared hitscan helpers (`P_BulletSlope`, `P_GunShot`), plus
 //!   the projectile mobjinfo regression tests
+//! - `mbf21.rs` -- the mbf21 weapon codepointers (F3-C C3-T4a): the
+//!   WEAPON half of the 28 (`A_WeaponProjectile`,
+//!   `A_WeaponBulletAttack`, `A_WeaponMeleeAttack`, `A_WeaponSound`,
+//!   `A_WeaponAlert`, `A_WeaponJump`, `A_ConsumeAmmo`, `A_CheckAmmo`,
+//!   `A_RefireTo`, `A_GunFlashTo`), tier-gated bodies with tier-blind
+//!   resolution through the deh action-name path (`deh/mbf21.rs`
+//!   `BexptrArgs::weapon_action`)
 //! - `anchor.rs` -- the link anchor keeping every `#[no_mangle]`
 //!   symbol alive
 //!
@@ -118,6 +125,7 @@ pub mod actions;
 pub mod anchor;
 pub mod dtmc;
 pub mod engine;
+pub mod mbf21;
 pub mod state;
 pub mod weapons;
 
@@ -125,7 +133,7 @@ pub mod weapons;
 //* paths (p_inter, p_user, p_mobj, and the in-module actions).
 pub use engine::{
     P_BringUpWeapon, P_CalcSwing, P_CheckAmmo, P_DropWeapon, P_FireWeapon, P_MovePsprites,
-    P_SetPsprite, P_SetupPsprites,
+    P_SetPsprite, P_SetPspritePtr, P_SetupPsprites,
 };
 
 //* path-stability re-export: the weapon actions keep their

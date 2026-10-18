@@ -60,6 +60,8 @@
 
 use std::ffi::c_int;
 
+use crate::doom::d_player::{PspdefT, PlayerT};
+
 use crate::doom::info::{
     MT_BABY, MT_BRUISER, MT_BRUISERSHOT, MT_CYBORG, MT_FATSO, MT_HEADSHOT, MT_KNIGHT, MT_SKULL,
     MT_SPIDER, MT_TROOPSHOT, MT_UNDEAD, MT_VILE, NUMMOBJTYPES, NUMSTATES,
@@ -449,14 +451,14 @@ pub const TI_ARGSSHIFT: u16 = 2;
 
 /// One row's mbf21 arg metadata -- the `argcount` / `default_args` /
 /// `ti_flags` / `cptr` columns of dsda's `deh_bexptr` (`d_deh.c:1402-1409`).
-/// The action POINTER carries the C3-landed bodies: rows 0-17, the
-/// whole ACTOR half of the table (`p_enemy/mbf21.rs` -- the batch-4
-/// spawn/attack five, the batch-1 tracer/heal/alert five, the batch-2
-/// jump six, the batch-3 flag mutators `A_AddFlags` /
-/// `A_RemoveFlags`). Rows 18-27 (the weapon half) stay `None` until
-/// their C4 dispatch, and a `[CODEPTR]` naming a `None` row defers the
-/// pointer write through the pending-row mechanism -- the only
-/// remaining path that populates it.
+/// The action POINTER carries the C3-landed bodies: rows 0-17 in
+/// [`Self::action`] (the whole ACTOR half, `p_enemy/mbf21.rs`) and rows
+/// 18-27 in [`Self::weapon_action`] (the WEAPON half,
+/// `p_pspr/mbf21.rs` -- the dsda `cptr` slot is unprototyped, so the
+/// table mirrors its two call ABIs as two columns). Every row of the
+/// 28 carries its body, so the C2 pending-row deferral has no
+/// remaining population: a `[CODEPTR]` naming any row resolves
+/// tier-blind at apply time, exactly like a vanilla pointer.
 pub struct BexptrArgs
 {
     /// The BEX mnemonic as dsda's table spells it (`d_deh.c:1515-1542`).
@@ -477,7 +479,18 @@ pub struct BexptrArgs
     /// transmutes at the `states[].action` write (whose zero-arg `fn()`
     /// spelling is the unprototyped-table convention) and the post-pass
     /// matches state pointers against the row by function address.
-    pub action: Option<unsafe extern "C" fn(*mut crate::doom::p_telept::mobj_t)>
+    /// Rows 0-17 (the whole ACTOR half) carry it; the weapon half's
+    /// bodies live in [`Self::weapon_action`] -- dsda's `cptr` is one
+    /// UNPROTOTYPED slot that the psprite runner calls with
+    /// `(player, psp)` and the mobj runner with `(actor)`, so this
+    /// table mirrors the two ABIs as two columns.
+    pub action: Option<unsafe extern "C" fn(*mut crate::doom::p_telept::mobj_t)>,
+    /// The landed WEAPON body (rows 18-27), in the psprite runner's
+    /// `(player_t *, pspdef_t *)` action ABI (`p_pspr.c:124`
+    /// `state->action(player, psp)`). Resolved and pointer-matched
+    /// through the identical tier-blind path as [`Self::action`].
+    pub weapon_action:
+        Option<unsafe extern "C" fn(*mut PlayerT, *mut PspdefT)>
 }
 
 const fn bexptr(
@@ -494,16 +507,38 @@ const fn bexptr(
         argcount,
         default_args,
         ti_flags,
-        action
+        action,
+        weapon_action: None
+    }
+}
+
+const fn weapon_bexptr(
+    lookup: &'static str,
+    argcount: usize,
+    default_args: [i64; 8],
+    ti_flags: u16,
+    weapon_action: Option<
+        unsafe extern "C" fn(*mut PlayerT, *mut PspdefT)
+    >
+) -> BexptrArgs
+{
+    BexptrArgs
+    {
+        lookup,
+        argcount,
+        default_args,
+        ti_flags,
+        action: None,
+        weapon_action
     }
 }
 
 /// The 28 new mbf21 codepointers, in dsda's table order
 /// (`d_deh.c:1515-1542`); defaults per the same rows (`1 * FRACUNIT`
-/// expands to 65536). Landed bodies resolve at deh apply time
-/// (tier-blind, exactly like a vanilla pointer); the unlanded rows
-/// still defer the pointer write through the pending mechanism while
-/// the post-parse pass runs against the row's metadata either way (the
+/// expands to 65536). Every row carries its landed body (actor half in
+/// `p_enemy/mbf21.rs`, weapon half in `p_pspr/mbf21.rs`) and resolves
+/// at deh apply time tier-blind, exactly like a vanilla pointer; the
+/// post-parse pass runs against the row's metadata either way (the
 /// patch's intent is knowable from the `[CODEPTR]` line it named), so
 /// excess-args errors and default fills behave exactly as the reference
 /// computes them.
@@ -527,18 +562,17 @@ pub const MBF21_BEXPTRS: &[BexptrArgs] =
     bexptr("A_JumpIfFlagsSet", 3, [0; 8], 0, Some(crate::doom::p_enemy::mbf21::action_jump_if_flags_set)),
     bexptr("A_AddFlags", 2, [0; 8], 0, Some(crate::doom::p_enemy::mbf21::action_add_flags)),
     bexptr("A_RemoveFlags", 2, [0; 8], 0, Some(crate::doom::p_enemy::mbf21::action_remove_flags)),
-    bexptr("A_WeaponProjectile", 5, [0; 8], TI_ARGS1, None),
-    bexptr("A_WeaponBulletAttack", 5, [0, 0, 1, 5, 3, 0, 0, 0], 0, None),
-    bexptr("A_WeaponMeleeAttack", 5, [2, 10, 65536, 0, 0, 0, 0, 0], 0, None),
-    bexptr("A_WeaponSound", 2, [0; 8], 0, None),
-    bexptr("A_WeaponAlert", 0, [0; 8], 0, None),
-    bexptr("A_WeaponJump", 2, [0; 8], 0, None),
-    bexptr("A_ConsumeAmmo", 1, [0; 8], 0, None),
-    bexptr("A_CheckAmmo", 2, [0; 8], 0, None),
-    bexptr("A_RefireTo", 2, [0; 8], 0, None),
-    bexptr("A_GunFlashTo", 2, [0; 8], 0, None)
+    weapon_bexptr("A_WeaponProjectile", 5, [0; 8], TI_ARGS1, Some(crate::doom::p_pspr::mbf21::action_weapon_projectile)),
+    weapon_bexptr("A_WeaponBulletAttack", 5, [0, 0, 1, 5, 3, 0, 0, 0], 0, Some(crate::doom::p_pspr::mbf21::action_weapon_bullet_attack)),
+    weapon_bexptr("A_WeaponMeleeAttack", 5, [2, 10, 65536, 0, 0, 0, 0, 0], 0, Some(crate::doom::p_pspr::mbf21::action_weapon_melee_attack)),
+    weapon_bexptr("A_WeaponSound", 2, [0; 8], 0, Some(crate::doom::p_pspr::mbf21::action_weapon_sound)),
+    weapon_bexptr("A_WeaponAlert", 0, [0; 8], 0, Some(crate::doom::p_pspr::mbf21::action_weapon_alert)),
+    weapon_bexptr("A_WeaponJump", 2, [0; 8], 0, Some(crate::doom::p_pspr::mbf21::action_weapon_jump)),
+    weapon_bexptr("A_ConsumeAmmo", 1, [0; 8], 0, Some(crate::doom::p_pspr::mbf21::action_consume_ammo)),
+    weapon_bexptr("A_CheckAmmo", 2, [0; 8], 0, Some(crate::doom::p_pspr::mbf21::action_check_ammo)),
+    weapon_bexptr("A_RefireTo", 2, [0; 8], 0, Some(crate::doom::p_pspr::mbf21::action_refire_to)),
+    weapon_bexptr("A_GunFlashTo", 2, [0; 8], 0, Some(crate::doom::p_pspr::mbf21::action_gun_flash_to))
 ];
-
 /// `TI_ARGS1` (the first arg carries a thing index; `d_deh.c:1414`).
 pub const TI_ARGS1: u16 = 1 << TI_ARGSSHIFT;
 

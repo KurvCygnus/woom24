@@ -171,7 +171,7 @@ fn fixed_to_angle(a: c_int) -> angle_t { ((a as i64 as u64).wrapping_mul(ANG1 as
 /// the ANG1 rounding remainder (e.g. 45 fixed degrees: this form lands
 /// at ANG45 exactly, the LUT multiply at `ANG45 - 32`), and the spawn
 /// pair's observable angle is the division form.
-fn deg_to_bam(deg: c_int) -> angle_t { (((deg as i64) << 16) / 360) as angle_t }
+pub(crate) fn deg_to_bam(deg: c_int) -> angle_t { (((deg as i64) << 16) / 360) as angle_t }
 
 /// `AngleToSlope` (dsda `tables.h:118-134`, the clamped finetangent
 /// projection the developer annex mandates for the pitch/spread args --
@@ -207,7 +207,10 @@ fn angle_to_slope(a: c_int) -> fixed_t
 /// `DegToSlope` (dsda `tables.h:135-140`): fixed-point degrees in,
 /// clamped finetangent slope out. The negative arm negates the BAM
 /// ANGLE, not the slope (`AngleToSlope(-(int)FixedToAngle(-a))`).
-fn deg_to_slope(a: fixed_t) -> fixed_t
+/// `pub(crate)` for the weapon-projectile sibling (`p_pspr/mbf21.rs`),
+/// whose `A_WeaponProjectile` pitch arg mandates the identical helper
+/// (dsda `p_pspr.c:1256`; the monster twin `p_enemy.c:3306`).
+pub(crate) fn deg_to_slope(a: fixed_t) -> fixed_t
 {
     // ! `-a` on `INT_MIN` is the reference's own UB; wrapping keeps the
     // defined range exact.
