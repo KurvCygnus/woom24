@@ -555,10 +555,7 @@ pub unsafe extern "C" fn check_position(thing: *mut mobj_t, x: fixed_t, y: fixed
     // protocol, and the extra increment is observable through the dedup
     // compare alone. (The spec-pinned 5ebd1c78 form was unconditional;
     // dsda later gated it, so ours matches HEAD with no deviation.)
-    if crate::doom::compat::queries::mbf21_extra_validcount()
-    {
-        validcount = validcount.wrapping_add(1);
-    }
+    if crate::doom::compat::queries::mbf21_extra_validcount() { validcount = validcount.wrapping_add(1); }
 
     for bx in xl..=xh { for by in yl..=yh { if P_BlockLinesIterator(bx, by, Some(pit_check_line)) == 0 { return 0; } } }
 

@@ -520,9 +520,10 @@ pub fn mbf21_codepointers() -> bool { is_mbf21() }
 /// they should be", dsda's comment). Vanilla/Boom/Mbf keep the single
 /// top-of-function bump -- their byte-frozen stamp protocol -- and the
 /// gate follows the reference exactly: the spec-pinned 5ebd1c78 form of
-/// the increment was UNCONDITIONAL (p_map.c:919, "// heretic - this
-/// must be incremented before iterating over the lines") and dsda later
-/// gated it on `mbf21`, so ours needs no deviation ruling.
+/// the increment was UNCONDITIONAL (the "// heretic - this must be
+/// incremented before iterating over the lines" comment at p_map.c:915,
+/// the `validcount++` at :916, anchor L916-L920) and dsda later gated
+/// it on `mbf21`, so ours needs no deviation ruling.
 pub fn mbf21_extra_validcount() -> bool { is_mbf21() }
 
 #[cfg(test)]
