@@ -71,9 +71,9 @@ fn fixed_to_angle(a: c_int) -> u32 { ((a as i64 as u64).wrapping_mul(ANG1 as u64
 /// statement order:
 ///
 /// 1. absolutize the spread (`FixedToAngle` cannot take a negative,
-///    `m_random.c:175-177`) -- `!` the reference's `-spread` on
-///    `INT_MIN` is C UB; the wrapping negation keeps every defined
-///    input bit-exact (the `p_enemy/mbf21.rs` abs precedent);
+///    `m_random.c:175-177`) -- the reference's `-spread` on `INT_MIN`
+///    is C UB there; the wrapping negation keeps every defined input
+///    bit-exact (the `p_enemy/mbf21.rs` abs precedent);
 /// 2. `spread_bam = FixedToAngle(spread)` in int64 (the u32 BAM
 ///    zero-extends; a >360-fixed-degree spread wraps in `angle_t`
 ///    exactly like the reference's cast);
@@ -119,15 +119,22 @@ pub fn P_RandomHitscanSlope(class: PrClass, spread: c_int) -> c_int
     else if angle.wrapping_neg() > ANG90 as c_int { finetangent[4095] }
     else
     {
-        // ! The formula index reaches FINEANGLES/2 exactly at the
-        // `-angle == ANG90` boundary -- C then reads one past the
-        // 4096-slot table (`tables.h:100`). That input is NOT
-        // constructible through [`P_RandomHitscanAngle`] (the
-        // `FixedToAngle` staircase never lands on `ANG90*255/d` for any
-        // drawable `t1 - t2 = -d`), so the guard is defensive totality
-        // only -- saturating to the last slot, the same
-        // continuity-preserving choice as the `p_enemy/mbf21.rs`
-        // `AngleToSlope` port -- leaving every in-range index untouched.
+        // ! LOAD-BEARING: the `-angle == ANG90` boundary IS constructible
+        // through [`P_RandomHitscanAngle`] by direct construction -- the
+        // BAM wrap of a WAD-authored spread: `fixed_to_angle(754_882_605)`
+        // truncates to exactly `0xFF000000` (the staircase point
+        // `s*ANG1 = 0x1FFF_0000_0000`), and `0xFF000000 = ANG90*255/64`,
+        // so the drawable pair delta `t1 - t2 = -64` yields
+        // `angle == -ANG90` exactly (pinned by the `boom.rs` regression
+        // test). The index then computes `ANG90 - angle = 2*ANG90`, which
+        // overflows the signed int -- dsda's C is UB there (`m_random.c:199`),
+        // and under gcc's wrap `INT_MIN >> 19 = -4096` reads ~4096 slots
+        // BEFORE the table, not past it. Dehacked spread args are
+        // unbounded ints (`developer_spec.md:260/:406`) and WAD input
+        // must not panic, so the port saturates to the last slot (the
+        // continuity-preserving choice, the C3 guard posture also taken
+        // by the `p_enemy/mbf21.rs` `AngleToSlope` port); every in-range
+        // index is untouched.
         let index = ((ANG90 as c_int).wrapping_sub(angle) >> ANGLETOFINESHIFT) as usize;
 
         finetangent[index.min(4095)]

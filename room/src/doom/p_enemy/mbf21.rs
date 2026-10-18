@@ -3008,9 +3008,10 @@ FRAME 7 = A_RemoveFlags\n";
     /// routes to the table's zero-crossing slot, 1 fixed degree routes
     /// through FixedToAngle into the finetangent index, >90 degrees
     /// clamps to finetangent[0], and the negative arm negates the BAM
-    /// ANGLE (not the slope). The -a == ANG90 boundary -- where C reads
-    /// one past the table -- saturates to the last slot (the `// !`
-    /// guard).
+    /// ANGLE (not the slope). The -a == ANG90 boundary -- where the C
+    /// index arithmetic overflows the signed int (UB; gcc's wrap reads
+    /// ~4096 slots before the table) -- saturates to the last slot (the
+    /// guard documented at `angle_to_slope`).
     #[test]
     fn deg_to_slope_matches_the_finetangent_approximation()
     {

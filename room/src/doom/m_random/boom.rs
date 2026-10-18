@@ -1099,4 +1099,53 @@ mod tests
 
         assert_eq!(slope, crate::doom::tables::finetangent[0], "wrapped positive takes the >ANG90 arm");
     }
+
+    /// The slope guard's LOAD-BEARING case (fix-round review finding):
+    /// the `-angle == ANG90` boundary IS constructible from WAD input,
+    /// by direct construction through the BAM wrap -- spread
+    /// `754_882_605` truncates (`as u32`) to `spread_bam = 0xFF000000`
+    /// exactly (the staircase point `s*ANG1 = 0x1FFF_0000_0000`), and
+    /// `0xFF000000 = ANG90*255/64`, so the drawable pair (191, 255)
+    /// -- delta -64 -- yields `angle == -ANG90` exactly. The index
+    /// arithmetic then overflows the signed int (`ANG90 - angle =
+    /// 2*ANG90`; dsda's C is UB at `m_random.c:199`; gcc's wrap makes
+    /// `INT_MIN >> 19 = -4096`, reading ~4096 slots BEFORE the table);
+    /// without the saturation guard the port would slice-panic from
+    /// dehacked-authored spread args (`developer_spec.md:260/:406` are
+    /// unbounded ints). Crafted `pr_mbf21` seed `0x0BF0_0030` produces
+    /// exactly the pair (191, 255); hand-computed from the reference
+    /// constants, this test module being the only place that reaches
+    /// `BOOM_SEED` directly.
+    #[test]
+    fn hitscan_slope_guard_survives_the_exact_neg_ang90_boundary()
+    {
+        let _g = ENGINE_STATICS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _boom_latch = ClearBoomLatch;
+
+        reset_rng_state();
+        latch_options(1993, 2);
+        reseed();
+
+        unsafe
+        {
+            super::BOOM_SEED[PrClass::Mbf21 as usize] = 0x0BF0_0030;
+        }
+
+        let angle = crate::doom::m_random::P_RandomHitscanAngle(PrClass::Mbf21, 754_882_605);
+
+        assert_eq!(angle, -1_073_741_824, "the boundary lands at -ANG90 exactly");
+
+        reset_rng_state();
+        latch_options(1993, 2);
+        reseed();
+
+        unsafe
+        {
+            super::BOOM_SEED[PrClass::Mbf21 as usize] = 0x0BF0_0030;
+        }
+
+        let slope = crate::doom::m_random::P_RandomHitscanSlope(PrClass::Mbf21, 754_882_605);
+
+        assert_eq!(slope, crate::doom::tables::finetangent[4095], "the saturated last slot, not a panic");
+    }
 }
