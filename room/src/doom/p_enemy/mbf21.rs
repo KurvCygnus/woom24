@@ -1389,7 +1389,7 @@ unsafe fn splash_damage(dist: c_int) -> c_int
     }
     else
     {
-        (BOMB_DAMAGE * (BOMB_DISTANCE - dist) / BOMB_DISTANCE) + 1
+        BOMB_DAMAGE.wrapping_mul(BOMB_DISTANCE - dist) / BOMB_DISTANCE + 1
     }
 }
 
@@ -1486,11 +1486,16 @@ unsafe fn radius_attack_mbf21(spot: *mut mobj_t, source: *mut mobj_t, damage: c_
     // dsda's `dist = (distance+MAXRADIUS)<<FRACBITS` (`:2948`): the
     // DISTANCE arg drives the sweep extent where the vanilla 3-param
     // attack used the damage.
-    let dist = (distance + MAXRADIUS) << FRACBITS;
-    let yh = ((*spot).y + dist - bmaporgy) >> MAPBLOCKSHIFT;
-    let yl = ((*spot).y - dist - bmaporgy) >> MAPBLOCKSHIFT;
-    let xh = ((*spot).x + dist - bmaporgx) >> MAPBLOCKSHIFT;
-    let xl = ((*spot).x - dist - bmaporgx) >> MAPBLOCKSHIFT;
+    // ! Deh-authored ints are unbounded, so every arithmetic touched by
+    // them wraps explicitly (`wrapping_*`, matching gcc's release-wrap
+    // bit-for-bit at the extremes where debug builds would panic) --
+    // the policy for the whole attack triple: the sweep extent, the
+    // splash product, the damage ladders and the melee range below.
+    let dist = distance.wrapping_add(MAXRADIUS) << FRACBITS;
+    let yh = (*spot).y.wrapping_add(dist).wrapping_sub(bmaporgy) >> MAPBLOCKSHIFT;
+    let yl = (*spot).y.wrapping_sub(dist).wrapping_sub(bmaporgy) >> MAPBLOCKSHIFT;
+    let xh = (*spot).x.wrapping_add(dist).wrapping_sub(bmaporgx) >> MAPBLOCKSHIFT;
+    let xl = (*spot).x.wrapping_sub(dist).wrapping_sub(bmaporgx) >> MAPBLOCKSHIFT;
 
     BOMB_SPOT = spot;
     // The heretic pod arm (`:2887-2892`) is dead: no Raven tier.
@@ -1594,7 +1599,8 @@ pub unsafe extern "C" fn action_monster_bullet_attack(actor: *mut mobj_t)
         // through `P_RandomHitscanSlope` (which re-calls the angle
         // helper, `m_random.c:189-191`) -- five `PrClass::Mbf21` draws
         // per bullet.
-        let damage = (P_Random_class(PrClass::Mbf21) % damagemod + 1) * damagebase;
+        let damage =
+            (P_Random_class(PrClass::Mbf21) % damagemod + 1).wrapping_mul(damagebase);
         // `(int)actor->angle + int` in the reference (`:3346`): gcc's
         // wrapping int add, converted back to `angle_t` at the
         // `P_LineAttack` call -- the same bits through the i32
@@ -1637,8 +1643,11 @@ pub unsafe extern "C" fn action_monster_melee_attack(actor: *mut mobj_t)
     // `actor->info->meleerange` reads.
     if range == 0 { range = MOBJ_EXT[(*actor).mobjtype as usize].meleerange; }
 
-    // The target-radius adjustment (`:3378`).
-    range += (*((*(*actor).target).info as *mut MobjInfo)).radius - 20 * FRACUNIT;
+    // The target-radius adjustment (`:3378`) -- wrapping like every
+    // deh-authored arithmetic here (the `// !` policy on the sweep).
+    range = range.wrapping_add(
+        (*((*(*actor).target).info as *mut MobjInfo)).radius.wrapping_sub(20 * FRACUNIT),
+    );
 
     super::attacks::action_face_target(actor);
 
@@ -1651,7 +1660,7 @@ pub unsafe extern "C" fn action_monster_melee_attack(actor: *mut mobj_t)
     // the observable prefix (face, range gate, sound).
     if damagemod == 0 { return; }
 
-    let damage = (P_Random_class(PrClass::Mbf21) % damagemod + 1) * damagebase;
+    let damage = (P_Random_class(PrClass::Mbf21) % damagemod + 1).wrapping_mul(damagebase);
 
     P_DamageMobj((*actor).target, actor, actor, damage);
 }
@@ -3972,7 +3981,7 @@ FRAME 7 = A_MonsterMeleeAttack\n";
             let before = crate::doom::m_random::rndindex;
             action_monster_bullet_attack(actor);
             let after = crate::doom::m_random::rndindex;
-            assert_eq!(after - before, 5, "one default bullet, five draws");
+            assert_eq!(after.wrapping_sub(before) & 0xff, 5, "one default bullet, five draws");
         }
 
         let _ = &mut world;
@@ -4041,14 +4050,14 @@ FRAME 7 = A_MonsterMeleeAttack\n";
             let before = crate::doom::m_random::rndindex;
             action_monster_bullet_attack(actor);
             let after = crate::doom::m_random::rndindex;
-            assert_eq!(after - before, 10, "two bullets, five draws each");
+            assert_eq!(after.wrapping_sub(before) & 0xff, 10, "two bullets, five draws each");
 
             // Zero count: no draws at all.
             arm_args(actor, S_VILE_HEAL1, [45 * FRACUNIT as i64, 30 * FRACUNIT as i64, 0, 3, 5, 0, 0, 0]);
             let before = crate::doom::m_random::rndindex;
             action_monster_bullet_attack(actor);
             let after = crate::doom::m_random::rndindex;
-            assert_eq!(after - before, 0, "a zero bullet count never draws");
+            assert_eq!(after.wrapping_sub(before) & 0xff, 0, "a zero bullet count never draws");
 
             // Null target: the reference's own guard, before any draw.
             (*actor).target = std::ptr::null_mut();
@@ -4056,7 +4065,7 @@ FRAME 7 = A_MonsterMeleeAttack\n";
             let before = crate::doom::m_random::rndindex;
             action_monster_bullet_attack(actor);
             let after = crate::doom::m_random::rndindex;
-            assert_eq!(after - before, 0, "null target: no draws");
+            assert_eq!(after.wrapping_sub(before) & 0xff, 0, "null target: no draws");
 
             // The damagemod-0 refusal: the face/sound/aim prefix is
             // RNG-free, so the stop is total.
@@ -4065,7 +4074,7 @@ FRAME 7 = A_MonsterMeleeAttack\n";
             let before = crate::doom::m_random::rndindex;
             action_monster_bullet_attack(actor);
             let after = crate::doom::m_random::rndindex;
-            assert_eq!(after - before, 0, "damagemod 0: no draws");
+            assert_eq!(after.wrapping_sub(before) & 0xff, 0, "damagemod 0: no draws");
         }
 
         set_live_complevel(Complevel::Vanilla);
@@ -4080,7 +4089,7 @@ FRAME 7 = A_MonsterMeleeAttack\n";
             let before = crate::doom::m_random::rndindex;
             action_monster_bullet_attack(actor);
             let after = crate::doom::m_random::rndindex;
-            assert_eq!(after - before, 0, "below the tier: no draws");
+            assert_eq!(after.wrapping_sub(before) & 0xff, 0, "below the tier: no draws");
         }
 
         let _ = &mut world;
@@ -4186,7 +4195,7 @@ FRAME 7 = A_MonsterMeleeAttack\n";
             action_monster_melee_attack(actor);
             let after = crate::doom::m_random::rndindex;
             assert_eq!((*target).health, 100 - expected, "the far target is untouched");
-            assert_eq!(after - before, 0, "the range gate stops before the roll");
+            assert_eq!(after.wrapping_sub(before) & 0xff, 0, "the range gate stops before the roll");
 
             // Back in range, but the same-team friend gate (MBF's
             // killough 7/18/98 rule, p_enemy.c:157-158) refuses too.
@@ -4197,7 +4206,7 @@ FRAME 7 = A_MonsterMeleeAttack\n";
             action_monster_melee_attack(actor);
             let after = crate::doom::m_random::rndindex;
             assert_eq!((*target).health, 100 - expected, "the friend target is untouched");
-            assert_eq!(after - before, 0, "the friend gate stops before the roll");
+            assert_eq!(after.wrapping_sub(before) & 0xff, 0, "the friend gate stops before the roll");
             (*actor).flags = 0;
             (*target).flags = MF_SHOOTABLE;
 
@@ -4206,7 +4215,7 @@ FRAME 7 = A_MonsterMeleeAttack\n";
             let before = crate::doom::m_random::rndindex;
             action_monster_melee_attack(actor);
             let after = crate::doom::m_random::rndindex;
-            assert_eq!(after - before, 0, "damagemod 0: no roll");
+            assert_eq!(after.wrapping_sub(before) & 0xff, 0, "damagemod 0: no roll");
 
             // Null target: the reference's own guard.
             (*actor).target = std::ptr::null_mut();
@@ -4214,7 +4223,7 @@ FRAME 7 = A_MonsterMeleeAttack\n";
             let before = crate::doom::m_random::rndindex;
             action_monster_melee_attack(actor);
             let after = crate::doom::m_random::rndindex;
-            assert_eq!(after - before, 0, "null target: no roll");
+            assert_eq!(after.wrapping_sub(before) & 0xff, 0, "null target: no roll");
         }
 
         set_live_complevel(Complevel::Vanilla);
@@ -4500,6 +4509,170 @@ FRAME 7 = A_MonsterMeleeAttack\n";
             (*cybie_row).painchance = cybie_painchance;
             crate::doom::m_random::prndindex = prnd_before;
             crate::doom::m_random::rndindex = rnd_before;
+        }
+
+        let _ = &mut world;
+    }
+
+    /// The hspread/vspread PAIR ORDER, observed geometrically (fix-round
+    /// 1 rider): with the reseeded chain the bullet's pairs are
+    /// (v2,v3) = (10,193) for the angle and (v4,v5) = (98,219) for the
+    /// slope, so an hspread of 2 degrees deviates the ray laterally by
+    /// ~1.4 degrees (inside the 8-unit target radius at 256 map units)
+    /// while a vspread of 30 degrees would throw the angle pair's
+    /// 30*183/255 = 21.4-degree lateral swing far outside it. A body
+    /// that swapped the two pairs would feed 30 degrees to the ANGLE
+    /// (a clean miss) and 2 degrees to the SLOPE (level hit) -- the
+    /// health outcome flips, so this pin fails under any swap.
+    #[test]
+    fn monster_bullet_attack_spread_pairs_are_not_swapped()
+    {
+        boot_spawn_engine_once();
+
+        let mut world = World::install();
+
+        unsafe
+        {
+            let actor = mobj();
+            let target = mobj();
+            (*target).flags = MF_SHOOTABLE;
+            (*actor).x = 192 * FRACUNIT;
+            (*actor).y = 192 * FRACUNIT;
+            (*target).x = 448 * FRACUNIT; // 256 map units due east
+            (*target).y = 192 * FRACUNIT;
+            (*target).health = 1000;
+            (*target).radius = 8 * FRACUNIT; // thin: 1.4 degrees still lands
+            (*target).height = 200 * FRACUNIT; // tall: the slope window is wide
+            (*((*target).info as *mut MobjInfo)).mass = 100;
+            place_subsector(actor, world._subsector_box.as_mut_ptr());
+            place_subsector(target, world._subsector_box.as_mut_ptr());
+            world.link_thing(3, 1, target);
+            (*actor).target = target;
+            arm_args(
+                actor,
+                S_VILE_HEAL1,
+                [2 * FRACUNIT as i64, 30 * FRACUNIT as i64, 1, 3, 5, 0, 0, 0]
+            );
+
+            crate::doom::m_random::boom::reseed();
+            let mut replica = Mbf21Replica::after_reseed();
+            let _v1 = replica.draw();
+            let v2 = replica.draw();
+            let v3 = replica.draw();
+            let v4 = replica.draw();
+            let v5 = replica.draw();
+
+            // The chain precondition, self-checked: the wide angle pair
+            // belongs to hspread, the wide slope pair to vspread.
+            assert_eq!(v2 - v3, -183, "the angle pair's spread bytes");
+            assert_eq!(v4 - v5, -121, "the slope pair's spread bytes");
+
+            action_monster_bullet_attack(actor);
+
+            assert_eq!(
+                (*target).health,
+                1000 - (36 % 5 + 1) * 3,
+                "the level-slope shot lands; a swapped pair would miss"
+            );
+        }
+
+        let _ = &mut world;
+    }
+
+    /// Hostile deh-authored ints wrap like gcc instead of panicking in
+    /// debug builds (fix-round 1): an `A_RadiusDamage` with damage
+    /// 2^30 drives the sweep extent and the proportional splash product
+    /// through their wrapping ops -- the product of 2^30 and 48 is 0
+    /// mod 2^32, so the victim takes exactly the +1 floor; a bullet
+    /// with damagebase 2^30 leaves `la_damage` at the wrapped ladder
+    /// value (2 * 2^30 truncated to `i32::MIN`); and a melee target
+    /// whose info radius is `i32::MAX` wraps the range adjustment
+    /// negative, where the `P_CheckRange` gate refuses without a roll.
+    #[test]
+    fn hostile_int_args_wrap_like_gcc()
+    {
+        boot_spawn_engine_once();
+
+        let mut world = World::install();
+
+        unsafe
+        {
+            // The radius leg: damage 2^30, radius 80.
+            let spot = mobj();
+            (*spot).x = 192 * FRACUNIT;
+            (*spot).y = 192 * FRACUNIT;
+            (*spot).state = std::ptr::addr_of!(states[S_VILE_HEAL1 as usize]) as *mut crate::doom::p_telept::state_t;
+            place_subsector(spot, world._subsector_box.as_mut_ptr());
+            let victim = mobj();
+            (*victim).flags = MF_SHOOTABLE;
+            (*victim).x = 240 * FRACUNIT;
+            (*victim).y = 192 * FRACUNIT;
+            (*victim).health = 1000;
+            (*victim).radius = 16 * FRACUNIT;
+            (*((*victim).info as *mut MobjInfo)).mass = 100;
+            place_subsector(victim, world._subsector_box.as_mut_ptr());
+            world.link_thing(1, 1, victim);
+            arm_args(spot, S_VILE_HEAL1, [1073741824, 80, 0, 0, 0, 0, 0, 0]);
+
+            action_radius_damage(spot);
+
+            assert_eq!(
+                (*victim).health,
+                999,
+                "2^30 * 48 wraps to 0 mod 2^32: the splash is the +1 floor"
+            );
+
+            // The bullet leg: damagebase 2^30 into the void. The
+            // replica's first draw is 36, so the ladder is
+            // (36 % 5 + 1) * 2^30, truncated to i32::MIN.
+            let actor = mobj();
+            let void_target = mobj();
+            (*void_target).flags = MF_SHOOTABLE;
+            (*actor).target = void_target;
+            arm_args(actor, S_VILE_HEAL1, [0, 0, 1, 1073741824, 5, 0, 0, 0]);
+
+            crate::doom::m_random::boom::reseed();
+            let mut replica = Mbf21Replica::after_reseed();
+            let v1 = replica.draw();
+            let expected = (v1 % 5 + 1).wrapping_mul(1073741824);
+
+            action_monster_bullet_attack(actor);
+
+            // Copy the scratchpad out of the mutable static before the
+            // comparison (the assert_eq! reference is what clippy
+            // flags).
+            let la_damage = crate::doom::p_map::la_damage;
+            assert_eq!(
+                la_damage,
+                expected,
+                "the ladder wrapped at the multiply, dsda's truncation"
+            );
+
+            // The melee leg: an i32::MAX target radius wraps the range
+            // adjustment negative and the gate refuses before the roll.
+            let meleer = mobj();
+            let far = mobj();
+            (*far).flags = MF_SHOOTABLE;
+            (*far).x = 224 * FRACUNIT;
+            (*far).y = 192 * FRACUNIT;
+            (*far).health = 1000;
+            (*((*far).info as *mut MobjInfo)).radius = 2147483647;
+            (*((*far).info as *mut MobjInfo)).mass = 100;
+            (*meleer).x = 192 * FRACUNIT;
+            (*meleer).y = 192 * FRACUNIT;
+            (*meleer).target = far;
+            place_subsector(meleer, world._subsector_box.as_mut_ptr());
+            place_subsector(far, world._subsector_box.as_mut_ptr());
+            arm_args(meleer, S_VILE_HEAL1, [3, 8, 0, 0, 0, 0, 0, 0]);
+            let before = crate::doom::m_random::rndindex;
+            action_monster_melee_attack(meleer);
+            let after = crate::doom::m_random::rndindex;
+            assert_eq!((*far).health, 1000, "the wrapped range is refused");
+            assert_eq!(
+                after.wrapping_sub(before) & 0xff,
+                0,
+                "the gate stops before the roll"
+            );
         }
 
         let _ = &mut world;
