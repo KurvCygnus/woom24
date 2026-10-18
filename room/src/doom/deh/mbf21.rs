@@ -15,19 +15,55 @@
 //! guards exist to prevent -- layout drift away from the C ABI mirror --
 //! and rewrite ~1400 freeze-zone table literals. dsda embeds the mbf21
 //! columns in its own structs; we carry them alongside, one entry per
-//! table index, with the DeHacked applier as the only writer
+//! table index, with the DeHacked applier as the only RUNTIME writer
 //! (single-threaded boot path, like every other `-deh` write) and the
-//! consumers (C3) reading by index. The defaults are dsda's
-//! `dsda_ResetMobjInfo` row (`dsda/mobjinfo.c:33-45`): flags2 0, the
-//! groups at `*_DEFAULT` (0), no rip sound, `altspeed` = `NO_ALTSPEED`
-//! (-1), `meleerange` = `MELEERANGE` (64 << 16, `p_map.h:41`). A
-//! `-deh`-less boot leaves every slot at those defaults, so the
-//! no-patch = zero-change discipline holds structurally.
+//! consumers (C3) reading by index. The default rows are dsda's boot
+//! end state (`dsda_InitDoom`, `dsda/global.c:158-311`): every slot
+//! starts at the reset row (`dsda_InitializeMobjInfo` zero-callocs,
+//! `dsda/mobjinfo.c:92-105`; the copy loop then writes `flags2 = 0`,
+//! the `*_DEFAULT` groups, `sfx_None` rip, `NO_ALTSPEED`,
+//! `MELEERANGE`, `global.c:268-282` -- the same shape as
+//! `dsda_ResetMobjInfo`, `dsda/mobjinfo.c:33-45`, which itself only
+//! re-defaults NEWLY appended deh slots) and the per-type init
+//! overrides ride ON TOP (`global.c:286-310`, the "don't want to
+//! reorganize info.c structure for a few tweaks" block) -- see
+//! [`MOBJ_EXT`]. dsda runs that init ONCE at startup, complevel-blind
+//! (`dsda_InitGlobal` dispatches on game mode only, `global.c:678-691`;
+//! the call site `d_main.c:1969` sits inside `D_DoomMainSetup` before
+//! any `-deh` parse), so ours is complevel-blind too and precedes the
+//! applier the same way; a patch then overwrites columns wholesale,
+//! exactly like the reference.
+//!
+//! ## The corrected end state changes nothing observable today
+//!
+//! (C3-T3d-B observable-change analysis, verified by grep.) Today's
+//! only `flags2` readers are the mbf21 codepointer bodies
+//! (`p_enemy/mbf21.rs`: `A_JumpIfFlagsSet` / `A_AddFlags` /
+//! `A_RemoveFlags` -- tier-gated at runtime, reachable only through
+//! deh-authored states) and the spawn seed that copies this column
+//! into the per-thing word (`p_mobj/spawn.rs`, mirroring dsda
+//! `p_mobj.c:1739-1740`). Corrected defaults therefore change the
+//! per-thing `flags2` at spawn for the overridden types at ALL tiers
+//! -- dsda-exact at every tier, because dsda's own init is
+//! complevel-blind -- and no simulation byte moves anywhere else
+//! (goldens read no flags2). The `projectile_group` / `altspeed`
+//! override rows are the same story: no engine consumer exists yet;
+//! they land with their C3 consumers, mirroring dsda's readers.
+//!
+//! Enumerated but NOT carried here: dsda's per-type `droppeditem`
+//! rows (`global.c:286-289` -- no side-table column; the column lands
+//! with `A_DropItem`), `crashstate` (0 for every doom type, no
+//! override), and the `states`-table `STATEF_SKILL5FAST` seeding
+//! (`global.c:309-310` -- a STATE_EXT flags-column gap, tracked
+//! separately from this mobjinfo fix).
 #![allow(non_upper_case_globals)]
 
 use std::ffi::c_int;
 
-use crate::doom::info::{NUMMOBJTYPES, NUMSTATES};
+use crate::doom::info::{
+    MT_BABY, MT_BRUISER, MT_BRUISERSHOT, MT_CYBORG, MT_FATSO, MT_HEADSHOT, MT_KNIGHT, MT_SKULL,
+    MT_SPIDER, MT_TROOPSHOT, MT_UNDEAD, MT_VILE, NUMMOBJTYPES, NUMSTATES,
+};
 
 use crate::doom::m_fixed::FRACUNIT;
 
@@ -51,6 +87,11 @@ pub const PG_GROUPLESS: c_int = -1;
 /// `PG_END`: vanilla groups before the deh-authored ones
 /// (`PG_GROUPLESS`, `PG_DEFAULT`, `PG_BARON`, `PG_END`).
 pub const PG_END: c_int = 2;
+/// `PG_BARON`: the vanilla baron-fireball group (the `projectile_group_t`
+/// enum runs `PG_GROUPLESS`, `PG_DEFAULT`, `PG_BARON`, `PG_END`, dsda
+/// `info.h:6506-6509`); the baron / hell-knight pair is born in it
+/// (`dsda/global.c:302-303`).
+pub const PG_BARON: c_int = 1;
 /// `SG_END`: vanilla groups before the deh-authored ones
 /// (`splash_group_t`: `SG_DEFAULT`, `SG_END`).
 pub const SG_END: c_int = 1;
@@ -142,10 +183,72 @@ const MOBJ_EXT_DEFAULT: MobjMbf21 = MobjMbf21
     meleerange: MELEERANGE
 };
 
+//* --- The dsda per-type init overrides (C3-T3d-B) --------------------------
+//* dsda's `dsda_InitDoom` applies per-type mobjinfo overrides AFTER the
+//* reset/copy loop (`reference/dsda-doom/prboom2/src/dsda/global.c`
+//* :291-307). The dsda engine masks (`p_mobj.h:492-512`, the mbf-lineage
+//* 64-bit extension words) map BY NAME onto this table's positional
+//* encoding -- each const below is the positional mask (= 1 << row) of
+//* exactly the flag dsda names, per `MBF21_MOBJ_FLAG_MNEMONICS`
+//* (`spec.md:105-131`); the consistency is pinned by
+//* `override_masks_match_their_mnemonic_rows`.
+const MF2_SHORTMRANGE: u64 = 1 << 1;
+const MF2_DMGIGNORED: u64 = 1 << 2;
+const MF2_NORADIUSDMG: u64 = 1 << 3;
+const MF2_HIGHERMPROB: u64 = 1 << 5;
+const MF2_RANGEHALF: u64 = 1 << 6;
+const MF2_NOTHRESHOLD: u64 = 1 << 7;
+const MF2_LONGMELEE: u64 = 1 << 8;
+const MF2_MAP07BOSS1: u64 = 1 << 10;
+const MF2_MAP07BOSS2: u64 = 1 << 11;
+const MF2_E1M8BOSS: u64 = 1 << 12;
+const MF2_E2M8BOSS: u64 = 1 << 13;
+const MF2_E3M8BOSS: u64 = 1 << 14;
+const MF2_E4M6BOSS: u64 = 1 << 15;
+const MF2_E4M8BOSS: u64 = 1 << 16;
+const MF2_FULLVOLSOUNDS: u64 = 1 << 18;
+
+/// The `MOBJ_EXT` boot end state: the reset row everywhere, then dsda's
+/// per-type init overrides applied on top. Const-eval, so the static is
+/// BORN in dsda's end state and the DeHacked applier stays the only
+/// runtime writer -- dsda's own order (init once at startup,
+/// `d_main.c:1969`, before any `-deh` parse; patches overwrite from
+/// there, columns wholesale).
+const fn dsda_init_end_state() -> [MobjMbf21; NUMMOBJTYPES]
+{
+    let mut table = [MOBJ_EXT_DEFAULT; NUMMOBJTYPES];
+
+    // flags2 (dsda/global.c:291-300).
+    table[MT_VILE as usize].flags2    = MF2_SHORTMRANGE | MF2_DMGIGNORED | MF2_NOTHRESHOLD;
+    table[MT_CYBORG as usize].flags2  = MF2_NORADIUSDMG | MF2_HIGHERMPROB | MF2_RANGEHALF |
+                                        MF2_FULLVOLSOUNDS | MF2_E2M8BOSS | MF2_E4M6BOSS;
+    table[MT_SPIDER as usize].flags2  = MF2_NORADIUSDMG | MF2_RANGEHALF | MF2_FULLVOLSOUNDS |
+                                        MF2_E3M8BOSS | MF2_E4M8BOSS;
+    table[MT_SKULL as usize].flags2   = MF2_RANGEHALF;
+    table[MT_FATSO as usize].flags2   = MF2_MAP07BOSS1;
+    table[MT_BABY as usize].flags2    = MF2_MAP07BOSS2;
+    table[MT_BRUISER as usize].flags2 = MF2_E1M8BOSS;
+    table[MT_UNDEAD as usize].flags2  = MF2_LONGMELEE | MF2_RANGEHALF;
+
+    // projectile groups (dsda/global.c:302-303).
+    table[MT_BRUISER as usize].projectile_group = PG_BARON;
+    table[MT_KNIGHT as usize].projectile_group  = PG_BARON;
+
+    // altspeeds (dsda/global.c:305-307).
+    table[MT_BRUISERSHOT as usize].altspeed = 20 * FRACUNIT;
+    table[MT_HEADSHOT as usize].altspeed    = 20 * FRACUNIT;
+    table[MT_TROOPSHOT as usize].altspeed   = 20 * FRACUNIT;
+
+    table
+}
+
 /// The mbf21 columns of the `states` table, one entry per state index.
 /// Written only by the DeHacked applier (single-threaded boot);
 /// read-only afterwards (the C3 consumers). A `-deh`-less boot leaves
-/// every entry at the `dsda_ResetMobjInfo`-shaped default.
+/// every entry at the all-zero reset default (dsda's `Z_Calloc` shape,
+/// `dsda/mobjinfo.c:98`; the `STATEF_SKILL5FAST` seeding at
+/// `dsda/global.c:309-310` is a tracked STATE_EXT gap, not landed
+/// here).
 pub static mut STATE_EXT: [StateMbf21; NUMSTATES] = [STATE_EXT_DEFAULT; NUMSTATES];
 
 /// The mbf21 columns of the `mobjinfo` table, one entry per thing type.
@@ -162,8 +265,9 @@ pub static mut STATE_EXT: [StateMbf21; NUMSTATES] = [STATE_EXT_DEFAULT; NUMSTATE
 /// read path dsda's `mobj->flags2 = info->flags2` takes
 /// (`p_mobj.c:1740`) -- the runtime word is a COPY, so applier
 /// single-writer discipline holds on both tables.  A `-deh`-less boot
-/// leaves every entry at the `dsda_ResetMobjInfo`-shaped default.
-pub static mut MOBJ_EXT: [MobjMbf21; NUMMOBJTYPES] = [MOBJ_EXT_DEFAULT; NUMMOBJTYPES];
+/// leaves every entry at dsda's init end state (the reset row plus the
+/// per-type overrides, `dsda_init_end_state`).
+pub static mut MOBJ_EXT: [MobjMbf21; NUMMOBJTYPES] = dsda_init_end_state();
 
 //* --- The flag-mnemonic decode tables --------------------------------------
 //* The mnemonic NAME SETS and their patch-facing ORDER are dsda's
@@ -343,8 +447,8 @@ pub const TI_ARGSSHIFT: u16 = 2;
 /// `A_AddFlags` / `A_RemoveFlags`); rows 2-4 (the attack triple) and
 /// the rest stay `None` -- the attack pair pending the `pr_mbf21`
 /// RNG-class decision, `A_RadiusDamage` pending the 5-param radius
-/// attack + the vanilla flags2-defaults ruling (the `p_enemy/mbf21.rs`
-/// module doc carries the full blocker evidence) -- and a `[CODEPTR]`
+/// attack alone (its flags2-defaults blocker is gone: the defaults
+/// carry dsda's per-type init end state) -- and a `[CODEPTR]`
 /// naming a `None` row defers the pointer write through the pending-row
 /// mechanism.
 pub struct BexptrArgs
@@ -436,6 +540,8 @@ pub const TI_ARGS1: u16 = 1 << TI_ARGSSHIFT;
 mod tests
 {
     use super::*;
+
+    use crate::doom::info::{MT_PLAYER, MT_TROOP};
 
     //* The mbf21 thing-flag table is POSITIONAL: flag i == 1 << i
     //* (`spec.md:111-131`), so the numeric bit-position encoding and
@@ -570,8 +676,14 @@ mod tests
         assert_eq!(MBF21_BEXPTRS[3].argcount, 4);
     }
 
+    //* The defaults are dsda's BOOT END STATE, not the bare reset row:
+    //* dsda_InitDoom applies the per-type overrides AFTER the reset/copy
+    //* loop (global.c:291-307), and its init is complevel-blind
+    //* (dsda_InitGlobal dispatches on game mode only, global.c:678-691),
+    //* so ours are too. Pinned per row in OUR positional encoding with
+    //* the dsda engine words cited (p_mobj.h:492-512).
     #[test]
-    fn side_table_defaults_are_the_dsda_reset_row()
+    fn side_table_defaults_are_the_dsda_init_end_state()
     {
         // The shared lock serializes against the applier suites that
         // write these statics (leave-no-trace discipline).
@@ -579,19 +691,92 @@ mod tests
 
         // SAFETY: read-only view of one slot each; the lock above
         // guarantees no applier write races the read.
+        let mobj = |i: usize| unsafe { std::ptr::addr_of!(MOBJ_EXT[i]).read() };
+
+        // MT_PLAYER stays at the reset row (global.c:268-282).
+        let player = mobj(MT_PLAYER as usize);
+
+        assert_eq!(player.flags2, 0);
+        assert_eq!(player.infighting_group, 0);
+        assert_eq!(player.projectile_group, 0);
+        assert_eq!(player.splash_group, 0);
+        assert!(player.ripsound == Sfx::None);
+        assert_eq!(player.altspeed, NO_ALTSPEED);
+        assert_eq!(player.meleerange, MELEERANGE);
+
+        // So does MT_TROOP (the imp -- an un-overridden type), and the
+        // STATE_EXT reset row is untouched by the mobj overrides.
+        let troop = mobj(MT_TROOP as usize);
+
+        assert_eq!(troop.flags2, 0);
+        assert_eq!(troop.altspeed, NO_ALTSPEED);
+        assert_eq!(troop.projectile_group, 0);
+
         let state = unsafe { std::ptr::addr_of!(STATE_EXT[6]).read() };
 
         assert_eq!(state.args, [0; 8]);
         assert_eq!(state.flags, 0);
 
-        let mobj = unsafe { std::ptr::addr_of!(MOBJ_EXT[0]).read() };
+        // The eight flags2 rows (global.c:291-300; dsda engine words in
+        // the comments, ours positional).
+        assert_eq!(mobj(MT_VILE as usize).flags2, 0x086,
+            "dsda 0x00200000|0x00400000|0x08000000 = SHORTMRANGE|DMGIGNORED|NOTHRESHOLD");
+        assert_eq!(mobj(MT_CYBORG as usize).flags2, 0x4a068,
+            "dsda 0x00800000|0x02000000|0x04000000|0x80000000|0x200000000|0x1000000000 = NORADIUSDMG|HIGHERMPROB|RANGEHALF|E2M8BOSS|E4M6BOSS|FULLVOLSOUNDS");
+        assert_eq!(mobj(MT_SPIDER as usize).flags2, 0x54048,
+            "dsda 0x00800000|0x04000000|0x1000000000|0x100000000|0x400000000 = NORADIUSDMG|RANGEHALF|E3M8BOSS|E4M8BOSS|FULLVOLSOUNDS");
+        assert_eq!(mobj(MT_SKULL as usize).flags2, 0x040, "dsda 0x04000000 = RANGEHALF");
+        assert_eq!(mobj(MT_FATSO as usize).flags2, 0x400, "dsda 0x10000000 = MAP07BOSS1");
+        assert_eq!(mobj(MT_BABY as usize).flags2, 0x800, "dsda 0x20000000 = MAP07BOSS2");
+        assert_eq!(mobj(MT_BRUISER as usize).flags2, 0x1000, "dsda 0x40000000 = E1M8BOSS");
+        assert_eq!(mobj(MT_UNDEAD as usize).flags2, 0x140,
+            "dsda 0x800000000|0x04000000 = LONGMELEE|RANGEHALF");
 
-        assert_eq!(mobj.flags2, 0);
-        assert_eq!(mobj.infighting_group, 0);
-        assert_eq!(mobj.projectile_group, 0);
-        assert_eq!(mobj.splash_group, 0);
-        assert!(mobj.ripsound == Sfx::None);
-        assert_eq!(mobj.altspeed, NO_ALTSPEED);
-        assert_eq!(mobj.meleerange, MELEERANGE);
+        // The baron pair shares PG_BARON (global.c:302-303); the three
+        // player shots carry dsda's 20 * FRACUNIT altspeed
+        // (global.c:305-307).
+        assert_eq!(mobj(MT_BRUISER as usize).projectile_group, PG_BARON);
+        assert_eq!(mobj(MT_KNIGHT as usize).projectile_group, PG_BARON);
+        assert_eq!(mobj(MT_BRUISERSHOT as usize).altspeed, 20 * FRACUNIT);
+        assert_eq!(mobj(MT_HEADSHOT as usize).altspeed, 20 * FRACUNIT);
+        assert_eq!(mobj(MT_TROOPSHOT as usize).altspeed, 20 * FRACUNIT);
+
+        // The overridden types' OTHER columns stay at the reset row
+        // (dsda's init overrides touch only the listed columns).
+        let vile = mobj(MT_VILE as usize);
+
+        assert_eq!(vile.infighting_group, 0);
+        assert_eq!(vile.splash_group, 0);
+        assert!(vile.ripsound == Sfx::None);
+        assert_eq!(vile.altspeed, NO_ALTSPEED);
+        assert_eq!(vile.meleerange, MELEERANGE);
+    }
+
+    //* The override masks must BE the positional rows by name: a drift
+    //* between the MF2_ consts and MBF21_MOBJ_FLAG_MNEMONICS would
+    //* silently desync the defaults from the encoding the applier
+    //* writes (and the C3 consumers read).
+    #[test]
+    fn override_masks_match_their_mnemonic_rows()
+    {
+        let mask_of = |name: &str| {
+            MBF21_MOBJ_FLAG_MNEMONICS.iter().find(|(n, _)| *n == name).unwrap().1
+        };
+
+        assert_eq!(MF2_SHORTMRANGE, mask_of("SHORTMRANGE"));
+        assert_eq!(MF2_DMGIGNORED, mask_of("DMGIGNORED"));
+        assert_eq!(MF2_NORADIUSDMG, mask_of("NORADIUSDMG"));
+        assert_eq!(MF2_HIGHERMPROB, mask_of("HIGHERMPROB"));
+        assert_eq!(MF2_RANGEHALF, mask_of("RANGEHALF"));
+        assert_eq!(MF2_NOTHRESHOLD, mask_of("NOTHRESHOLD"));
+        assert_eq!(MF2_LONGMELEE, mask_of("LONGMELEE"));
+        assert_eq!(MF2_MAP07BOSS1, mask_of("MAP07BOSS1"));
+        assert_eq!(MF2_MAP07BOSS2, mask_of("MAP07BOSS2"));
+        assert_eq!(MF2_E1M8BOSS, mask_of("E1M8BOSS"));
+        assert_eq!(MF2_E2M8BOSS, mask_of("E2M8BOSS"));
+        assert_eq!(MF2_E3M8BOSS, mask_of("E3M8BOSS"));
+        assert_eq!(MF2_E4M6BOSS, mask_of("E4M6BOSS"));
+        assert_eq!(MF2_E4M8BOSS, mask_of("E4M8BOSS"));
+        assert_eq!(MF2_FULLVOLSOUNDS, mask_of("FULLVOLSOUNDS"));
     }
 }

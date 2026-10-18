@@ -36,12 +36,12 @@
 //! `P_SplashImmune` `:2798-2803` and the `MF2_NORADIUSDMG` /
 //! `MF2_BOSS` / `MF2_FORCERADIUSDMG` immunity arm `:2856-2862`),
 //! whose vanilla-type flags2 defaults dsda seeds at boot
-//! (`dsda/global.c:291-300`: Cybie/Spidey carry `MF2_NORADIUSDMG`)
-//! while this tree's `MOBJ_EXT` rows are all zero (`deh/mbf21.rs`
-//! `MOBJ_EXT_DEFAULT`) -- a verbatim flags2 arm would silently drop
-//! the vanilla Cybie/Spidey splash immunity. That row stays
-//! `None` in `MBF21_BEXPTRS` and keeps deferring through the pending
-//! mechanism until the controller decides it.
+//! (`dsda/global.c:291-300`: Cybie/Spidey carry `MF2_NORADIUSDMG`).
+//! That substrate blocker is gone (C3-T3d-B): the `deh/mbf21.rs`
+//! defaults now carry the per-type init end state, so a verbatim
+//! flags2 immunity arm reads dsda's true defaults through the spawn
+//! seed. The row stays `None` in `MBF21_BEXPTRS` only until the
+//! radius-attack port itself lands.
 //!
 //! ## Tier-blind resolution, runtime-gated bodies
 //!
@@ -1310,8 +1310,8 @@ mod tests
 
     use crate::doom::info::
     {
-        MF_COUNTKILL, MF_NOCLIP, MT_BFG, MT_TROOP, S_POSS_RAISE1, S_VILE_HEAL1, S_VILE_HEAL2,
-        NUMMOBJTYPES,
+        MF_COUNTKILL, MF_NOCLIP, MT_BFG, MT_SPIDER, MT_TROOP, S_POSS_RAISE1, S_VILE_HEAL1,
+        S_VILE_HEAL2, NUMMOBJTYPES,
     };
 
     use crate::doom::p_setup::{
@@ -2853,9 +2853,11 @@ mod tests
     /// The spawn-defaults half of the design-duty proof: a freshly
     /// spawned thing of a patched type carries the `MOBJ_EXT` flags2
     /// default (dsda `p_mobj.c:1740 mobj->flags2 = info->flags2`,
-    /// landed in `p_mobj/spawn.rs`), and per-thing mutation on one
+    /// landed in `p_mobj/spawn.rs`), per-thing mutation on one
     /// spawn leaves its sibling spawn at the default -- the real
-    /// spawner, not a fabricated record.
+    /// spawner, not a fabricated record -- and an OVERRIDDEN type
+    /// carries its dsda init end state (C3-T3d-B) with no column
+    /// write at all.
     #[test]
     fn spawn_seeds_the_per_thing_flags2_default()
     {
@@ -2874,11 +2876,22 @@ mod tests
         {
             // `ONFLOORZ` (`p_mobj/consts.rs:28`, `i32::MIN`) snaps z to
             // the sector floor of the World's fabricated sector.
-            let onfloorz: c_int = i32::MIN;
+
+            // The corrected dsda end state flows for an OVERRIDDEN type
+            // untouched: Spider Mastermind's boot default is dsda's
+            // global.c:294 row -- NORADIUSDMG|RANGEHALF|FULLVOLSOUNDS|
+            // E3M8BOSS|E4M8BOSS = our positional 0x54048.
+            let spider = crate::doom::p_mobj::P_SpawnMobj(0, 0, i32::MIN, MT_SPIDER);
+            assert_eq!(
+                (*spider).flags2,
+                0x54048,
+                "dsda's per-type init override seeds the spawn"
+            );
+
             crate::doom::deh::mbf21::MOBJ_EXT[MT_TROOP as usize].flags2 = 0x21;
 
-            let a = crate::doom::p_mobj::P_SpawnMobj(0, 0, onfloorz, MT_TROOP);
-            let b = crate::doom::p_mobj::P_SpawnMobj(0, 0, onfloorz, MT_TROOP);
+            let a = crate::doom::p_mobj::P_SpawnMobj(0, 0, i32::MIN, MT_TROOP);
+            let b = crate::doom::p_mobj::P_SpawnMobj(0, 0, i32::MIN, MT_TROOP);
             assert_eq!((*a).flags2, 0x21, "spawn copies the patched type default");
             assert_eq!((*b).flags2, 0x21, "every fresh spawn re-seeds");
 
@@ -2889,9 +2902,10 @@ mod tests
             assert_eq!((*b).flags2, 0x21, "the sibling spawn stays at the default");
 
             // The default tracks the applier column: clear it and the
-            // next spawn of the same type comes out unpatched.
+            // next spawn of the same type comes out unpatched (0 IS the
+            // corrected trooper default -- no overridden type here).
             crate::doom::deh::mbf21::MOBJ_EXT[MT_TROOP as usize].flags2 = 0;
-            let after = crate::doom::p_mobj::P_SpawnMobj(0, 0, onfloorz, MT_TROOP);
+            let after = crate::doom::p_mobj::P_SpawnMobj(0, 0, i32::MIN, MT_TROOP);
             assert_eq!((*after).flags2, 0, "the default tracks the applier column");
         }
 
