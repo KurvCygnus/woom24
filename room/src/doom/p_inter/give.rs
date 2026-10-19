@@ -1,13 +1,16 @@
 //! The `P_Give*` pickup helpers: ammo, weapon, body (health), armor,
 //! card, and power grants over the shared `PlayerT` surfaces -- bit-
-//! exact with the corresponding half of `vendor/doomgeneric/p_inter.c`.
+//! exact with the corresponding half of `vendor/doomgeneric/p_inter.c`
+//! below the mbf21 tier, whose `P_GiveAmmoAutoSwitch` pickup-switch
+//! ladder rides `p_give_ammo` (`T4b-i`).
 
 #![allow(non_snake_case, non_upper_case_globals)]
 
 use std::os::raw::c_int;
 
+use crate::doom::d_items::table::{WPF_AUTOSWITCHFROM, WPF_NOAUTOSWITCHTO};
 use crate::doom::d_items::weaponinfo;
-use crate::doom::d_player::{consoleplayer, players, PlayerT};
+use crate::doom::d_player::{consoleplayer, players, PlayerT, NUMWEAPONS};
 use crate::doom::g_game::{deathmatch, gameskill, netgame};
 use crate::i_error;
 use crate::doom::info::MF_SHADOW;
@@ -36,7 +39,10 @@ use super::state::clipammo;
 /// Returns `1` if any ammo was actually added; `0` if the player was
 /// already at maximum or the ammo type is `am_noammo`.  As a side-effect,
 /// if the player had zero ammo of this type before the pickup, a more
-/// appropriate weapon may be queued as `pendingweapon`.
+/// appropriate weapon may be queued as `pendingweapon` -- at the mbf21
+/// tier the queue decision is [`p_give_ammo_auto_switch`]'s flag/aps
+/// ladder wholesale (run for ANY prior count, dsda `p_inter.c:191-192`),
+/// the vanilla zero-then-ladder arm otherwise.
 ///
 /// # Safety
 ///
@@ -61,6 +67,17 @@ pub(super) unsafe fn p_give_ammo(player: &mut PlayerT, ammo: c_int, mut num: c_i
     let oldammo = player.ammo[idx];
     player.ammo[idx] += num;
     if player.ammo[idx] > player.maxammo[idx] { player.ammo[idx] = player.maxammo[idx]; }
+
+    // mbf21 (dsda `p_inter.c:191-192`): the vanilla early-out and the
+    // hardcoded ladder below do not run at the tier -- the pickup
+    // switch decision is the flag/aps ladder wholesale
+    // (`P_GiveAmmoAutoSwitch` always returns true).
+    if crate::doom::compat::queries::mbf21_pickup_autoswitch()
+    {
+        p_give_ammo_auto_switch(player, ammo, oldammo);
+        return 1;
+    }
+
     if oldammo != 0 { return 1; }
     match ammo
     {
@@ -86,6 +103,52 @@ pub(super) unsafe fn p_give_ammo(player: &mut PlayerT, ammo: c_int, mut num: c_i
         _ => {}
     }
     1
+}
+
+/// dsda's `P_GiveAmmoAutoSwitch` (`p_inter.c:134-160`), the mbf21
+/// pickup-switch decision dispatched from [`p_give_ammo`]: when the
+/// ready weapon allows being switched away from (`WPF_AUTOSWITCHFROM`)
+/// and the pickup is for a different ammo type, the HIGHEST-ranking
+/// (by index) owned weapon that uses the picked-up ammo, is not
+/// `WPF_NOAUTOSWITCHTO`, and crossed its `ammopershot`-counted
+/// sufficiency boundary with THIS pickup (`ammopershot > oldammo &&
+/// ammopershot <= new ammo`, `p_inter.c:149-150`, the spec.md:181-188
+/// rows) is queued as the pending weapon. The vanilla tier's
+/// "only from zero, one hardcoded target" shape is replaced outright:
+/// the count reads the aps COLUMN raw (like `P_CheckAmmo`'s mbf21 arm,
+/// the `WIF_ENABLEAPS` marker gates only the deh-key write), and the
+/// `P_AutoSwitchWeapon` config gate (`p_inter.c:117-125`,
+/// `switch_weapon_on_pickup`) has no counterpart in this tree -- the
+/// queue is unconditional, the vanilla side-effect shape.
+unsafe fn p_give_ammo_auto_switch(player: &mut PlayerT, ammo: c_int, oldammo: c_int)
+{
+    let ready = player.readyweapon as usize;
+
+    if (weaponinfo[ready].flags & WPF_AUTOSWITCHFROM) == 0
+        || weaponinfo[ready].ammo == ammo
+    {
+        return;
+    }
+
+    // `for (i = NUMWEAPONS - 1; i > player->readyweapon; --i)`
+    // (`p_inter.c:143`): from the top down, the first match is the
+    // highest ranking; the ready weapon itself and everything below it
+    // are out of the walk.
+    let mut i = NUMWEAPONS as c_int - 1;
+    while i > player.readyweapon
+    {
+        let w = i as usize;
+        if player.weaponowned[w] != 0
+            && (weaponinfo[w].flags & WPF_NOAUTOSWITCHTO) == 0
+            && weaponinfo[w].ammo == ammo
+            && weaponinfo[w].ammopershot > oldammo
+            && weaponinfo[w].ammopershot <= player.ammo[ammo as usize]
+        {
+            player.pendingweapon = i;
+            break;
+        }
+        i -= 1;
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -294,4 +357,351 @@ pub(super) unsafe fn p_give_power(player: &mut PlayerT, power: c_int) -> c_int
     if player.powers[power] != 0 { return 0; }
     player.powers[power] = 1;
     1
+}
+
+// ---------------------------------------------------------------------------
+// Tests
+// ---------------------------------------------------------------------------
+#[cfg(test)]
+mod tests
+{
+    use super::*;
+
+    use super::super::consts::{sk_baby, wp_bfg, wp_supershotgun};
+    use crate::doom::compat::complevel::{set_live_complevel, Complevel};
+    use crate::doom::compat::demo::clear_boom_demo_state;
+    use crate::doom::violations::ENGINE_STATICS_TEST_LOCK;
+
+    /// `WP_NOCHANGE` is `pub(super)` to `p_pspr::state` (`state.rs:33`,
+    /// `NUMWEAPONS`); the test twin rides the same definition.
+    const WP_NOCHANGE: c_int = NUMWEAPONS as c_int;
+
+    /// The review-style discriminating case for the pickup ladder
+    /// (dsda `p_inter.c:149-150`): holding the fist (the default row's
+    /// `WPF_AUTOSWITCHFROM`), owning the BFG but NOT the plasma, and
+    /// picking up cells -- the mbf21 aps accounting switches to the
+    /// BFG (aps 40 > old 0, 40 <= 40) where the vanilla hardcoded
+    /// ladder (which only knows the plasma target) stays put. One
+    /// clip-load short of the boundary (20 < 40) the tier does not
+    /// switch either: the sufficiency read is the aps column.
+    #[test]
+    fn pickup_switches_to_bfg_under_aps_accounting_not_under_vanilla()
+    {
+        let _g = ENGINE_STATICS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+
+        let saved_skill = unsafe { gameskill };
+        unsafe { gameskill = 2 }; // not sk_baby: no doubling, exact clip-load math
+
+        unsafe
+        {
+            set_live_complevel(Complevel::Mbf21);
+            clear_boom_demo_state();
+
+            // 2 clip-loads: 40 cells, exactly the BFG aps boundary.
+            let mut player = std::mem::zeroed::<PlayerT>();
+            player.pendingweapon = WP_NOCHANGE;
+            player.readyweapon = wp_fist;
+            player.weaponowned[wp_bfg as usize] = 1;
+            player.maxammo[am_cell as usize] = 300;
+            assert_eq!(P_GiveAmmo(&mut player, am_cell, 2), 1);
+            assert_eq!(player.ammo[am_cell as usize], 40);
+            assert_eq!(
+                player.pendingweapon, wp_bfg,
+                "aps accounting switches to the BFG"
+            );
+
+            // 1 clip-load: 20 < 40, the boundary refuses.
+            let mut player = std::mem::zeroed::<PlayerT>();
+            player.pendingweapon = WP_NOCHANGE;
+            player.readyweapon = wp_fist;
+            player.weaponowned[wp_bfg as usize] = 1;
+            player.maxammo[am_cell as usize] = 300;
+            P_GiveAmmo(&mut player, am_cell, 1);
+            assert_eq!(
+                player.pendingweapon, WP_NOCHANGE,
+                "20 < aps 40: no switch"
+            );
+
+            // Vanilla, identical 2-load setup: the hardcoded ladder has
+            // no BFG arm, nothing is owned that it can switch to.
+            set_live_complevel(Complevel::Vanilla);
+            clear_boom_demo_state();
+            let mut player = std::mem::zeroed::<PlayerT>();
+            player.pendingweapon = WP_NOCHANGE;
+            player.readyweapon = wp_fist;
+            player.weaponowned[wp_bfg as usize] = 1;
+            player.maxammo[am_cell as usize] = 300;
+            P_GiveAmmo(&mut player, am_cell, 2);
+            assert_eq!(
+                player.pendingweapon, WP_NOCHANGE,
+                "vanilla counting does not switch"
+            );
+        }
+
+        unsafe { gameskill = saved_skill };
+
+        set_live_complevel(Complevel::Vanilla);
+        clear_boom_demo_state();
+    }
+
+    /// The ladder's ranking and flag reads (dsda
+    /// `p_inter.c:143-151`): the walk runs from the TOP index down, so
+    /// the ssg (aps 2, the default row) beats the vanilla ladder's
+    /// shotgun target for a pistol holder; a candidate flagged
+    /// `WPF_NOAUTOSWITCHTO` is skipped; the walk never offers the
+    /// ready weapon's own ammo type back, and a ready weapon without
+    /// `WPF_AUTOSWITCHFROM` (the shotgun's default row) is never
+    /// switched away from at all.
+    #[test]
+    fn pickup_ladder_ranks_from_the_top_and_reads_the_flags()
+    {
+        let _g = ENGINE_STATICS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+
+        let saved_skill = unsafe { gameskill };
+        unsafe { gameskill = 2 };
+
+        let saved_ssg_flags = unsafe { weaponinfo[wp_supershotgun as usize].flags };
+
+        unsafe
+        {
+            set_live_complevel(Complevel::Mbf21);
+            clear_boom_demo_state();
+
+            // Pistol holder, shells from zero, shotgun + ssg owned:
+            // the top-down walk lands on the ssg (i = 8 before i = 3).
+            let mut player = std::mem::zeroed::<PlayerT>();
+            player.pendingweapon = WP_NOCHANGE;
+            player.readyweapon = wp_pistol;
+            player.weaponowned[wp_shotgun as usize] = 1;
+            player.weaponowned[wp_supershotgun as usize] = 1;
+            player.maxammo[am_shell as usize] = 300;
+            P_GiveAmmo(&mut player, am_shell, 1);
+            assert_eq!(
+                player.pendingweapon, wp_supershotgun,
+                "the highest-ranking qualifying weapon wins"
+            );
+
+            // The NOAUTOSWITCHTO skip: flag the ssg out, the walk falls
+            // to the shotgun.
+            weaponinfo[wp_supershotgun as usize].flags |= WPF_NOAUTOSWITCHTO;
+            let mut player = std::mem::zeroed::<PlayerT>();
+            player.pendingweapon = WP_NOCHANGE;
+            player.readyweapon = wp_pistol;
+            player.weaponowned[wp_shotgun as usize] = 1;
+            player.weaponowned[wp_supershotgun as usize] = 1;
+            player.maxammo[am_shell as usize] = 300;
+            P_GiveAmmo(&mut player, am_shell, 1);
+            assert_eq!(player.pendingweapon, wp_shotgun, "the flagged-out ssg is skipped");
+            weaponinfo[wp_supershotgun as usize].flags = saved_ssg_flags;
+
+            // The same-ammo guard: picking up CLIPS while holding the
+            // pistol offers nothing (the guard reads the ready weapon's
+            // ammo column, p_inter.c:140).
+            let mut player = std::mem::zeroed::<PlayerT>();
+            player.pendingweapon = WP_NOCHANGE;
+            player.readyweapon = wp_pistol;
+            player.weaponowned[wp_chaingun as usize] = 1;
+            player.maxammo[am_clip as usize] = 300;
+            P_GiveAmmo(&mut player, am_clip, 1);
+            assert_eq!(player.pendingweapon, WP_NOCHANGE, "the own-ammo type is not offered");
+
+            // The entry gate: a ready weapon whose default row lacks
+            // WPF_AUTOSWITCHFROM (the shotgun) is never switched away
+            // from, even with a qualifying ssg owned.
+            let mut player = std::mem::zeroed::<PlayerT>();
+            player.pendingweapon = WP_NOCHANGE;
+            player.readyweapon = wp_shotgun;
+            player.weaponowned[wp_supershotgun as usize] = 1;
+            player.maxammo[am_shell as usize] = 300;
+            P_GiveAmmo(&mut player, am_shell, 1);
+            assert_eq!(player.pendingweapon, WP_NOCHANGE, "no AUTOSWITCHFROM, no walk");
+
+            // The fist's clip pickup without the chaingun: the walk's
+            // top-down order falls through the dry candidates to the
+            // pistol (the vanilla ladder's same target, reached through
+            // the mbf21 ladder).
+            let mut player = std::mem::zeroed::<PlayerT>();
+            player.pendingweapon = WP_NOCHANGE;
+            player.readyweapon = wp_fist;
+            player.weaponowned[wp_pistol as usize] = 1;
+            player.maxammo[am_clip as usize] = 300;
+            P_GiveAmmo(&mut player, am_clip, 1);
+            assert_eq!(player.pendingweapon, wp_pistol, "the walk falls to the pistol");
+        }
+
+        unsafe
+        {
+            weaponinfo[wp_supershotgun as usize].flags = saved_ssg_flags;
+            gameskill = saved_skill;
+        }
+
+        set_live_complevel(Complevel::Vanilla);
+        clear_boom_demo_state();
+    }
+
+    /// The sufficiency read counts from ANY prior amount at the tier
+    /// (`aps > oldammo && aps <= new`, the spec.md:187 row): a pistol
+    /// holder with 10 cells picking up 20 more switches to a plasma
+    /// whose aps column was deh-authored to 15 -- the vanilla tier
+    /// early-outs on the nonzero prior count. Strictly ABOVE the
+    /// boundary already (old 15) the tier does not re-switch.
+    #[test]
+    fn pickup_counts_the_prior_amount_against_the_column()
+    {
+        let _g = ENGINE_STATICS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+
+        let saved_skill = unsafe { gameskill };
+        unsafe { gameskill = 2 };
+
+        let saved_aps = unsafe { weaponinfo[wp_plasma as usize].ammopershot };
+        unsafe { weaponinfo[wp_plasma as usize].ammopershot = 15 };
+
+        unsafe
+        {
+            set_live_complevel(Complevel::Mbf21);
+            clear_boom_demo_state();
+
+            let mut player = std::mem::zeroed::<PlayerT>();
+            player.pendingweapon = WP_NOCHANGE;
+            player.readyweapon = wp_pistol;
+            player.weaponowned[wp_plasma as usize] = 1;
+            player.ammo[am_cell as usize] = 10;
+            player.maxammo[am_cell as usize] = 300;
+            P_GiveAmmo(&mut player, am_cell, 1);
+            assert_eq!(player.ammo[am_cell as usize], 30);
+            assert_eq!(
+                player.pendingweapon, wp_plasma,
+                "15 > old 10 and 15 <= 30: the boundary was crossed"
+            );
+
+            // Already at the column: no re-switch.
+            let mut player = std::mem::zeroed::<PlayerT>();
+            player.pendingweapon = WP_NOCHANGE;
+            player.readyweapon = wp_pistol;
+            player.weaponowned[wp_plasma as usize] = 1;
+            player.ammo[am_cell as usize] = 15;
+            player.maxammo[am_cell as usize] = 300;
+            P_GiveAmmo(&mut player, am_cell, 1);
+            assert_eq!(player.pendingweapon, WP_NOCHANGE, "old 15 >= aps 15: no switch");
+
+            // Vanilla: the nonzero prior count early-outs.
+            set_live_complevel(Complevel::Vanilla);
+            clear_boom_demo_state();
+            let mut player = std::mem::zeroed::<PlayerT>();
+            player.pendingweapon = WP_NOCHANGE;
+            player.readyweapon = wp_pistol;
+            player.weaponowned[wp_plasma as usize] = 1;
+            player.ammo[am_cell as usize] = 10;
+            player.maxammo[am_cell as usize] = 300;
+            P_GiveAmmo(&mut player, am_cell, 1);
+            assert_eq!(
+                player.pendingweapon, WP_NOCHANGE,
+                "vanilla only switches from zero"
+            );
+        }
+
+        unsafe
+        {
+            weaponinfo[wp_plasma as usize].ammopershot = saved_aps;
+            gameskill = saved_skill;
+        }
+
+        set_live_complevel(Complevel::Vanilla);
+        clear_boom_demo_state();
+    }
+
+    /// Lower-tier byte-freeze pins: Vanilla, Boom AND Mbf keep the
+    /// hardcoded vanilla ladder exactly -- fist + cells switches to the
+    /// owned plasma, pistol + shells switches to the shotgun (never the
+    /// ssg), a nonzero prior count switches nothing -- so the mbf21
+    /// ladder is unreachable below the tier even with the same table.
+    #[test]
+    fn pickup_ladder_lower_tiers_keep_the_vanilla_outcomes()
+    {
+        let _g = ENGINE_STATICS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+
+        let saved_skill = unsafe { gameskill };
+        unsafe { gameskill = 2 };
+
+        for tier in [Complevel::Vanilla, Complevel::Boom, Complevel::Mbf]
+        {
+            set_live_complevel(tier);
+            clear_boom_demo_state();
+
+            unsafe
+            {
+                // fist + cells + plasma owned: the vanilla ladder's
+                // plasma arm (NOT the owned BFG).
+                let mut player = std::mem::zeroed::<PlayerT>();
+                player.pendingweapon = WP_NOCHANGE;
+                player.readyweapon = wp_fist;
+                player.weaponowned[wp_plasma as usize] = 1;
+                player.weaponowned[wp_bfg as usize] = 1;
+                player.maxammo[am_cell as usize] = 300;
+                P_GiveAmmo(&mut player, am_cell, 2);
+                assert_eq!(player.pendingweapon, wp_plasma, "{tier:?}: the vanilla arm");
+
+                // pistol + shells: the shotgun, never the ssg.
+                let mut player = std::mem::zeroed::<PlayerT>();
+                player.pendingweapon = WP_NOCHANGE;
+                player.readyweapon = wp_pistol;
+                player.weaponowned[wp_shotgun as usize] = 1;
+                player.weaponowned[wp_supershotgun as usize] = 1;
+                player.maxammo[am_shell as usize] = 300;
+                P_GiveAmmo(&mut player, am_shell, 1);
+                assert_eq!(player.pendingweapon, wp_shotgun, "{tier:?}: the hardcoded target");
+
+                // A nonzero prior count early-outs.
+                let mut player = std::mem::zeroed::<PlayerT>();
+                player.pendingweapon = WP_NOCHANGE;
+                player.readyweapon = wp_fist;
+                player.weaponowned[wp_plasma as usize] = 1;
+                player.ammo[am_cell as usize] = 5;
+                player.maxammo[am_cell as usize] = 300;
+                P_GiveAmmo(&mut player, am_cell, 2);
+                assert_eq!(player.pendingweapon, WP_NOCHANGE, "{tier:?}: the early-out");
+            }
+        }
+
+        unsafe { gameskill = saved_skill };
+
+        set_live_complevel(Complevel::Vanilla);
+        clear_boom_demo_state();
+    }
+
+    /// The mbf21 ladder still returns 1 (the pickup counts) and leaves
+    /// `sk_baby`'s doubling untouched: a fist holder picking up a half
+    /// clip of shells with only the shotgun owned switches to it
+    /// through the new walk too (aps 1/2 shells... the boundary math
+    /// rides `clipammo`, not the column).
+    #[test]
+    fn pickup_return_value_and_skill_doubling_ride_unmoved()
+    {
+        let _g = ENGINE_STATICS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+
+        let saved_skill = unsafe { gameskill };
+        unsafe { gameskill = sk_baby }; // the doubling arm
+
+        unsafe
+        {
+            set_live_complevel(Complevel::Mbf21);
+            clear_boom_demo_state();
+
+            // A dropped weapon's half-clip (num 0) of shells doubles to
+            // 4 on the baby skill; the ssg (aps 2) qualifies.
+            let mut player = std::mem::zeroed::<PlayerT>();
+            player.pendingweapon = WP_NOCHANGE;
+            player.readyweapon = wp_fist;
+            player.weaponowned[wp_supershotgun as usize] = 1;
+            player.maxammo[am_shell as usize] = 300;
+            assert_eq!(P_GiveAmmo(&mut player, am_shell, 0), 1, "the pickup still counts");
+            assert_eq!(player.ammo[am_shell as usize], 4, "the half-clip 2 doubled to 4");
+            assert_eq!(player.pendingweapon, wp_supershotgun, "2 > 0 and 2 <= 4: switched");
+        }
+
+        unsafe { gameskill = saved_skill };
+
+        set_live_complevel(Complevel::Vanilla);
+        clear_boom_demo_state();
+    }
 }

@@ -518,6 +518,26 @@ pub fn mbf21_codepointers() -> bool { is_mbf21() }
 /// keep the vanilla ladder byte-frozen.
 pub fn mbf21_check_ammo_aps() -> bool { is_mbf21() }
 
+/// Whether the native fire pointers subtract the ready weapon's mbf21
+/// `ammopershot` column and floor the pool at zero (F3-C C3 T4b-i, the
+/// `P_SubtractAmmo` port; dsda `p_pspr.c:453-470`:
+/// `if (mbf21 && (weaponinfo[..].intflags & WIF_ENABLEAPS)) amount =
+/// weaponinfo[..].ammopershot; else amount = vanilla_amount;` then the
+/// negative-ammo fix `if (mbf21 && ammo < 0) ammo = 0` -- the T8a audit
+/// row 13). The `WIF_ENABLEAPS` marker keeps a column that was never
+/// deh-authored inert (the pointer's vanilla amount subtracts); below
+/// the tier the vanilla decrement is byte-frozen.
+pub fn mbf21_subtract_aps() -> bool { is_mbf21() }
+
+/// Whether an ammo pickup's weapon auto-switch decision rides the mbf21
+/// flag/aps ladder instead of the hardcoded vanilla one (F3-C C3 T4b-i;
+/// spec.md:181-188, dsda `p_inter.c:191-192`:
+/// `if (mbf21) return P_GiveAmmoAutoSwitch(player, ammo, oldammo);` --
+/// the loop reads `WPF_AUTOSWITCHFROM` / `WPF_NOAUTOSWITCHTO` and the
+/// candidate's `ammopershot` sufficiency, `p_inter.c:134-160`). Below
+/// the tier the vanilla zero-then-ladder arm is byte-frozen.
+pub fn mbf21_pickup_autoswitch() -> bool { is_mbf21() }
+
 /// Whether `check_position` re-raises the traversal counter between its
 /// things sweep and its lines sweep (F3-C C3 T7a, the RIP gate;
 /// developer_spec.md:623-625, dsda `p_map.c:1338-1343`:

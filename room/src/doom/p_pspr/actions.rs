@@ -2,9 +2,11 @@
 //! fire gating (`A_WeaponReady`), refire/reload checks (`A_ReFire`,
 //! `A_CheckReload`), the raise/lower animation (`A_Lower`, `A_Raise`),
 //! the muzzle-flash overlays (`A_GunFlash`, `A_Light0/1/2`), the BFG
-//! charge sound (`A_BFGsound`), and the vanilla ammo-array overflow
-//! emulation in `DecreaseAmmo` -- bit-exact with the corresponding
-//! functions of `vendor/doomgeneric/p_pspr.c`.
+//! charge sound (`A_BFGsound`), the vanilla ammo-array overflow
+//! emulation in `DecreaseAmmo` with the mbf21 `P_SubtractAmmo` arms
+//! (amount selection + negative-ammo fix) gated inside it -- bit-exact
+//! with the corresponding functions of `vendor/doomgeneric/p_pspr.c`
+//! below the mbf21 tier.
 
 #![allow(non_snake_case)]
 
@@ -12,7 +14,7 @@ use std::ffi::c_void;
 use std::os::raw::c_int;
 
 use crate::doom::c_ffi::{LOWERSPEED, RAISESPEED, WEAPONBOTTOM, WEAPONTOP};
-use crate::doom::d_items::weaponinfo;
+use crate::doom::d_items::{weaponinfo, WIF_ENABLEAPS};
 use crate::doom::d_player::{PlayerT, PspdefT, NUMAMMO};
 use crate::doom::info::{self, State, S_PLAY, S_PLAY_ATK1, S_PLAY_ATK2, S_SAW, S_NULL};
 use crate::doom::m_fixed::{FixedMul, FRACUNIT};
@@ -24,7 +26,17 @@ use crate::doom::sounds::Sfx;
 use crate::doom::tables::{finecosine, finesine, FINEANGLES, FINEMASK};
 
 use super::engine::{P_CheckAmmo, P_FireWeapon, P_SetPsprite, P_BringUpWeapon};
-use super::state::{wp_bfg, wp_chainsaw, wp_missile, wp_nochange, BT_ATTACK, PST_DEAD};
+use super::state::{am_noammo, wp_bfg, wp_chainsaw, wp_missile, wp_nochange, BT_ATTACK, PST_DEAD};
+
+/// `CF_INFINITE_AMMO` (dsda `d_player.h:72`, `0x04`): the cheat bit
+/// dsda's `P_SubtractAmmo` leads with (`p_pspr.c:458`). `// !` The
+/// value collides with this tree's vanilla `CF_NOMOMENTUM` byte (dsda
+/// reworded that slot of the `cheats` word) and NOTHING in this tree
+/// writes it -- the check is structurally dead but carried
+/// reference-exact; the twin notes in `p_pspr/engine.rs` and
+/// `p_pspr/mbf21/util.rs` cover the same bit for `P_CheckAmmo` and
+/// `A_ConsumeAmmo`.
+const CF_INFINITE_AMMO: c_int = 0x04;
 
 /// Weapon action: idle state — bob the weapon, check for fire or weapon
 /// change, and return the player mobj to the walking state if it is still in
@@ -234,8 +246,26 @@ pub unsafe extern "C" fn A_BFGsound(player: *mut PlayerT, _psp: *mut PspdefT) { 
 /// the original C array-overflow behaviour: if `ammonum >= NUMAMMO` the
 /// excess indexes into `maxammo` instead (Dehacked compatibility).
 ///
-/// Kept beside the action set it feeds: every caller is a weapon action
-/// in `weapons.rs`.
+/// This is dsda's `P_SubtractAmmo` (`p_pspr.c:453-470`) fused with the
+/// anchor's overflow arm, keeping every caller a weapon action in
+/// `weapons.rs` (the seven native fire pointers -- fist/saw never
+/// subtract, `p_pspr.c:914..1138` has no melee caller, matching
+/// `spec.md:198`). The mbf21 arms (`T4b-i`, the T8a audit row 13):
+///
+/// - the `CF_INFINITE_AMMO` lead (`:458`) skips the decrement entirely
+///   (structurally dead, see [`CF_INFINITE_AMMO`]);
+/// - `mbf21 && ammonum == am_noammo` returns early (`:458`) -- a
+///   dehacked-repointed fire pointer on a no-ammo weapon must not
+///   trample the sentinel slot;
+/// - the amount is the ready weapon's `ammopershot` column exactly when
+///   it is deh-authoritative (`WIF_ENABLEAPS`, `:461-464`), the
+///   pointer's vanilla amount otherwise -- so the BFG nuance holds: a
+///   deh `BFG Cells/Shot` write lands the aps column (`deh/apply.rs`
+///   alias) and the column wins;
+/// - the negative-ammo fix (`:468-469`): at the tier a fire can never
+///   drive the pool negative (reachable when aps exceeds the held
+///   count through `A_FireCGun`'s `== 0` vanilla dry check, or a
+///   repointed state machine); below mbf21 the vanilla wrap stands.
 ///
 /// # Safety
 ///
@@ -243,6 +273,340 @@ pub unsafe extern "C" fn A_BFGsound(player: *mut PlayerT, _psp: *mut PspdefT) { 
 /// `ammonum` may legally exceed `NUMAMMO - 1`; the function handles that case.
 pub(super) unsafe fn DecreaseAmmo(player: *mut PlayerT, ammonum: c_int, amount: c_int)
 {
-    if ammonum < NUMAMMO as c_int { (*player).ammo[ammonum as usize] -= amount; }
+    // The cheat lead and the no-ammo early return (`p_pspr.c:458`):
+    // `if (player->cheats & CF_INFINITE_AMMO || (mbf21 && ammotype ==
+    // am_noammo)) return;`.
+    if (*player).cheats & CF_INFINITE_AMMO != 0 { return; }
+
+    let mbf21 = crate::doom::compat::queries::mbf21_subtract_aps();
+
+    if mbf21 && ammonum == am_noammo { return; }
+
+    if ammonum < NUMAMMO as c_int
+    {
+        // Amount selection (`:461-464`): `if (mbf21 &&
+        // (weaponinfo[player->readyweapon].intflags & WIF_ENABLEAPS))
+        // amount = weaponinfo[player->readyweapon].ammopershot; else
+        // amount = vanilla_amount;`.
+        let subtract = if mbf21
+            && (weaponinfo[(*player).readyweapon as usize].intflags & WIF_ENABLEAPS) != 0
+        {
+            weaponinfo[(*player).readyweapon as usize].ammopershot
+        }
+        else { amount };
+
+        // `// !` `ammopershot` is patch-authored (the T3d wrapping
+        // policy) -- the subtract wraps exactly like the C int
+        // arithmetic instead of panicking a debug build on the wrap.
+        (*player).ammo[ammonum as usize] =
+            (*player).ammo[ammonum as usize].wrapping_sub(subtract);
+
+        // The negative-ammo fix (`:468-469`): `if (mbf21 &&
+        // player->ammo[ammotype] < 0) player->ammo[ammotype] = 0;`.
+        if mbf21 && (*player).ammo[ammonum as usize] < 0
+        {
+            (*player).ammo[ammonum as usize] = 0;
+        }
+    }
     else { (*player).maxammo[(ammonum - NUMAMMO as c_int) as usize] -= amount; }
+}
+
+// ---------------------------------------------------------------------------
+// Tests
+// ---------------------------------------------------------------------------
+#[cfg(test)]
+mod tests
+{
+    use super::*;
+
+    use super::super::state::{
+        am_cell, am_clip, deh_bfg_cells_per_shot, wp_chaingun, wp_fist, wp_pistol,
+    };
+    use crate::doom::compat::complevel::{set_live_complevel, Complevel};
+    use crate::doom::compat::demo::clear_boom_demo_state;
+    use crate::doom::violations::ENGINE_STATICS_TEST_LOCK;
+
+    /// The subtraction arm (dsda `p_pspr.c:461-464`): at the mbf21 tier
+    /// a deh-authored column (`WIF_ENABLEAPS`) replaces the pointer's
+    /// vanilla amount -- aps 3 drains 10 -> 7 where the vanilla tier
+    /// subtracts the pointer amount 1 (10 -> 9) from the identical
+    /// setup. With the column UNSET the pointer amount subtracts even
+    /// at the tier.
+    #[test]
+    fn subtract_aps_replaces_the_pointer_amount_at_the_tier()
+    {
+        let _g = ENGINE_STATICS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+
+        let saved_aps = unsafe { weaponinfo[wp_pistol as usize].ammopershot };
+        let saved_intflags = unsafe { weaponinfo[wp_pistol as usize].intflags };
+
+        unsafe
+        {
+            weaponinfo[wp_pistol as usize].ammopershot = 3;
+            weaponinfo[wp_pistol as usize].intflags = WIF_ENABLEAPS;
+
+            // mbf21, column authored: 10 - 3.
+            set_live_complevel(Complevel::Mbf21);
+            clear_boom_demo_state();
+            let mut player = std::mem::zeroed::<PlayerT>();
+            player.readyweapon = wp_pistol;
+            player.ammo[am_clip as usize] = 10;
+            DecreaseAmmo(&mut player, am_clip, 1);
+            assert_eq!(player.ammo[am_clip as usize], 7, "the aps column subtracts");
+
+            // Vanilla, identical setup: the pointer amount 1 subtracts.
+            set_live_complevel(Complevel::Vanilla);
+            clear_boom_demo_state();
+            let mut player = std::mem::zeroed::<PlayerT>();
+            player.readyweapon = wp_pistol;
+            player.ammo[am_clip as usize] = 10;
+            DecreaseAmmo(&mut player, am_clip, 1);
+            assert_eq!(player.ammo[am_clip as usize], 9, "vanilla subtracts the pointer amount");
+
+            // mbf21 with the column UNSET: the marker keeps the column
+            // inert, the pointer amount applies (10 - 1).
+            weaponinfo[wp_pistol as usize].intflags = 0;
+            set_live_complevel(Complevel::Mbf21);
+            clear_boom_demo_state();
+            let mut player = std::mem::zeroed::<PlayerT>();
+            player.readyweapon = wp_pistol;
+            player.ammo[am_clip as usize] = 10;
+            DecreaseAmmo(&mut player, am_clip, 1);
+            assert_eq!(player.ammo[am_clip as usize], 9, "an UNSET column subtracts vanilla");
+        }
+
+        unsafe
+        {
+            weaponinfo[wp_pistol as usize].ammopershot = saved_aps;
+            weaponinfo[wp_pistol as usize].intflags = saved_intflags;
+        }
+
+        set_live_complevel(Complevel::Vanilla);
+        clear_boom_demo_state();
+    }
+
+    /// The BFG nuance: at the tier the aps column wins over the
+    /// pointer's `deh_bfg_cells_per_shot` amount exactly when it is
+    /// deh-authoritative -- a deh `BFG Cells/Shot` write lands the
+    /// column (`deh/apply.rs` alias, spec.md:201), so the 10-cell
+    /// column drains 20 -> 10 while the vanilla amount (40) would
+    /// clamp. Without the marker the pointer amount subtracts and the
+    /// negative-ammo fix floors the overdraft at zero (20 - 40 -> 0,
+    /// not -20); the vanilla tier keeps the raw negative.
+    #[test]
+    fn bfg_column_wins_when_authored_and_the_overdraft_floors()
+    {
+        let _g = ENGINE_STATICS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+
+        let saved_aps = unsafe { weaponinfo[wp_bfg as usize].ammopershot };
+        let saved_intflags = unsafe { weaponinfo[wp_bfg as usize].intflags };
+        let saved_cells = unsafe { deh_bfg_cells_per_shot };
+        unsafe { deh_bfg_cells_per_shot = 40 };
+
+        unsafe
+        {
+            weaponinfo[wp_bfg as usize].ammopershot = 10;
+            weaponinfo[wp_bfg as usize].intflags = WIF_ENABLEAPS;
+
+            // mbf21, column authored: the pointer amount 40 loses to
+            // the column 10.
+            set_live_complevel(Complevel::Mbf21);
+            clear_boom_demo_state();
+            let mut player = std::mem::zeroed::<PlayerT>();
+            player.readyweapon = wp_bfg;
+            player.ammo[am_cell as usize] = 20;
+            DecreaseAmmo(&mut player, am_cell, deh_bfg_cells_per_shot);
+            assert_eq!(player.ammo[am_cell as usize], 10, "the column wins the subtraction");
+
+            // mbf21, column UNSET: the pointer amount 40 overdrafts,
+            // the fix floors at zero.
+            weaponinfo[wp_bfg as usize].intflags = 0;
+            let mut player = std::mem::zeroed::<PlayerT>();
+            player.readyweapon = wp_bfg;
+            player.ammo[am_cell as usize] = 20;
+            DecreaseAmmo(&mut player, am_cell, deh_bfg_cells_per_shot);
+            assert_eq!(player.ammo[am_cell as usize], 0, "the overdraft floors at zero");
+
+            // Vanilla, identical overdraft: the negative stands.
+            set_live_complevel(Complevel::Vanilla);
+            clear_boom_demo_state();
+            let mut player = std::mem::zeroed::<PlayerT>();
+            player.readyweapon = wp_bfg;
+            player.ammo[am_cell as usize] = 20;
+            DecreaseAmmo(&mut player, am_cell, deh_bfg_cells_per_shot);
+            assert_eq!(player.ammo[am_cell as usize], -20, "vanilla keeps the negative wrap");
+        }
+
+        unsafe
+        {
+            weaponinfo[wp_bfg as usize].ammopershot = saved_aps;
+            weaponinfo[wp_bfg as usize].intflags = saved_intflags;
+            deh_bfg_cells_per_shot = saved_cells;
+        }
+
+        set_live_complevel(Complevel::Vanilla);
+        clear_boom_demo_state();
+    }
+
+    /// The negative-ammo fix (the T8a audit row 13, dsda
+    /// `p_pspr.c:468-469`): an aps larger than the held count drives
+    /// the pool to the zero floor at the tier (reachable through
+    /// `A_FireCGun`'s `== 0` vanilla dry check: 3 - aps 10), while
+    /// Vanilla and Boom subtract the pointer amount (3 - 1) -- the
+    /// column is not even read below the tier, so the pre-fix
+    /// arithmetic stands untouched.
+    #[test]
+    fn negative_ammo_floors_at_the_tier_and_wraps_below()
+    {
+        let _g = ENGINE_STATICS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+
+        let saved_aps = unsafe { weaponinfo[wp_chaingun as usize].ammopershot };
+        let saved_intflags = unsafe { weaponinfo[wp_chaingun as usize].intflags };
+
+        unsafe
+        {
+            weaponinfo[wp_chaingun as usize].ammopershot = 10;
+            weaponinfo[wp_chaingun as usize].intflags = WIF_ENABLEAPS;
+
+            for (tier, expected) in
+                [(Complevel::Mbf21, 0), (Complevel::Vanilla, 2), (Complevel::Boom, 2)]
+            {
+                set_live_complevel(tier);
+                clear_boom_demo_state();
+                let mut player = std::mem::zeroed::<PlayerT>();
+                player.readyweapon = wp_chaingun;
+                player.ammo[am_clip as usize] = 3;
+                DecreaseAmmo(&mut player, am_clip, 1);
+                assert_eq!(
+                    player.ammo[am_clip as usize],
+                    expected,
+                    "{tier:?}: the clamp follows the tier"
+                );
+            }
+        }
+
+        unsafe
+        {
+            weaponinfo[wp_chaingun as usize].ammopershot = saved_aps;
+            weaponinfo[wp_chaingun as usize].intflags = saved_intflags;
+        }
+
+        set_live_complevel(Complevel::Vanilla);
+        clear_boom_demo_state();
+    }
+
+    /// The no-ammo early return (`p_pspr.c:458`, the
+    /// `mbf21 && ammotype == am_noammo` half): a fire pointer reached
+    /// through a dehacked repoint on a no-ammo weapon subtracts
+    /// nothing at the tier -- this tree's anchor shape tramples the
+    /// `maxammo` overflow slot (am_noammo 5 >= NUMAMMO 4), which the
+    /// vanilla tier keeps doing.
+    #[test]
+    fn noammo_fire_pointer_is_inert_at_the_tier()
+    {
+        let _g = ENGINE_STATICS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+
+        for (tier, expected) in [(Complevel::Mbf21, 50), (Complevel::Vanilla, 49)]
+        {
+            set_live_complevel(tier);
+            clear_boom_demo_state();
+            unsafe
+            {
+                let mut player = std::mem::zeroed::<PlayerT>();
+                player.readyweapon = wp_fist;
+                player.maxammo[1] = 50;
+                DecreaseAmmo(&mut player, am_noammo, 1);
+                assert_eq!(player.maxammo[1], expected, "{tier:?}: the sentinel slot");
+            }
+        }
+
+        set_live_complevel(Complevel::Vanilla);
+        clear_boom_demo_state();
+    }
+
+    /// The cheat lead (`p_pspr.c:458`, the `CF_INFINITE_AMMO` half):
+    /// the bit skips the native decrement entirely. Structurally dead
+    /// (no writer; see [`CF_INFINITE_AMMO`]) but carried
+    /// reference-exact and tier-independent.
+    #[test]
+    fn the_infinite_ammo_bit_skips_the_decrement()
+    {
+        let _g = ENGINE_STATICS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+
+        for tier in [Complevel::Vanilla, Complevel::Mbf21]
+        {
+            set_live_complevel(tier);
+            clear_boom_demo_state();
+            unsafe
+            {
+                let mut player = std::mem::zeroed::<PlayerT>();
+                player.readyweapon = wp_pistol;
+                player.ammo[am_clip as usize] = 10;
+                player.cheats = CF_INFINITE_AMMO;
+                DecreaseAmmo(&mut player, am_clip, 1);
+                assert_eq!(player.ammo[am_clip as usize], 10, "{tier:?}: the bit is inert");
+            }
+        }
+
+        set_live_complevel(Complevel::Vanilla);
+        clear_boom_demo_state();
+    }
+
+    /// Fire feasibility through the real `P_FireWeapon` gate (dsda
+    /// `p_pspr.c:480`): aps 10 with 5 rounds refuses at the tier -- the
+    /// mobj attack state, the psprite, the ammo and the pending weapon
+    /// all stay put. The vanilla tier passes the identical setup
+    /// through `P_CheckAmmo` (the count-1 arm; the full fire chain
+    /// itself is the golden-suite surface, it needs a blockmap world).
+    /// The `A_ReFire` refire-counting flow rides the same gate (dsda
+    /// `:407` landed with the fix-round-1 count arm): `refire`
+    /// increments before the refusing call, the psprite stays put.
+    #[test]
+    fn fire_gate_refuses_under_aps_at_the_tier()
+    {
+        let _g = ENGINE_STATICS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+
+        let saved_aps = unsafe { weaponinfo[wp_pistol as usize].ammopershot };
+        unsafe { weaponinfo[wp_pistol as usize].ammopershot = 10 };
+
+        unsafe
+        {
+            set_live_complevel(Complevel::Mbf21);
+            clear_boom_demo_state();
+
+            let mut player = std::mem::zeroed::<PlayerT>();
+            player.readyweapon = wp_pistol;
+            player.pendingweapon = wp_nochange;
+            player.ammo[am_clip as usize] = 5;
+            P_FireWeapon(&mut player);
+            assert!(player.psprites[0].state.is_null(), "the weapon did not fire");
+            assert_eq!(player.ammo[am_clip as usize], 5, "no ammo moved");
+            assert_eq!(player.pendingweapon, wp_nochange, "the switch stays deferred");
+
+            // The refire flow: held fire counts `refire` first, then
+            // the refusing gate stops the re-fire.
+            player.refire = 0;
+            player.cmd.buttons = BT_ATTACK;
+            player.health = 100;
+            A_ReFire(&mut player, std::ptr::null_mut());
+            assert_eq!(player.refire, 1, "the refire counted");
+            assert!(player.psprites[0].state.is_null(), "the re-fire was refused");
+            assert_eq!(player.ammo[am_clip as usize], 5, "still no ammo moved");
+
+            // Vanilla parity of the gate: the identical 5-round setup
+            // passes (count 1), so the tier difference is the gate.
+            set_live_complevel(Complevel::Vanilla);
+            clear_boom_demo_state();
+            let mut player = std::mem::zeroed::<PlayerT>();
+            player.readyweapon = wp_pistol;
+            player.pendingweapon = wp_nochange;
+            player.ammo[am_clip as usize] = 5;
+            assert_eq!(P_CheckAmmo(&mut player), 1, "vanilla counts 1: the gate passes");
+        }
+
+        unsafe { weaponinfo[wp_pistol as usize].ammopershot = saved_aps };
+
+        set_live_complevel(Complevel::Vanilla);
+        clear_boom_demo_state();
+    }
 }
