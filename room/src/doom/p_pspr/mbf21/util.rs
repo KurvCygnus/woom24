@@ -36,10 +36,11 @@ use super::{state_args, weapon_pointer_context_ok};
 /// `CF_INFINITE_AMMO` (dsda `d_player.h:72`, `0x04`): the cheat bit
 /// `A_ConsumeAmmo` respects. `// !` The value collides with this
 /// tree's vanilla `CF_NOMOMENTUM` byte -- dsda reworded that slot of
-/// the `cheats` word -- and NOTHING in this tree sets the bit (the
+/// the `cheats` word -- and nothing WE produce sets the bit (the
 /// vanilla cheat set only writes `CF_NOCLIP` / `CF_GODMODE`;
-/// `CF_NOMOMENTUM` has no writer either), so the check is
-/// structurally dead; it is carried because the reference body reads
+/// `CF_NOMOMENTUM` has no writer either; the savegame loader copies
+/// the `cheats` word verbatim, `p_saveg/records.rs:550`, so a foreign
+/// save can arm it); carried because the reference body reads
 /// it (`p_pspr.c:1431`) and its future writer must land with dsda's
 /// semantics.
 const CF_INFINITE_AMMO: c_int = 0x04;

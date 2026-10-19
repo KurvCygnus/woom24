@@ -31,9 +31,10 @@ use super::state::{am_noammo, wp_bfg, wp_chainsaw, wp_missile, wp_nochange, BT_A
 /// `CF_INFINITE_AMMO` (dsda `d_player.h:72`, `0x04`): the cheat bit
 /// dsda's `P_SubtractAmmo` leads with (`p_pspr.c:458`). `// !` The
 /// value collides with this tree's vanilla `CF_NOMOMENTUM` byte (dsda
-/// reworded that slot of the `cheats` word) and NOTHING in this tree
-/// writes it -- the check is structurally dead but carried
-/// reference-exact; the twin notes in `p_pspr/engine.rs` and
+/// reworded that slot of the `cheats` word) and nothing WE produce
+/// sets the bit -- but the savegame loader copies the `cheats` word
+/// verbatim (`p_saveg/records.rs:550`), so a foreign save can arm it;
+/// carried reference-exact; the twin notes in `p_pspr/engine.rs` and
 /// `p_pspr/mbf21/util.rs` cover the same bit for `P_CheckAmmo` and
 /// `A_ConsumeAmmo`.
 const CF_INFINITE_AMMO: c_int = 0x04;
@@ -259,13 +260,21 @@ pub unsafe extern "C" fn A_BFGsound(player: *mut PlayerT, _psp: *mut PspdefT) { 
 ///   trample the sentinel slot;
 /// - the amount is the ready weapon's `ammopershot` column exactly when
 ///   it is deh-authoritative (`WIF_ENABLEAPS`, `:461-464`), the
-///   pointer's vanilla amount otherwise -- so the BFG nuance holds: a
-///   deh `BFG Cells/Shot` write lands the aps column (`deh/apply.rs`
-///   alias) and the column wins;
-/// - the negative-ammo fix (`:468-469`): at the tier a fire can never
-///   drive the pool negative (reachable when aps exceeds the held
-///   count through `A_FireCGun`'s `== 0` vanilla dry check, or a
-///   repointed state machine); below mbf21 the vanilla wrap stands.
+///   pointer's vanilla amount when the marker is UNSET. The BFG case
+///   spelled out: the C2 misc alias (`deh/apply.rs:892-901`) writes
+///   `weaponinfo[wp_bfg].ammopershot` + `bfgcells_modified` but never
+///   raises the marker (dsda `d_deh.c:2803-2807` likewise; only the
+///   Weapon-block `Ammo per shot` key does, `apply.rs:819`), so a
+///   Misc-only patch takes the pointer amount here -- value-equal to
+///   the column only because the alias wrote both; conflicting patches
+///   are the post-load mismatch I_Error's domain (`apply.rs:1279-1286`
+///   = dsda `:3410-3416`);
+/// - the negative-ammo fix (`:468-469`): below mbf21 the vanilla wrap
+///   stands; at the tier the aps gate runs first (`P_CheckAmmo`
+///   refuses `held < aps`, e.g. 1 < 10, before any fire pointer), so
+///   the T8a audit's `A_FireCGun` `== 0` dry-check reach needs an
+///   intervening drain and a dehacked-repointed state machine is the
+///   honest reach.
 ///
 /// # Safety
 ///
@@ -419,7 +428,10 @@ mod tests
             assert_eq!(player.ammo[am_cell as usize], 10, "the column wins the subtraction");
 
             // mbf21, column UNSET: the pointer amount 40 overdrafts,
-            // the fix floors at zero.
+            // the fix floors at zero. `// !` this synthetic state
+            // (marker UNSET, column 10, bfgcells 40) is unreachable
+            // through the deh surface -- arm-selection unit test only;
+            // the real conflicting case is the mismatch I_Error.
             weaponinfo[wp_bfg as usize].intflags = 0;
             let mut player = std::mem::zeroed::<PlayerT>();
             player.readyweapon = wp_bfg;

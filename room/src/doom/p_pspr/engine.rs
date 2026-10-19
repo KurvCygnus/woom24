@@ -31,8 +31,11 @@ use crate::doom::tables::{finesine, FINEANGLES, FINEMASK};
 /// `CF_INFINITE_AMMO` (dsda `d_player.h:72`, `0x04`): the cheat bit
 /// [`P_CheckAmmo`]'s early-true leads with (dsda `p_pspr.c:417`).
 /// `// !` The value collides with this tree's vanilla `CF_NOMOMENTUM`
-/// byte (dsda reworded that slot of the `cheats` word) and NOTHING in
-/// this tree writes it -- the check is structurally dead but carried
+/// byte (dsda reworded that slot of the `cheats` word) and nothing WE
+/// produce sets the bit -- but the savegame loader copies the `cheats`
+/// word verbatim (`p_saveg/records.rs:550`), so a foreign save can arm
+/// it (value-colliding with `CF_NOMOMENTUM`), and the ungated
+/// early-true would then skip decrements at vanilla. Carried
 /// reference-exact; its future writer must land with dsda's semantics
 /// (the twin note in `p_pspr/mbf21/util.rs` covers the same bit for
 /// `A_ConsumeAmmo`).
