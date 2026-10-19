@@ -4,6 +4,21 @@
 //! friend-preferring two-probe aim) -- the player-half twins of the
 //! monster attack pair, split out of the mbf21 weapon campaign
 //! module (F10 per-mechanism anatomy).
+//!
+//! ## The masked bulletslope (fix round 1)
+//!
+//! The bullet attack aims through [`bullet_slope_masked_mbf21`], the
+//! masked twin of the tree's vanilla `weapons::P_BulletSlope`: dsda's
+//! own `P_BulletSlope` is ONE shared spot called with
+//! `dsda_PlayerAimBad(mo, mo->angle, &aim, mbf_features ? MF_FRIEND :
+//! 0)` (`p_pspr.c:1023`), so at every mbf-feature tier its aim is the
+//! friend-masked cone ladder plus killough 8/2/98's mask-free second
+//! pass. `// !` The SHARED spot itself is deliberately not rewired:
+//! dsda routes the whole native fire path (`A_FirePistol` and
+//! friends) through the same function, and moving this tree's native
+//! weapons onto the masked aim is the later weapon-BEHAVIORS task's
+//! decision -- until then only the mbf21 weapon pointers aim masked,
+//! exactly like the mbf21 pointer bodies in the reference.
 
 use std::ffi::c_void;
 
@@ -19,7 +34,7 @@ use crate::doom::d_player::{PlayerT, PspdefT};
 
 use crate::doom::info::MF_FRIEND;
 
-use crate::doom::m_fixed::FRACBITS;
+use crate::doom::m_fixed::{FRACBITS, FRACUNIT};
 
 use crate::doom::p_pspr::state::pw_strength;
 
@@ -31,8 +46,6 @@ use crate::doom::p_map::{aim_line_attack_masked, linetarget, P_AimLineAttack, P_
 
 use crate::doom::p_pspr::state::{bulletslope, MISSILERANGE};
 
-use crate::doom::p_pspr::weapons::P_BulletSlope;
-
 use crate::doom::p_telept::mobj_t;
 
 use crate::doom::r_main::R_PointToAngle2;
@@ -41,13 +54,69 @@ use crate::doom::s_sound::S_StartSound;
 
 use super::{state_args, weapon_pointer_context_ok};
 
+/// dsda's `P_BulletSlope` (`p_pspr.c:1019-1026`) as the mbf-feature
+/// tiers run it: one call to `dsda_PlayerAimBad(mo, mo->angle, &aim,
+/// mbf_features ? MF_FRIEND : 0)` (`:1023`) -- the vanilla three-cone
+/// ladder under the friend target mask, then killough 8/2/98's
+/// mask-free second pass (`while (target_mask && (target_mask = 0,
+/// !linetarget))`, dsda `dsda/aim.c:107-130`) -- with the ladder's
+/// slope written into the SHARED `bulletslope` static, exactly the
+/// reference's data flow (the body reads the static back, `:1301`).
+/// The raven/heretic fallback arms of `dsda_PlayerAimBad` are dead
+/// here; a ladder that finds nothing leaves `bulletslope` at the last
+/// probe's zero return, like the reference.
+///
+/// This is the masked TWIN of the tree's vanilla
+/// `weapons::P_BulletSlope` (three-parameter aim, no mask, no second
+/// pass), not a rewiring of it -- see the module doc for the
+/// shared-spot note.
+///
+/// # Safety
+///
+/// `mo` must be a valid, non-null pointer to an initialised `mobj_t`;
+/// map data must be initialised (the ladder runs the full traversal).
+unsafe fn bullet_slope_masked_mbf21(mo: *mut mobj_t)
+{
+    let start_angle = (*mo).angle;
+    let mut angle = start_angle;
+    let mut mask = MF_FRIEND;
+
+    loop
+    {
+        // One full vanilla cone ladder under the current mask
+        // (`aim.c:110-122`); each probe writes the shared static.
+        bulletslope = aim_line_attack_masked(mo as *mut CffiMobj, angle, 16 * 64 * FRACUNIT, mask);
+
+        if linetarget.is_null()
+        {
+            angle = angle.wrapping_add(1 << 26);
+            bulletslope =
+                aim_line_attack_masked(mo as *mut CffiMobj, angle, 16 * 64 * FRACUNIT, mask);
+        }
+
+        if linetarget.is_null()
+        {
+            angle = angle.wrapping_sub(2 << 26);
+            bulletslope =
+                aim_line_attack_masked(mo as *mut CffiMobj, angle, 16 * 64 * FRACUNIT, mask);
+        }
+
+        // killough 8/2/98 (`aim.c:128`): repeat once, mask-free, when
+        // the masked pass still found nothing.
+        if mask == 0 || !linetarget.is_null() { break; }
+
+        mask = 0;
+    }
+}
+
 /// `A_WeaponBulletAttack` (dsda `p_pspr.c:1279-1305`), the
 /// parameterized player bullet attack: auto-aims once
-/// ([`P_BulletSlope`], the vanilla three-cone probe), then fires
-/// `args[2]` hitscans, each with its own damage roll and spread pair.
-/// Args: `args[0]`/`args[1]` = h/v spread (fixed degrees), `args[2]` =
-/// bullet count (default 1), `args[3]`/`args[4]` = the damage NdM
-/// ladder (defaults 5d3 -- Doom's own weapon damage,
+/// ([`bullet_slope_masked_mbf21`], the friend-masked ladder with the
+/// mask-free second pass, writing the shared `bulletslope`), then
+/// fires `args[2]` hitscans, each with its own damage roll and spread
+/// pair. Args: `args[0]`/`args[1]` = h/v spread (fixed degrees),
+/// `args[2]` = bullet count (default 1), `args[3]`/`args[4]` = the
+/// damage NdM ladder (defaults 5d3 -- Doom's own weapon damage,
 /// `developer_spec.md` `A_WeaponBulletAttack`; intentionally different
 /// from the monsters' 3d5). No ammo consumed, no flash, no sound.
 ///
@@ -76,7 +145,9 @@ pub unsafe extern "C" fn action_weapon_bullet_attack(player: *mut PlayerT, psp: 
 
     let mo = (*player).mo as *mut mobj_t;
 
-    P_BulletSlope(mo);
+    // The masked P_BulletSlope (p_pspr.c:1295 at the mbf tiers): the
+    // ladder writes the shared `bulletslope`, the loop reads it back.
+    bullet_slope_masked_mbf21(mo);
 
     // ! The reference's `% damagemod` is a division by zero for a
     // patch-authored 0 (`p_pspr.c:1299` -- SIGFPE there, no defined
@@ -226,11 +297,13 @@ mod tests
 
     use crate::doom::info::{MF_SHOOTABLE, MT_PLAYER, S_CHAIN1, MobjInfo, states};
 
-    use crate::doom::m_fixed::{FRACBITS, FRACUNIT as FU};
+    use crate::doom::m_fixed::{FixedDiv, FRACBITS, FRACUNIT as FU};
 
-    use crate::doom::p_pspr::state::pw_strength;
+    use crate::doom::p_pspr::state::{bulletslope, pw_strength};
 
-    use crate::doom::tables::{finetangent, ANG45, ANG90, ANGLETOFINESHIFT as A2FS};
+    use crate::doom::tables::{finesine, finetangent, ANG45, ANG90, ANGLETOFINESHIFT as A2FS};
+
+    use crate::doom::p_pspr::weapons::P_BulletSlope;
 
     /// A_WeaponBulletAttack (p_pspr.c:1279-1305): the {0,0,1,5,3}
     /// default row flows through the full patch path into exactly ONE
@@ -308,6 +381,15 @@ mod tests
     /// spread pair's draw order feeding the helpers) flips the outcome;
     /// the zero-damage result is coupled to a firing proof by the
     /// five-draw count assert.
+    ///
+    /// Fix round 1: the seed search also pins the HORIZONTAL-pair
+    /// draws (d2/d3) -- the fired ray must stay inside the victim's
+    /// lateral cone (the `finesine` ray-vs-radius bound at 150 units,
+    /// 16-unit radius, both pairings' spreads) so the flip is carried
+    /// by the vertical slope alone and cannot go seed-fragile through
+    /// a lateral miss. The shooter and victim sit mid-cell-row
+    /// (y = 160, off the row boundary) so both lateral deviations
+    /// still cross the victim's blockmap cell.
     #[test]
     fn weapon_bullet_attack_spread_pairs_are_order_discriminated()
     {
@@ -321,6 +403,12 @@ mod tests
         let fixed_to_angle = |a: c_int| -> i64
         {
             ((a as i64 as u64).wrapping_mul((ANG45 / 45) as u64) >> 16) as i64
+        };
+        let hitscan_angle = |spread: c_int, t1: c_int, t2: c_int| -> i64
+        {
+            let spread_bam = fixed_to_angle(spread.abs());
+
+            spread_bam * i64::from(t1.wrapping_sub(t2)) / 255
         };
         let hitscan_slope = |spread: c_int, t1: c_int, t2: c_int| -> c_int
         {
@@ -336,9 +424,19 @@ mod tests
                 finetangent[index.min(4095)]
             }
         };
+        // The lateral cone: the engine's own ray-vs-radius idiom
+        // (`FixedMul(dist, finesine[angle >> A2FS]) <= radius`); the
+        // 150-unit ray must still cross the 16-unit victim for BOTH
+        // pairings' angle draws.
+        let lateral_inside = |angle_bam: i64| -> bool
+        {
+            let index = (angle_bam.unsigned_abs() >> A2FS) as usize;
 
-        // Geometry: shooter at (0, 128) facing east, shootz 36; victim
-        // at (150, 128), 8 tall, z 0. Shoot window (FixedDiv
+            ((i64::from(150 * FU) * i64::from(finesine[index.min(2048)])) >> 16) <= i64::from(16 * FU)
+        };
+
+        // Geometry: shooter at (0, 160) facing east, shootz 36; victim
+        // at (150, 160), 8 tall, z 0. Shoot window (FixedDiv
         // truncations carried): top = (8 - 36)/150 = -12231, bottom =
         // (0 - 36)/150 = -15729; the aim mid (bulletslope) = -13980.
         const HSPREAD: c_int = 2 * FU;
@@ -348,22 +446,30 @@ mod tests
         const WINDOW_BOTTOM: c_int = -15729;
 
         // Scan seeds until the CORRECT pairing misses above the window
-        // while the SWAPPED pairing would land inside it.
+        // while the SWAPPED pairing would land inside it, BOTH
+        // pairings' h-pair angles riding inside the lateral cone.
         let mut seed = 1993u32;
 
         let expect_slope = loop
         {
             let mut replica = Replica::after_reseed(seed, 63);
             let _d1 = replica.draw();
-            let _d2 = replica.draw();
-            let _d3 = replica.draw();
+            let d2 = replica.draw();
+            let d3 = replica.draw();
             let d4 = replica.draw();
             let d5 = replica.draw();
 
             let correct = BULLETSLOPE + hitscan_slope(VSPREAD, d4, d5);
             let swapped = BULLETSLOPE + hitscan_slope(HSPREAD, d4, d5);
 
-            if correct > WINDOW_TOP && swapped < WINDOW_TOP && swapped > WINDOW_BOTTOM
+            let lateral =
+                lateral_inside(hitscan_angle(HSPREAD, d2, d3))
+                && lateral_inside(hitscan_angle(VSPREAD, d2, d3));
+
+            if correct > WINDOW_TOP
+                && swapped < WINDOW_TOP
+                && swapped > WINDOW_BOTTOM
+                && lateral
             {
                 break correct;
             }
@@ -379,7 +485,7 @@ mod tests
             let player = player_of(mo);
             (*mo).subsector = world.subsector() as *mut crate::doom::p_telept::subsector_t;
             (*mo).x = 0;
-            (*mo).y = 128 * FU;
+            (*mo).y = 160 * FU;
             (*mo).angle = 0;
             (*mo).z = 0;
             (*mo).height = 56 * FU;
@@ -387,7 +493,7 @@ mod tests
             let victim = mobj();
             (*victim).flags = MF_SHOOTABLE;
             (*victim).x = 150 * FU;
-            (*victim).y = 128 * FU;
+            (*victim).y = 160 * FU;
             (*victim).z = 0;
             (*victim).height = 8 * FU;
             (*victim).radius = 16 * FU;
@@ -411,6 +517,139 @@ mod tests
                 (*victim).health,
                 1000,
                 "the correct h/v pairing missed above the window (slope {expect_slope})"
+            );
+
+            restore_rng_words(rng_saved);
+        }
+    }
+
+    /// The bullet aim is the MASKED ladder (fix round 1; dsda
+    /// `p_pspr.c:1023`, `dsda_PlayerAimBad(mo, mo->angle, &aim,
+    /// mbf_features ? MF_FRIEND : 0)` plus the mask-free second pass,
+    /// `dsda/aim.c:107-130`): a FRIENDLY monster in the aim cone is
+    /// skipped as an aim (the killough triple-AND mask arm needs the
+    /// shooter friendly too, `p_map.c:2282`), so `bulletslope` rides
+    /// the shootable thing BEHIND it and the fired bullet clears the
+    /// friend -- the elevated rear target gives the fired slope
+    /// headroom over the friend's hit window. The tree's unmasked
+    /// vanilla `weapons::P_BulletSlope` ladders onto the friend
+    /// instead (the pre-fix shape), and the test proves the
+    /// discriminator both ways: the body's `bulletslope` is the back
+    /// thing's mid-window slope, the back thing takes the replica
+    /// damage, the friend is untouched, and the unmasked ladder re-run
+    /// on the same world aims INTO the friend's hit window.
+    #[test]
+    fn weapon_bullet_attack_aim_skips_a_friend_for_the_thing_behind()
+    {
+        let mut world = World::install();
+        boot_spawn_engine_once();
+
+        unsafe
+        {
+            let mo = mobj();
+            let player = player_of(mo);
+            (*mo).subsector = world.subsector() as *mut crate::doom::p_telept::subsector_t;
+            (*mo).x = 0;
+            (*mo).y = 160 * FU;
+            (*mo).angle = 0;
+            (*mo).z = 0;
+            (*mo).height = 56 * FU;
+            // The killough aim-mask arm is a three-way AND (target &
+            // shooter & mask): the shooter carries MF_FRIEND so the
+            // friend in the cone is actually skipped.
+            (*mo).flags = MF_FRIEND;
+
+            // Friend dead ahead at 100 units (z 0, top 56); shootz 36.
+            let friend = mobj();
+            (*friend).flags = MF_SHOOTABLE | MF_FRIEND;
+            (*friend).x = 100 * FU;
+            (*friend).y = 160 * FU;
+            (*friend).z = 0;
+            (*friend).height = 56 * FU;
+            (*friend).radius = 16 * FU;
+            (*friend).health = 1000;
+            (*((*friend).info as *mut MobjInfo)).mass = 1000;
+            (*friend).subsector = world.subsector() as *mut crate::doom::p_telept::subsector_t;
+            world.link_thing(0, 1, friend);
+
+            // Shootable thing BEHIND, elevated (z 100, top 156): the
+            // masked aim rides its mid-window slope, which clears the
+            // friend's top pitch yet lands inside the back thing's own
+            // window (the hit is asserted through the health below).
+            let behind = mobj();
+            (*behind).flags = MF_SHOOTABLE;
+            (*behind).x = 300 * FU;
+            (*behind).y = 160 * FU;
+            (*behind).z = 100 * FU;
+            (*behind).height = 56 * FU;
+            (*behind).radius = 16 * FU;
+            (*behind).health = 1000;
+            (*((*behind).info as *mut MobjInfo)).mass = 1000;
+            (*behind).subsector = world.subsector() as *mut crate::doom::p_telept::subsector_t;
+            world.link_thing(2, 1, behind);
+
+            let mut psp: PspdefT = std::mem::zeroed();
+            arm_args(&mut psp as *mut PspdefT, S_CHAIN1, [0, 0, 1, 5, 3, 0, 0, 0]);
+
+            // The aim-slope expectation runs the ladder's exact winning
+            // probe (masked, angle 0) BEFORE the body -- draw-free,
+            // against the identical world state (the projectile e2e's
+            // pattern; the intercept fracs are projections along the
+            // trace ray, so the constant is evaluated, never
+            // hand-written).
+            let expect_slope =
+                aim_line_attack_masked(mo as *mut CffiMobj, 0, 16 * 64 * FRACUNIT, MF_FRIEND);
+
+            // The friend's pitch window (FixedDiv truncations carried):
+            // top = (56 - 36)/100 = 13107, bottom = (0 - 36)/100 =
+            // -23592. The masked slope must clear the top for the
+            // bullets to pass the friend.
+            let friend_top = FixedDiv((56 - 36) * FU, 100 * FU);
+            let friend_bottom = FixedDiv((0 - 36) * FU, 100 * FU);
+
+            assert!(
+                expect_slope > friend_top,
+                "the masked aim rides the back thing (slope {expect_slope} > top {friend_top})"
+            );
+
+            let rng_saved = latch_insured(1993);
+            let mut replica = Replica::after_reseed(1993, 63);
+            let damage_expect = (replica.draw() % 3 + 1).wrapping_mul(5);
+
+            action_weapon_bullet_attack(player, &mut psp);
+
+            assert_eq!(
+                std::ptr::addr_of!(bulletslope).read(),
+                expect_slope,
+                "the body aimed through the masked ladder"
+            );
+            assert_eq!(
+                (*behind).health,
+                1000 - damage_expect,
+                "the bullet passed the friend into the back thing"
+            );
+            assert_eq!((*friend).health, 1000, "the friendly monster was not the aim");
+
+            // The unmasked vanilla ladder on the SAME world aims the
+            // friend instead (the pre-fix shape): its mid-window slope
+            // sits inside the friend's hit window [bottom, top] (the
+            // 100-based constants are NARROWER than the probed window
+            // -- the projection tilt only widens it -- so the
+            // membership claim is conservative), and strictly below
+            // the masked slope.
+            let unmasked_probe = P_AimLineAttack(mo as *mut CffiMobj, 0, 16 * 64 * FRACUNIT);
+            P_BulletSlope(mo);
+
+            let unmasked = std::ptr::addr_of!(bulletslope).read();
+
+            assert_eq!(unmasked, unmasked_probe, "the unmasked ladder aims the friend");
+            assert!(
+                friend_bottom <= unmasked && unmasked <= friend_top,
+                "the unmasked aim lands inside the friend's hit window"
+            );
+            assert!(
+                unmasked < expect_slope,
+                "the unmasked ladder rode the friend, not the back thing"
             );
 
             restore_rng_words(rng_saved);

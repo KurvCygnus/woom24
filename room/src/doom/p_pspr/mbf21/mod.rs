@@ -41,6 +41,20 @@
 //! `:1407`, `:1426`, `:1461`, `:1487`, `:1506`). Below the tier every
 //! body here no-ops through `compat::queries::mbf21_codepointers()`.
 //!
+//! ## The masked bulletslope and the shared spot
+//!
+//! `A_WeaponBulletAttack` aims through the masked bulletslope twin in
+//! `attacks/` (dsda `P_BulletSlope` -> `dsda_PlayerAimBad` with the
+//! `MF_FRIEND` mask and killough's mask-free second pass,
+//! `p_pspr.c:1023` + `dsda/aim.c:107-130`). `// !` The reference's
+//! `P_BulletSlope` is ONE shared spot -- the native fire path
+//! (`A_FirePistol` and friends) gets the masked aim at mbf-feature
+//! tiers there -- but rewiring this tree's native weapons is the
+//! LATER WEAPON-BEHAVIORS task's decision: until then this tree's
+//! native fire path keeps the vanilla unmasked
+//! `weapons::P_BulletSlope`, and only the mbf21 weapon pointers aim
+//! masked.
+//!
 //! ## Args
 //!
 //! Read from the mbf21 side table (`deh::mbf21::STATE_EXT`) through the
@@ -445,7 +459,8 @@ mod test_support
     /// INSURED demo latched (byte 9 nonzero) every class draws its OWN
     /// seed slot (`pr_mbf21` is ordinal 63), so the pins discriminate
     /// the class too -- the uninsured collapse bucket would make
-    /// `pr_randomjump` (slot 61) and `pr_mbf21` indistinguishable.
+    /// `pr_randomjump` (= `PrClass::RandomJump`, ordinal 60; ordinal
+    /// 61 is `pr_defect`) and `pr_mbf21` indistinguishable.
     /// `reseed()` seeds every slot from `s = rngseed*2+1`, one
     /// `*= 69069` step per class in frozen order; each draw returns
     /// `(seed >> 20) & 255` then advances

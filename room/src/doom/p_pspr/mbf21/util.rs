@@ -109,9 +109,14 @@ pub unsafe extern "C" fn action_weapon_alert(player: *mut PlayerT, _psp: *mut Ps
 
 /// `A_WeaponJump` (dsda `p_pspr.c:1403-1412`): jumps the running
 /// psprite to `args[0]` with `args[1]`-in-256 random chance --
-/// `P_Random(pr_mbf21) < args[1]`. `// !` The class is `pr_mbf21`,
-/// NOT the vanilla `A_RandomJump`'s `pr_randomjump` (`p_enemy.c:3158`)
-/// -- verified at `p_pspr.c:1410`; the module doc carries the ruling.
+/// `P_Random(pr_mbf21) < psp->state->args[1]` (`:1410`). `// !` The
+/// class is `pr_mbf21`, NOT the vanilla `A_RandomJump`'s
+/// `pr_randomjump` (`p_enemy.c:3158`, `PrClass::RandomJump` = 60;
+/// slot 61 is `pr_defect`) -- verified at `p_pspr.c:1410`; the module
+/// doc carries the ruling. `// !` The compare is C's `int < long
+/// long` promotion (`:1410`, the args row is int64): the byte-sized
+/// draw promotes to i64 against the UNTRUNCATED arg -- an
+/// `as c_int` narrowing here would flip the 2^31 boundary.
 ///
 /// # Safety
 ///
@@ -129,7 +134,7 @@ pub unsafe extern "C" fn action_weapon_jump(player: *mut PlayerT, psp: *mut Pspd
 
     let args = state_args(psp);
 
-    if P_Random_class(PrClass::Mbf21) < args[1] as c_int
+    if i64::from(P_Random_class(PrClass::Mbf21)) < args[1]
     {
         let state = args[0] as c_int;
 
@@ -225,9 +230,10 @@ pub unsafe extern "C" fn action_check_ammo(player: *mut PlayerT, psp: *mut Pspde
 /// psprite to `args[0]` when the fire button is held -- gated by the
 /// ammo check ([`P_CheckAmmo`], whose dry-arm behavior rides along
 /// exactly like the reference's call: at the Boom-family tiers the
-/// switch is deferred to `G_BuildTiccmd`, so the check's own
-/// side effects stay tier-shaped) unless `args[1]`, and by the
-/// `A_ReFire` triple (no pending switch, alive).
+/// switch is deferred to `G_BuildTiccmd`, and at this tier the check
+/// counts the weapon's `ammopershot` column (`p_pspr.c:408-410`), so
+/// the check's own side effects stay tier-shaped) unless `args[1]`,
+/// and by the `A_ReFire` triple (no pending switch, alive).
 ///
 /// # Safety
 ///
@@ -371,8 +377,13 @@ mod tests
     /// `pr_mbf21` byte and jumps iff the byte is below `args[1]` --
     /// pinned against the insured-slot replica so the CLASS is
     /// discriminated too (the vanilla `A_RandomJump` draws
-    /// `pr_randomjump`, slot 61: a body wired to the wrong class reads
-    /// a different byte and flips the decision at this seed).
+    /// `pr_randomjump` = `PrClass::RandomJump`, slot 60: a body wired
+    /// to the wrong class reads a different byte and flips the
+    /// decision at this seed; slot 61 is `pr_defect`, not this
+    /// class). Fix-round-1 recomputation at the landed seed 1993:
+    /// slot-60 byte 51, slot-63 byte 205, chance 205 -- the wrong
+    /// class (51 < 205) would jump where the right one (205 < 205)
+    /// does not.
     #[test]
     fn weapon_jump_draws_the_mbf21_class_once()
     {
@@ -387,7 +398,7 @@ mod tests
         let (first_mbf21, first_randomjump) = loop
         {
             let mbf_byte = (((Replica::after_reseed(seed, 63).cursor) >> 20) & 255) as c_int;
-            let rjump_byte = Replica::after_reseed(seed, 61).draw();
+            let rjump_byte = Replica::after_reseed(seed, 60).draw();
 
             if mbf_byte != rjump_byte { break (mbf_byte, rjump_byte); }
 
@@ -443,6 +454,92 @@ mod tests
         }
 
         unsafe { restore_rng_words(rng_saved) };
+    }
+
+    /// The chance compare is C's `int < long long` promotion (dsda
+    /// `p_pspr.c:1410`, the args row is int64): the byte-sized draw
+    /// promotes to i64 against the UNTRUNCATED arg (fix round 1 -- an
+    /// `as c_int` narrowing flips the 2^31 boundary to INT_MIN and
+    /// never jumps).
+    #[test]
+    fn weapon_jump_chance_promotes_like_c()
+    {
+        let _world = World::install();
+
+        unsafe
+        {
+            let mo = mobj();
+            let player = player_of(mo);
+            let mut psp: PspdefT = std::mem::zeroed();
+
+            // args[1] = 2^31: any byte (0..=255) clears the bar once
+            // promoted; truncated it would read as INT_MIN.
+            arm_args(
+                &mut psp as *mut PspdefT,
+                S_CHAIN1,
+                [i64::from(S_PLAY), 1 << 31, 0, 0, 0, 0, 0, 0]
+            );
+
+            let before = crate::doom::m_random::rndindex;
+            action_weapon_jump(player, &mut psp);
+            let after = crate::doom::m_random::rndindex;
+
+            assert_eq!(after.wrapping_sub(before) & 0xff, 1, "exactly one draw");
+            assert_eq!(
+                psp.state,
+                std::ptr::addr_of!(states[S_PLAY as usize]) as *mut crate::doom::d_player::state_t,
+                "2^31 clears the bar untruncated"
+            );
+        }
+    }
+
+    /// The A_RefireTo ammo gate rides `P_CheckAmmo`'s mbf21 arm (dsda
+    /// `p_pspr.c:408-410`): the ready weapon's `ammopershot` column is
+    /// the count, so 5 rounds with aps 10 refuses the refire where the
+    /// vanilla count (1) would pass it, and 10 rounds pass exactly.
+    #[test]
+    fn refire_to_gate_counts_ammopershot_at_the_tier()
+    {
+        let _world = World::install();
+
+        unsafe
+        {
+            let mo = mobj();
+            let player = player_of(mo);
+            (*player).readyweapon = wp_pistol;
+            (*player).health = 100;
+            (*player).pendingweapon = wp_nochange;
+            (*player).cmd.buttons = BT_ATTACK;
+
+            let saved_aps = weaponinfo[wp_pistol as usize].ammopershot;
+            weaponinfo[wp_pistol as usize].ammopershot = 10;
+
+            // 5 rounds < aps 10: the gate refuses (the vanilla count
+            // would pass), the dry switch stays deferred.
+            let mut psp: PspdefT = std::mem::zeroed();
+            arm_args(&mut psp as *mut PspdefT, S_CHAIN1, [i64::from(S_PLAY), 0, 0, 0, 0, 0, 0, 0]);
+            (*player).ammo[am_clip as usize] = 5;
+            action_refire_to(player, &mut psp);
+            assert_eq!(
+                psp.state,
+                std::ptr::addr_of!(states[S_CHAIN1 as usize]) as *mut crate::doom::d_player::state_t,
+                "5 < ammopershot 10: no jump"
+            );
+            assert_eq!((*player).pendingweapon, wp_nochange);
+
+            // 10 rounds >= aps 10: the gate passes, the jump fires.
+            let mut psp: PspdefT = std::mem::zeroed();
+            arm_args(&mut psp as *mut PspdefT, S_CHAIN1, [i64::from(S_PLAY), 0, 0, 0, 0, 0, 0, 0]);
+            (*player).ammo[am_clip as usize] = 10;
+            action_refire_to(player, &mut psp);
+            assert_eq!(
+                psp.state,
+                std::ptr::addr_of!(states[S_PLAY as usize]) as *mut crate::doom::d_player::state_t,
+                "10 >= ammopershot 10: the jump fires"
+            );
+
+            weaponinfo[wp_pistol as usize].ammopershot = saved_aps;
+        }
     }
 
     /// A_ConsumeAmmo (p_pspr.c:1419-1446): subtract-with-floor; the

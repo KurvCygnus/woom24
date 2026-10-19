@@ -510,6 +510,14 @@ fn is_mbf21() -> bool { crate::doom::compat::complevel::live_complevel() == crat
 /// patch at a lower complevel.
 pub fn mbf21_codepointers() -> bool { is_mbf21() }
 
+/// Whether `P_CheckAmmo` counts the ready weapon's mbf21
+/// `ammopershot` column instead of the vanilla 1/2/BFG-cells ladder
+/// (F3-C C3 fix round 1; dsda `p_pspr.c:408-410`: `if (mbf21) count =
+/// weaponinfo[player->readyweapon].ammopershot;` -- the BFG reads the
+/// weapon column there, never `deh_bfg_cells_per_shot`). Lower tiers
+/// keep the vanilla ladder byte-frozen.
+pub fn mbf21_check_ammo_aps() -> bool { is_mbf21() }
+
 /// Whether `check_position` re-raises the traversal counter between its
 /// things sweep and its lines sweep (F3-C C3 T7a, the RIP gate;
 /// developer_spec.md:623-625, dsda `p_map.c:1338-1343`:

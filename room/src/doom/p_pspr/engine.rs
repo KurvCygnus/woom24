@@ -28,6 +28,16 @@ use crate::doom::s_sound::S_StartSound;
 use crate::doom::sounds::Sfx;
 use crate::doom::tables::{finesine, FINEANGLES, FINEMASK};
 
+/// `CF_INFINITE_AMMO` (dsda `d_player.h:72`, `0x04`): the cheat bit
+/// [`P_CheckAmmo`]'s early-true leads with (dsda `p_pspr.c:417`).
+/// `// !` The value collides with this tree's vanilla `CF_NOMOMENTUM`
+/// byte (dsda reworded that slot of the `cheats` word) and NOTHING in
+/// this tree writes it -- the check is structurally dead but carried
+/// reference-exact; its future writer must land with dsda's semantics
+/// (the twin note in `p_pspr/mbf21/util.rs` covers the same bit for
+/// `A_ConsumeAmmo`).
+const CF_INFINITE_AMMO: c_int = 0x04;
+
 use super::state::{
     am_cell, am_clip, am_misl, am_noammo, am_shell, deh_bfg_cells_per_shot, swingx, swingy,
     wp_bfg, wp_chainsaw, wp_chaingun, wp_fist, wp_missile, wp_nochange, wp_pistol, wp_plasma,
@@ -181,6 +191,13 @@ pub unsafe extern "C" fn P_BringUpWeapon(player: *mut PlayerT)
 /// otherwise.  When out of ammo, selects the next best weapon and begins
 /// lowering the current one.
 ///
+/// At the mbf21 tier the count is the ready weapon's `ammopershot`
+/// column, replacing the vanilla 1/2/BFG-cells ladder wholesale (dsda
+/// `p_pspr.c:408-410` -- the BFG reads `weaponinfo[wp_bfg].ammopershot`
+/// there, NOT `deh_bfg_cells_per_shot`), and the sufficient
+/// early-return leads with the `CF_INFINITE_AMMO` cheat bit
+/// (`:417`). Lower tiers keep the vanilla ladder byte-frozen.
+///
 /// # Safety
 ///
 /// `player` must be a valid, non-null pointer to an initialised `PlayerT`.
@@ -189,14 +206,23 @@ pub unsafe extern "C" fn P_CheckAmmo(player: *mut PlayerT) -> c_int
 {
     let ammo = weaponinfo[(*player).readyweapon as usize].ammo;
 
-    let count: c_int = if (*player).readyweapon == wp_bfg
+    let count: c_int = if crate::doom::compat::queries::mbf21_check_ammo_aps()
+    {
+        weaponinfo[(*player).readyweapon as usize].ammopershot
+    }
+    else if (*player).readyweapon == wp_bfg
     {
         deh_bfg_cells_per_shot
     }
     else if(*player).readyweapon == wp_supershotgun { 2 }
     else { 1 };
 
-    if ammo == am_noammo || (*player).ammo[ammo as usize] >= count { return 1; }
+    if (*player).cheats & CF_INFINITE_AMMO != 0
+        || ammo == am_noammo
+        || (*player).ammo[ammo as usize] >= count
+    {
+        return 1;
+    }
 
     // Out of ammo, pick a weapon to change to.
     //
@@ -395,6 +421,142 @@ mod tests
         assert_eq!(player.pendingweapon, wp_nochange);
 
         // Restore the session defaults.
+        set_live_complevel(Complevel::Vanilla);
+        clear_boom_demo_state();
+    }
+
+    /// The mbf21 count arm (fix round 1; dsda `p_pspr.c:408-410`)
+    /// reads `weaponinfo[wp_bfg].ammopershot`, NOT
+    /// `deh_bfg_cells_per_shot` (`:411-412` is the NON-mbf21 arm):
+    /// with the Weapon-block aps column at 10 and the BFG cells/shot
+    /// value at its 40 default, 20 cells pass (20 >= 10) where a
+    /// bfgcells read would refuse (20 < 40). Plus the early-true's
+    /// cheat lead (`:417`): the (writer-less, see
+    /// [`CF_INFINITE_AMMO`]) `CF_INFINITE_AMMO` bit short-circuits a
+    /// dry weapon before the switch arm.
+    #[test]
+    fn check_ammo_counts_the_bfg_aps_column_and_the_cheat_bit_at_the_tier()
+    {
+        let _g = ENGINE_STATICS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+
+        set_live_complevel(Complevel::Mbf21);
+        clear_boom_demo_state();
+
+        let saved_aps = unsafe { weaponinfo[wp_bfg as usize].ammopershot };
+        unsafe { weaponinfo[wp_bfg as usize].ammopershot = 10 };
+
+        unsafe
+        {
+            // 20 cells: the aps column passes; the bfgcells read would
+            // refuse. The dry arm never runs, the switch stays put.
+            let mut player = std::mem::zeroed::<PlayerT>();
+            player.readyweapon = wp_bfg;
+            player.pendingweapon = wp_nochange;
+            player.ammo[am_cell as usize] = 20;
+            assert_eq!(P_CheckAmmo(&mut player), 1, "20 >= aps 10");
+            assert_eq!(player.pendingweapon, wp_nochange);
+
+            // 5 cells: dry under the column (5 < 10); at the mbf21
+            // tier the switch is deferred, pendingweapon stays put.
+            let mut player = std::mem::zeroed::<PlayerT>();
+            player.readyweapon = wp_bfg;
+            player.pendingweapon = wp_nochange;
+            player.ammo[am_cell as usize] = 5;
+            assert_eq!(P_CheckAmmo(&mut player), 0, "5 < aps 10");
+            assert_eq!(player.pendingweapon, wp_nochange);
+
+            // The cheat early-true: a DRY pistol returns 1 before the
+            // switch arm, then behaves normally with the bit cleared.
+            let mut player = std::mem::zeroed::<PlayerT>();
+            player.readyweapon = wp_pistol;
+            player.pendingweapon = wp_nochange;
+            player.ammo[am_clip as usize] = 0;
+            player.cheats = CF_INFINITE_AMMO;
+            assert_eq!(P_CheckAmmo(&mut player), 1, "the infinite-ammo bit early-trues");
+            player.cheats = 0;
+            assert_eq!(P_CheckAmmo(&mut player), 0, "dry without the bit refuses");
+            assert_eq!(player.pendingweapon, wp_nochange);
+        }
+
+        unsafe { weaponinfo[wp_bfg as usize].ammopershot = saved_aps };
+
+        set_live_complevel(Complevel::Vanilla);
+        clear_boom_demo_state();
+    }
+
+    /// Lower-tier byte-freeze (fix round 1): the vanilla 1/2/BFG-cells
+    /// ladder survives below the mbf21 tier (dsda's `else` arms,
+    /// `p_pspr.c:411-416`). The boundaries are picked so an aps-arm
+    /// leak would flip them: the ssg column reads 1 (vanilla count 2),
+    /// and the BFG boundary rides the MUTABLE BFGCELLS value (41 makes
+    /// 40 cells dry while the weapon column, 40, would pass).
+    #[test]
+    fn check_ammo_lower_tiers_keep_the_vanilla_ladder()
+    {
+        let _g = ENGINE_STATICS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+
+        let saved_cells = unsafe { deh_bfg_cells_per_shot };
+        unsafe { deh_bfg_cells_per_shot = 41 };
+
+        set_live_complevel(Complevel::Vanilla);
+        clear_boom_demo_state();
+
+        unsafe
+        {
+            // TRUE boundaries: 1 clip / 2 shells / the cells value.
+            let mut player = std::mem::zeroed::<PlayerT>();
+            player.readyweapon = wp_pistol;
+            player.ammo[am_clip as usize] = 1;
+            assert_eq!(P_CheckAmmo(&mut player), 1, "the count-1 arm");
+
+            let mut player = std::mem::zeroed::<PlayerT>();
+            player.readyweapon = wp_supershotgun;
+            player.ammo[am_shell as usize] = 2;
+            assert_eq!(P_CheckAmmo(&mut player), 1, "the count-2 arm");
+
+            let mut player = std::mem::zeroed::<PlayerT>();
+            player.readyweapon = wp_bfg;
+            player.ammo[am_cell as usize] = 41;
+            assert_eq!(P_CheckAmmo(&mut player), 1, "the BFGCELLS arm");
+
+            // FALSE boundaries: an aps leak would read the ssg column
+            // (1) and the bfg column (40) and early-true both.
+            let mut player = std::mem::zeroed::<PlayerT>();
+            player.readyweapon = wp_supershotgun;
+            player.pendingweapon = wp_nochange;
+            player.ammo[am_shell as usize] = 1;
+            assert_eq!(P_CheckAmmo(&mut player), 0, "1 < 2: dry under the ladder");
+            assert_eq!(player.pendingweapon, wp_fist, "vanilla switches here");
+
+            let mut player = std::mem::zeroed::<PlayerT>();
+            player.readyweapon = wp_bfg;
+            player.pendingweapon = wp_nochange;
+            player.ammo[am_cell as usize] = 40;
+            assert_eq!(P_CheckAmmo(&mut player), 0, "40 < 41: dry under BFGCELLS");
+
+            let mut player = std::mem::zeroed::<PlayerT>();
+            player.readyweapon = wp_pistol;
+            player.pendingweapon = wp_nochange;
+            player.ammo[am_clip as usize] = 0;
+            assert_eq!(P_CheckAmmo(&mut player), 0, "0 < 1: dry");
+        }
+
+        // Boom, byte 0: the same ladder with the deferred switch.
+        set_live_complevel(Complevel::Boom);
+        latch_boom_demo_state(false, Default::default());
+
+        unsafe
+        {
+            let mut player = std::mem::zeroed::<PlayerT>();
+            player.readyweapon = wp_supershotgun;
+            player.pendingweapon = wp_nochange;
+            player.ammo[am_shell as usize] = 1;
+            assert_eq!(P_CheckAmmo(&mut player), 0, "the count-2 arm at Boom");
+            assert_eq!(player.pendingweapon, wp_nochange, "Boom defers the switch");
+        }
+
+        unsafe { deh_bfg_cells_per_shot = saved_cells };
+
         set_live_complevel(Complevel::Vanilla);
         clear_boom_demo_state();
     }
