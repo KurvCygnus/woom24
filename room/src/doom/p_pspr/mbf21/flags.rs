@@ -13,7 +13,8 @@
 //! The aim adoptions ride the same tier gate: the native fire path's
 //! `P_BulletSlope` dispatches to the masked twin
 //! (`queries::mbf21_masked_fire_aim`, dsda `p_pspr.c:1019-1026` + the
-//! killough second pass `dsda/aim.c:107-130`), and `A_Punch`/`A_Saw`
+//! killough second pass in `dsda_PlayerAimBad`, `dsda/aim.c:102-121`),
+//! and `A_Punch`/`A_Saw`
 //! read the player mobj's deh melee-range column plus the masked
 //! two-probe pair (`queries::mbf21_player_melee_aim`, dsda
 //! `p_pspr.c:827-833` / `:868-874`). Below the tier every arm is
@@ -21,7 +22,7 @@
 //! lower-tier pins below carry the SAME patched tables the tier arm
 //! refuses to read.
 //!
-//! `// !` Every multi-fixture test scopes each fixture's [`World`]:
+//! Every multi-fixture test scopes each fixture's [`World`]:
 //! a second `World::install` while an earlier one is still alive
 //! deadlocks on the shared engine-statics mutex (the install takes the
 //! lock; only `Drop` releases it).
@@ -56,7 +57,8 @@ mod tests
     use crate::doom::deh::{apply_document, parse_document};
 
     use crate::doom::info::{
-        states, MF_FRIEND, MF_SHOOTABLE, MobjInfo, MT_PLAYER, MT_TROOP, S_MISSILE1,
+        states, MF_FRIEND, MF_SHOOTABLE, MobjInfo, MT_PLAYER, MT_TROOP, S_CHAIN1, S_MISSILE1,
+        S_PUNCH1,
     };
 
     use crate::doom::m_fixed::{FixedDiv, FixedMul, FRACUNIT as FU};
@@ -108,7 +110,7 @@ mod tests
     /// drop. The reference fire/melee bodies open with the sound call,
     /// so the end-to-end fixtures cannot enter them without this.
     ///
-    /// `// !` `players[0].mo` must be a REAL fabricated mobj (see
+    /// `players[0].mo` must be a REAL fabricated mobj (see
     /// [`mute_guard`]): `set_psprite` runs state actions synchronously
     /// in its do-while, so e.g. `S_CHAIN1` dispatches `A_FireChaingun`'s
     /// own `S_StartSound` mid-fire -- with a null listener,
@@ -295,7 +297,8 @@ mod tests
             // The fire itself still ran (the psprite rides the atkstate).
             assert_eq!(
                 (*player).psprites[0].state,
-                std::ptr::addr_of!(states[5]) as *mut crate::doom::d_player::state_t,
+                std::ptr::addr_of!(states[S_PUNCH1 as usize])
+                    as *mut crate::doom::d_player::state_t,
                 "the fire transition ran (S_PUNCH1)"
             );
 
@@ -465,7 +468,8 @@ mod tests
             A_WeaponReady(player, std::ptr::addr_of_mut!((*player).psprites[0]));
             assert_eq!(
                 (*player).psprites[0].state,
-                std::ptr::addr_of!(states[52]) as *mut crate::doom::d_player::state_t,
+                std::ptr::addr_of!(states[S_CHAIN1 as usize])
+                    as *mut crate::doom::d_player::state_t,
                 "the un-flagged chaingun autofires (S_CHAIN1)"
             );
         }
@@ -661,16 +665,24 @@ mod tests
     }
 
     /// The rider (T4a's parked item): killough 8/2/98's mask-free
-    /// second pass (`dsda/aim.c:124-128`: the missed ladder's reset arm
-    /// `if (!linetarget) { aim->angle = angle; aim->slope = 0; }`, then
-    /// `while (target_mask && (target_mask = 0, !linetarget))`). When
-    /// the ONLY aim candidate in the cone is a friendly thing, the
-    /// masked pass skips it, the reset arm re-centers the walked probe
-    /// angle, and the mask-free retry re-runs the ladder from the
-    /// ORIGINAL angle -- its center probe finds the friend, so the shot
-    /// fires at it at exactly the slope the vanilla unmasked probe
-    /// would have returned. A masked-only ladder (no retry) would leave
-    /// `bulletslope` at 0 and miss.
+    /// second pass (`dsda_PlayerAimBad`'s do-while, `dsda/aim.c:121` --
+    /// and NO reset arm: the re-center arm lives only in
+    /// `dsda_PlayerAim` (`aim.c:79-82`), which `P_BulletSlope` never
+    /// calls; dsda's own commit `962cf9719` "Fix dsda_PlayerAim desync"
+    /// moved `P_BulletSlope` onto the reset-arm-free
+    /// `dsda_PlayerAimBad` precisely because the reset arm desyncs MBF
+    /// demos). When the ONLY aim candidate in the cone is a friendly
+    /// thing, the masked pass skips it and WALKS the probe angle to
+    /// start - 1<<26 (the +1<<26 then -2<<26 net), and the mask-free
+    /// retry re-runs the ladder FROM THE WALKED angle. Its first probe
+    /// (start - 1<<26 = 5.625 degrees off) still crosses the friend:
+    /// at 100 units the perpendicular offset is 100*sin(5.625 deg) ~
+    /// 9.8 units, inside the 16-unit radius -- so the shot fires at the
+    /// friend at the mask-free probe's OFF-ANGLE slope, not the
+    /// dead-center vanilla slope a reset arm would have re-created (the
+    /// deviation the fix-round-1 revert restored; the report keeps the
+    /// two slopes as the demonstration). A masked-only ladder (no
+    /// retry) would leave `bulletslope` at 0 and miss.
     #[test]
     fn masked_fire_retry_fires_at_a_lone_friend()
     {
@@ -710,10 +722,20 @@ mod tests
                 aim_line_attack_masked(mo as *mut CffiMobj, 0, 16 * 64 * FU, MF_FRIEND);
             assert!(linetarget.is_null(), "the masked pass skips the lone friend");
 
-            // ...while the vanilla probe does: that slope is what the
-            // mask-free retry's re-centered center probe must reproduce.
-            let vanilla_slope = P_AimLineAttack(mo as *mut CffiMobj, 0, 16 * 64 * FU);
-            assert!(masked != vanilla_slope, "the two passes disagree on this world");
+            // The dsda shape's expectation, evaluated BEFORE the fire
+            // (draw-free, identical world): the ladder walked the probe
+            // to start - 1<<26, and the retry's FIRST probe re-runs
+            // THERE mask-free -- the off-angle ray still hits the friend
+            // (perp ~9.8 < 16 at 100 units), so its slope is the aim.
+            let retry_slope =
+                P_AimLineAttack(mo as *mut CffiMobj, 0u32.wrapping_sub(1 << 26), 16 * 64 * FU);
+
+            // The dead-center vanilla probe returns a DIFFERENT slope --
+            // the reset-arm shape's answer, the thing the revert
+            // removed.
+            let center_slope = P_AimLineAttack(mo as *mut CffiMobj, 0, 16 * 64 * FU);
+            assert!(masked != center_slope, "the two passes disagree on this world");
+            assert!(retry_slope != center_slope, "the walked angle is not the center probe");
 
             let _mute = MuteGuard::new(mo);
             let rng_saved = latch_insured(1993);
@@ -725,8 +747,8 @@ mod tests
 
             assert_eq!(
                 std::ptr::addr_of!(bulletslope).read(),
-                vanilla_slope,
-                "the retry reproduced the vanilla aim exactly"
+                retry_slope,
+                "the retry re-ran the ladder from the walked angle (dsda_PlayerAimBad)"
             );
             assert_eq!(
                 (*friend).health,
@@ -1086,7 +1108,7 @@ mod tests
     /// player column extends the reach to 200 units (past the vanilla
     /// 192 bound); the target column does the same for the monster
     /// arm; the un-patched fist default row reproduces the vanilla
-    /// outcome at the tier. `// !` the side-car `strafecount` is
+    /// outcome at the tier. Note: the side-car `strafecount` is
     /// STICKY across calls (nothing in `new_chase_dir` clears it), so
     /// every leg resets it to 0 before firing `new_chase_dir` -- the
     /// assertion observes only the call under test.
@@ -1255,6 +1277,109 @@ mod tests
                 mbf_strafecount(actor),
                 strafe_expect,
                 "the un-patched fist default row backs the monster away"
+            );
+
+            mbf_detach_mobj(actor);
+        }
+
+        set_live_complevel(Complevel::Vanilla);
+        clear_boom_demo_state();
+    }
+
+    /// Hostile melee column (the wrapping posture behind the chase
+    /// `*2`/`*3` and saw `+1` wraps): a patch authoring `Melee range =
+    /// 1073741824` (2^30, fixed -- far past any legal range;
+    /// `d_deh.c:2024` applies no bound) lands verbatim in the column,
+    /// and the chase decision observes dsda's WRAPPED value:
+    /// `meleerange * 2` = 2^31 wraps to `i32::MIN` (gcc's release
+    /// wrap), so `dist < i32::MIN` is false for any dist -- the monster
+    /// arm stays shut, no panic, the wrapped arithmetic is the whole
+    /// observable. The 2^29 contrast leg (x2 = 2^30, huge but in-range)
+    /// shows the closure is the WRAP, not the size: that threshold
+    /// opens the arm and the backing runs.
+    #[test]
+    fn hostile_meleerange_column_wraps_through_the_chase_decision()
+    {
+        let mut world = World::install();
+        boot_spawn_engine_once();
+
+        // The strafe expectation at a seed whose low nibble is nonzero
+        // (the draw only happens INSIDE the backing branch; the same
+        // discipline as the FLEEMELEE test above).
+        let seed: u32 = (1993..20000)
+            .find(|&s| {
+                let mut replica = Replica::after_reseed(s, PrClass::EnemyStrafe as u32);
+                replica.draw() & 15 != 0
+            })
+            .unwrap();
+
+        // Leg 1: 2^29 -- huge but NO wrap (x2 = 2^30, ~16384 units in
+        // fixed): the 200-unit target sits inside, the backing runs.
+        apply_patch("trooper-column-2p29", "Thing 12\nMelee range = 536870912\n");
+
+        unsafe
+        {
+            assert_eq!(
+                MOBJ_EXT[MT_TROOP as usize].meleerange,
+                1 << 29,
+                "the unbounded column landed verbatim"
+            );
+            assert_eq!(
+                (1i32 << 29).wrapping_mul(2),
+                1 << 30,
+                "the 2^29 leg's threshold is huge-positive, no wrap"
+            );
+
+            let mut replica = Replica::after_reseed(seed, PrClass::EnemyStrafe as u32);
+            let strafe_expect = replica.draw() & 15;
+
+            let (actor, _player) = backing_fixture(&mut world, 200 * FU, 0, false);
+
+            latch_insured(seed);
+            latch_backing();
+            set_live_complevel(Complevel::Mbf21);
+            crate::doom::m_random::boom::reseed();
+            mbf_set_strafecount(actor, 0);
+            new_chase_dir(actor);
+            assert_eq!(
+                mbf_strafecount(actor),
+                strafe_expect,
+                "the huge in-range column opens the monster arm (backing runs)"
+            );
+
+            mbf_detach_mobj(actor);
+        }
+
+        // Leg 2: 2^30 -- the x2 wrap: the threshold becomes `i32::MIN`,
+        // `dist < i32::MIN` is false for any dist, the monster arm
+        // stays shut (and the player arm is dead -- a monster target).
+        apply_patch("trooper-column-2p30", "Thing 12\nMelee range = 1073741824\n");
+
+        unsafe
+        {
+            assert_eq!(
+                MOBJ_EXT[MT_TROOP as usize].meleerange,
+                1 << 30,
+                "the unbounded column landed verbatim"
+            );
+            assert_eq!(
+                (1i32 << 30).wrapping_mul(2),
+                i32::MIN,
+                "the dsda threshold is the wrapped i32::MIN (gcc release wrap)"
+            );
+
+            let (actor, _player) = backing_fixture(&mut world, 200 * FU, 0, false);
+
+            latch_insured(seed);
+            latch_backing();
+            set_live_complevel(Complevel::Mbf21);
+            crate::doom::m_random::boom::reseed();
+            mbf_set_strafecount(actor, 0);
+            new_chase_dir(actor);
+            assert_eq!(
+                mbf_strafecount(actor),
+                0,
+                "the wrapped threshold keeps the arm shut -- no panic, no backing"
             );
 
             mbf_detach_mobj(actor);

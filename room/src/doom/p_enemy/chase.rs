@@ -708,11 +708,16 @@ pub unsafe extern "C" fn new_chase_dir(actor: *mut mobj_t)
             }
             else { MELEERANGE };
 
+            // ! The melee columns are deh-authored and unbounded
+            // (`d_deh.c:2024` applies no bound): the *2/*3 scales wrap
+            // explicitly -- gcc's release wrap, bit-exact for every
+            // in-range column (the T3d hardening posture; WAD input
+            // must not panic a debug build).
             if monsters_back_out()
                 && (*((*actor).info as *mut MobjInfo)).missilestate != 0
                 && (*actor).mobjtype != MT_SKULL
                 && ((*((*target).info as *mut MobjInfo)).missilestate == 0
-                    && dist < target_melee_range * 2
+                    && dist < target_melee_range.wrapping_mul(2)
                     || (!(*target).player.is_null()
                         && dist < (if flee_melee
                         {
@@ -728,7 +733,7 @@ pub unsafe extern "C" fn new_chase_dir(actor: *mut mobj_t)
                             crate::doom::deh::mbf21::MOBJ_EXT[(*player_mo).mobjtype as usize]
                                 .meleerange
                         }
-                        else { MELEERANGE }) * 3
+                        else { MELEERANGE }).wrapping_mul(3)
                             && {
                                 let readyweapon =
                                     (*((*target).player as *mut PlayerT)).readyweapon;

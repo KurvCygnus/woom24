@@ -17,7 +17,7 @@
 //! fire path's `weapons::P_BulletSlope` dispatches to this twin through
 //! `queries::mbf21_masked_fire_aim()` (the whole native fire path gets
 //! the masked aim, exactly like the reference), and the twin is
-//! `pub(crate)` for it. `// !` dsda gates the mask at `mbf_features`;
+//! `pub(crate)` for it. Note: dsda gates the mask at `mbf_features`;
 //! this tree adopts at mbf21 so the landed lower tiers stay byte-frozen
 //! (the MBF-tier adoption is F2-M4's ledger, not this one).
 
@@ -59,8 +59,8 @@ use super::{state_args, weapon_pointer_context_ok};
 /// tiers run it: one call to `dsda_PlayerAimBad(mo, mo->angle, &aim,
 /// mbf_features ? MF_FRIEND : 0)` (`:1023`) -- the vanilla three-cone
 /// ladder under the friend target mask, then killough 8/2/98's
-/// mask-free second pass (`while (target_mask && (target_mask = 0,
-/// !linetarget))`, dsda `dsda/aim.c:107-130`) -- with the ladder's
+/// mask-free second pass (the `dsda_PlayerAimBad` do-while,
+/// `dsda/aim.c:102-121`) -- with the ladder's
 /// slope written into the SHARED `bulletslope` static, exactly the
 /// reference's data flow (the body reads the static back, `:1301`).
 /// The raven/heretic fallback arms of `dsda_PlayerAimBad` are dead
@@ -79,14 +79,14 @@ use super::{state_args, weapon_pointer_context_ok};
 /// map data must be initialised (the ladder runs the full traversal).
 pub(crate) unsafe fn bullet_slope_masked_mbf21(mo: *mut mobj_t)
 {
-    let start_angle = (*mo).angle;
-    let mut angle = start_angle;
+    let mut angle = (*mo).angle;
     let mut mask = MF_FRIEND;
 
     loop
     {
         // One full vanilla cone ladder under the current mask
-        // (`aim.c:110-122`); each probe writes the shared static.
+        // (`dsda_PlayerAimBad`'s probes, `aim.c:104-116`); each probe
+        // writes the shared static.
         bulletslope = aim_line_attack_masked(mo as *mut CffiMobj, angle, 16 * 64 * FRACUNIT, mask);
 
         if linetarget.is_null()
@@ -103,20 +103,22 @@ pub(crate) unsafe fn bullet_slope_masked_mbf21(mo: *mut mobj_t)
                 aim_line_attack_masked(mo as *mut CffiMobj, angle, 16 * 64 * FRACUNIT, mask);
         }
 
-        // The reset arm (`aim.c:124-127`): a fully missed ladder leaves
-        // the probe angle at start - 2<<26 -- dsda re-centers it to the
-        // passed-in angle and zeroes the slope (`raven` is dead in this
-        // tree) BEFORE the killough retry re-runs the body, so the
-        // second pass probes center/+1<<26/-2<<26 from the ORIGINAL
-        // angle, and a total miss leaves the slope at 0.
-        if linetarget.is_null()
-        {
-            angle = start_angle;
-            bulletslope = 0;
-        }
+        // ! NO reset arm: the `if (!linetarget) { aim->angle = angle;
+        // aim->slope = 0; }` re-center lives only in `dsda_PlayerAim`
+        // (`aim.c:79-82`), which `P_BulletSlope` never calls -- the
+        // shared spot routes through the reset-arm-free
+        // `dsda_PlayerAimBad` (`aim.c:90-123`, its only miss arm the
+        // dead heretic one, `:118-119`). A fully missed pass therefore
+        // leaves the probe angle WALKED OFF (net start - 1<<26), and
+        // the killough retry below re-runs the whole ladder from that
+        // walked angle. dsda's own commit `962cf9719` ("Fix
+        // dsda_PlayerAim desync") moved `P_BulletSlope` onto
+        // `dsda_PlayerAimBad` precisely because the reset arm desyncs
+        // MBF demos.
 
-        // killough 8/2/98 (`aim.c:128`): repeat once, mask-free, when
-        // the masked pass still found nothing.
+        // killough 8/2/98 (`dsda_PlayerAimBad`'s do-while, `aim.c:121`):
+        // repeat once, mask-free, when the masked pass still found
+        // nothing.
         if mask == 0 || !linetarget.is_null() { break; }
 
         mask = 0;
@@ -540,7 +542,7 @@ mod tests
     /// The bullet aim is the MASKED ladder (fix round 1; dsda
     /// `p_pspr.c:1023`, `dsda_PlayerAimBad(mo, mo->angle, &aim,
     /// mbf_features ? MF_FRIEND : 0)` plus the mask-free second pass,
-    /// `dsda/aim.c:107-130`): a FRIENDLY monster in the aim cone is
+    /// `dsda/aim.c:102-121`): a FRIENDLY monster in the aim cone is
     /// skipped as an aim (the killough triple-AND mask arm needs the
     /// shooter friendly too, `p_map.c:2282`), so `bulletslope` rides
     /// the shootable thing BEHIND it and the fired bullet clears the

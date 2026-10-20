@@ -24,7 +24,7 @@
 //!
 //! Every body opens with the reference's `CHECK_WEAPON_CODEPOINTER`
 //! shape (`p_pspr.c:63-73`): `if (!player->mo->player) { I_Error(...);
-//! return; }`. `// !` That macro is compiled ONLY under PRBOOM_DEBUG --
+//! return; }`. That macro is compiled ONLY under PRBOOM_DEBUG --
 //! release dsda expands it to NOTHING, so the shipped reference has no
 //! guard at all. This port keeps the check always-on (WAD input must
 //! not fault) with the debug-only abort degraded to the macro's own
@@ -46,12 +46,13 @@
 //! `A_WeaponBulletAttack` aims through the masked bulletslope twin in
 //! `attacks/` (dsda `P_BulletSlope` -> `dsda_PlayerAimBad` with the
 //! `MF_FRIEND` mask and killough's mask-free second pass,
-//! `p_pspr.c:1023` + `dsda/aim.c:107-130`). T4b-ii adopted the shared
+//! `p_pspr.c:1023` + the `dsda_PlayerAimBad` do-while,
+//! `dsda/aim.c:102-121`). T4b-ii adopted the shared
 //! spot at the mbf21 tier: the native fire path's `weapons::P_BulletSlope`
 //! dispatches to the twin through `queries::mbf21_masked_fire_aim()`,
 //! so the whole native fire path (and the punch/saw pair, through
 //! `mbf21_player_melee_aim`) aims masked exactly like the reference's
-//! mbf-feature tiers. `// !` dsda gates the mask at `mbf_features`;
+//! mbf-feature tiers. Note: dsda gates the mask at `mbf_features`;
 //! this tree adopts at mbf21 so the landed lower tiers stay byte-frozen
 //! (the MBF-tier adoption is F2-M4's ledger, not this one).
 //!
@@ -68,7 +69,7 @@
 //! ## RNG
 //!
 //! `A_WeaponBulletAttack` / `A_WeaponMeleeAttack` / `A_WeaponJump`
-//! draw `P_Random(pr_mbf21)` -- `// !` NOT the `pr_randomjump` class
+//! draw `P_Random(pr_mbf21)` -- NOT the `pr_randomjump` class
 //! the vanilla `A_RandomJump` uses (`p_enemy.c:3158`): the weapon jump
 //! is a new mbf21 pointer and draws the new class, verified at
 //! `p_pspr.c:1410` (`P_Random(pr_mbf21) < psp->state->args[1]`). The
@@ -148,7 +149,7 @@ unsafe fn state_args(psp: *mut PspdefT) -> [i64; 8]
 
 /// `CHECK_WEAPON_CODEPOINTER` (dsda `p_pspr.c:63-73`) as this port can
 /// soundly express it: null `mo` or a `mo` without a player back-link
-/// returns before any body deref. `// !` The reference compiles this
+/// returns before any body deref. The reference compiles this
 /// only under PRBOOM_DEBUG (an `I_Error` there); release has NO
 /// guard -- this always-on form passes every in-range call unchanged
 /// and degrades the abort to the macro's silent-return tail. It does

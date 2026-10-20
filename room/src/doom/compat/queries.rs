@@ -542,7 +542,7 @@ pub fn mbf21_damage_nothrust() -> bool { is_mbf21() }
 /// Whether `P_FireWeapon` suppresses the `P_NoiseAlert` when the ready
 /// weapon carries `WPF_SILENT` (F3-C C3 T4b-ii; spec.md:161, dsda
 /// `p_pspr.c:516`: `if (hexen || !(weaponinfo[..].flags & WPF_SILENT))
-/// P_NoiseAlert(player->mo, player->mo)`). `// !` the flag silences the
+/// P_NoiseAlert(player->mo, player->mo)`). Note: the flag silences the
 /// MONSTER-ALERT side effect, not the fire sound itself -- the sound
 /// dispatch stays with the atkstate's own action frames in both trees.
 /// Below the tier the unconditional alert is byte-frozen (no default row
@@ -578,7 +578,10 @@ pub fn mbf21_chase_flee_melee() -> bool { is_mbf21() }
 /// mbf_features ? MF_FRIEND : 0)` -- ONE shared spot feeding the whole
 /// native fire path, `:1060, :1081, :1103, :1142`, and the weapon
 /// pointer, `:1295`; the retry is `while (target_mask && (target_mask =
-/// 0, !linetarget))`, `dsda/aim.c:107-130`). `// !` dsda gates the mask
+/// 0, !linetarget))`, the `dsda_PlayerAimBad` do-while,
+/// `dsda/aim.c:102-121` -- a helper with NO reset arm, which is why
+/// dsda's own commit `962cf9719` moved `P_BulletSlope` onto it). Note:
+/// dsda gates the mask
 /// at `mbf_features` (MBF's own killough arm); this tree adopts it at
 /// mbf21 -- the landed lower tiers stay byte-frozen (the MBF-tier
 /// adoption is F2-M4's ledger, not this one). No RNG: the ladder draws
@@ -594,7 +597,7 @@ pub fn mbf21_masked_fire_aim() -> bool { is_mbf21() }
 /// the player mobj's melee range will adjust the range of A_Punch and
 /// A_Saw") -- plus the killough 8/2/98 pair `:829-833` / `:870-874`:
 /// `if (!mbf_features || (slope = P_AimLineAttack(.., MF_FRIEND),
-/// !linetarget)) slope = P_AimLineAttack(.., 0)`. `// !` dsda gates the
+/// !linetarget)) slope = P_AimLineAttack(.., 0)`. Note: dsda gates the
 /// MASK at `mbf_features` (mbf p_pspr.c A_Punch, `demo_version < 203`);
 /// this tree adopts both arms at mbf21 per the [`mbf21_masked_fire_aim`]
 /// ruling. Below the tier the vanilla single unmasked probe at the

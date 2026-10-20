@@ -125,9 +125,14 @@ pub unsafe extern "C" fn A_Saw(player: *mut PlayerT, _psp: *mut PspdefT)
     // 1 so that the puff doesn't skip the flash", the landed comment
     // and dsda's own). Same `mbf_features`-vs-mbf21 mask ruling as
     // [`A_Punch`].
+    // ! The column is deh-authored and unbounded (`d_deh.c:2024` no
+    // bound): the +1 wraps explicitly -- gcc's release wrap, bit-exact
+    // for every in-range column (the T3d hardening posture; WAD input
+    // must not panic a debug build).
     let (range, slope) = if crate::doom::compat::queries::mbf21_player_melee_aim()
     {
-        let range = crate::doom::deh::mbf21::MOBJ_EXT[(*mo).mobjtype as usize].meleerange + 1;
+        let range =
+            crate::doom::deh::mbf21::MOBJ_EXT[(*mo).mobjtype as usize].meleerange.wrapping_add(1);
         let slope = crate::doom::p_map::aim_line_attack_masked(
             mo as *mut _ as *mut CffiMobj,
             angle,
@@ -247,8 +252,11 @@ pub unsafe extern "C" fn A_FirePlasma(player: *mut PlayerT, _psp: *mut PspdefT)
 /// (`p_pspr.c:1019-1026`), feeding the whole native fire path (`:1060`,
 /// `:1081`, `:1103`, `:1142`) and the weapon pointer (`:1295`) alike --
 /// at the tier the cone ladder runs under the `MF_FRIEND` target mask
-/// with killough 8/2/98's mask-free second pass (`dsda/aim.c:107-130`).
-/// `// !` dsda gates the mask at `mbf_features`; this tree adopts it at
+/// with killough 8/2/98's mask-free second pass (the `dsda_PlayerAimBad`
+/// do-while, `dsda/aim.c:102-121`; no reset arm -- dsda commit
+/// `962cf9719` moved `P_BulletSlope` onto that helper because the
+/// `dsda_PlayerAim` reset arm desyncs MBF demos).
+/// Note: dsda gates the mask at `mbf_features`; this tree adopts it at
 /// mbf21 (the landed lower tiers stay byte-frozen -- the MBF-tier
 /// adoption is F2-M4's ledger). The ladder draws no RNG, so the arm is
 /// byte-neutral wherever no friendly thing stands in the aim cone.
