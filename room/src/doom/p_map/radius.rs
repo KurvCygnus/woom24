@@ -71,7 +71,40 @@ pub unsafe extern "C" fn pit_radius_attack(thing: *mut mobj_t) -> c_uint
 {
     let thing = &*thing;
     if thing.flags & MF_SHOOTABLE == 0 { return 1; }
-    if thing.type_ == MT_CYBORG || thing.type_ == MT_SPIDER { return 1; }
+    // mbf21 (the vanilla ladder's mbf21 relationship; dsda runs ONE pit
+    // for every splash source, `p_map.c:2819-2905`): the barrel/rocket
+    // explosion path generalizes with the tier -- the splash-group
+    // immunity (`P_SplashImmune`, `p_map.c:2833`) and the flags2 arm
+    // (`:2849-2862`) replace the hardcoded Cyberdemon/Mastermind type
+    // check (the seeded NORADIUSDMG rows reproduce it). The
+    // bouncer-spot arm keeps the T3d pit's null-source guard for the
+    // reference's unchecked `bomb.source->type` deref (`:2853`).
+    // Below the tier the vanilla type check stands byte-frozen (the
+    // recorded gate-drift posture).
+    if crate::doom::compat::queries::mbf21_radius_flags()
+    {
+        let thing_pt = thing as *const _ as *mut crate::doom::p_telept::mobj_t;
+        let spot_pt = bombspot as *mut crate::doom::p_telept::mobj_t;
+
+        if crate::doom::p_enemy::mbf21::splash_immune(thing_pt, spot_pt) { return 1; }
+
+        let immune = if (*spot_pt).flags & crate::doom::info::MF_BOUNCES != 0
+        {
+            !bombsource.is_null()
+                && thing.type_ == MT_CYBORG
+                && (*(bombsource as *mut crate::doom::p_telept::mobj_t)).mobjtype == MT_CYBORG
+        }
+        else
+        {
+            (*thing_pt).flags2
+                & (crate::doom::deh::mbf21::MF2_NORADIUSDMG | crate::doom::deh::mbf21::MF2_BOSS)
+                != 0
+                && (*spot_pt).flags2 & crate::doom::deh::mbf21::MF2_FORCERADIUSDMG == 0
+        };
+
+        if immune { return 1; }
+    }
+    else if thing.type_ == MT_CYBORG || thing.type_ == MT_SPIDER { return 1; }
     let dx = (thing.x - (*bombspot).x).wrapping_abs();
     let dy = (thing.y - (*bombspot).y).wrapping_abs();
     let mut dist = if dx > dy
@@ -135,4 +168,223 @@ pub unsafe extern "C" fn radius_attack(spot: *mut mobj_t, source: *mut mobj_t, d
     bombsource = source;
     bombdamage = damage;
     for y in yl..=yh { for x in xl..=xh { P_BlockThingsIterator(x, y, Some(pit_radius_attack)); } }
+}
+
+// ---------------------------------------------------------------------------
+// Tests (C3-T5: the vanilla pit's mbf21 arm)
+// ---------------------------------------------------------------------------
+#[cfg(test)]
+mod tests
+{
+    use std::os::raw::c_int;
+
+    use super::*;
+
+    use crate::doom::compat::complevel::{set_live_complevel, Complevel};
+
+    use crate::doom::deh::mbf21::{
+        MF2_BOSS, MF2_FORCERADIUSDMG, MF2_NORADIUSDMG,
+    };
+
+    use crate::doom::info::{MF_BOUNCES, MT_CYBORG, MT_TROOP, MobjInfo};
+
+    use crate::doom::m_fixed::FRACUNIT;
+
+    use crate::doom::p_enemy::mbf21::test_support::{
+        boot_spawn_engine_once, mobj, place_subsector, World,
+    };
+
+    use crate::doom::p_telept::mobj_t as TeleptMobjT;
+
+    /// The vanilla radius pit's mbf21 arm (dsda runs ONE pit for every
+    /// splash source): at the tier the barrel/rocket explosion honors
+    /// the splash-group immunity and the flags2 ladder (a Cyberdemon
+    /// with its seeded NORADIUSDMG word CLEARED takes the splash that
+    /// the vanilla type check below the tier still refuses; a
+    /// FORCERADIUSDMG spot pierces the immunity; the bouncer-spot
+    /// cyborg rule rides along).
+    #[test]
+    fn vanilla_radius_pit_honors_the_flags2_ladder_at_the_tier()
+    {
+        boot_spawn_engine_once();
+
+        let mut world = World::install();
+
+        // The TROOP pain row is silenced for BOTH phases (a rolled
+        // pain sound would walk the uninitialized audio listener the
+        // house tests avoid); restored after the freeze pin.
+        let troop_row = unsafe
+        {
+            std::ptr::addr_of_mut!(crate::doom::info::mobjinfo[MT_TROOP as usize])
+        };
+        let (troop_painsound, troop_painchance) = unsafe
+        {
+            let row = std::ptr::addr_of!(*troop_row).read();
+            (*troop_row).painsound = crate::doom::sounds::Sfx::None;
+            (*troop_row).painchance = 0;
+            (row.painsound, row.painchance)
+        };
+
+        unsafe
+        {
+            let spot = mobj();
+            (*spot).x = 192 * FRACUNIT;
+            (*spot).y = 192 * FRACUNIT;
+            (*spot).mobjtype = MT_TROOP;
+            place_subsector(spot, world._subsector_box.as_mut_ptr());
+
+            let victim = mobj();
+            (*victim).flags = MF_SHOOTABLE;
+            (*victim).x = 240 * FRACUNIT;
+            (*victim).y = 192 * FRACUNIT;
+            (*victim).health = 1000;
+            (*victim).radius = 16 * FRACUNIT;
+            (*((*victim).info as *mut MobjInfo)).mass = 100;
+            place_subsector(victim, world._subsector_box.as_mut_ptr());
+
+            // The seeded-default image at the tier: a spawned Cyberdemon
+            // victim shrugs the blast off its NORADIUSDMG seed; with the
+            // per-thing word cleared it takes the splash the vanilla
+            // type check would still have refused.
+            let cyborg_health = |v: *mut TeleptMobjT| {
+                (*v).flags = MF_SHOOTABLE;
+                (*v).health = 1000;
+                (*v).x = 240 * FRACUNIT;
+                (*v).y = 192 * FRACUNIT;
+                (*v).radius = 16 * FRACUNIT;
+                (*((*v).info as *mut MobjInfo)).mass = 100;
+                (*v).mobjtype = MT_CYBORG;
+                (*v).health
+            };
+
+            let bombspot_before = bombspot;
+            let bombsource_before = bombsource;
+            let bombdamage_before = bombdamage;
+            bombspot = spot as *mut crate::doom::c_ffi::mobj_t;
+            bombsource = std::ptr::null_mut();
+            bombdamage = 60;
+
+            // A REAL spawn carries dsda's per-type seed (the T3d
+            // spawn-seed path); the fabricated mobj() would carry a
+            // zeroed word. The TROOP victim's pain row is silenced for
+            let onfloorz: c_int = i32::MIN;
+            let cyborg = crate::doom::p_mobj::P_SpawnMobj(240 * FRACUNIT, 192 * FRACUNIT, onfloorz, MT_CYBORG);
+            (*cyborg).state = std::ptr::addr_of!(crate::doom::info::states[0]) as *mut crate::doom::p_telept::state_t;
+            let hp = (*cyborg).health;
+            assert!((*cyborg).flags2 & MF2_NORADIUSDMG != 0, "the spawn seeds NORADIUSDMG");
+            pit_radius_attack(cyborg as *mut crate::doom::c_ffi::mobj_t);
+            assert_eq!((*cyborg).health, hp, "the seeded cyborg is immune");
+
+            (*cyborg).flags2 = 0;
+            pit_radius_attack(cyborg as *mut crate::doom::c_ffi::mobj_t);
+            // The real spawn carries its true radius (the cyberdemon's
+            // 40), so the falloff is 60 - (48 - 40).
+            assert_eq!(
+                (*cyborg).health,
+                hp - (60 - (48 - ((*cyborg).radius >> FRACBITS))),
+                "the cleared word takes the splash (the type check is gone)"
+            );
+
+            // The FORCERADIUSDMG spot pierces the seeded immunity.
+            (*cyborg).health = 4000;
+            (*cyborg).flags2 = MF2_NORADIUSDMG;
+            let spot_pt = spot;
+            (*spot_pt).flags2 = MF2_FORCERADIUSDMG;
+            pit_radius_attack(cyborg as *mut crate::doom::c_ffi::mobj_t);
+            assert_eq!(
+                (*cyborg).health,
+                4000 - (60 - (48 - ((*cyborg).radius >> FRACBITS))),
+                "FORCE pierces the immunity"
+            );
+            (*spot_pt).flags2 = 0;
+
+            // The BOSS bit rides the same gate.
+            let troop = mobj();
+            let hp = cyborg_health(troop);
+            (*troop).mobjtype = MT_TROOP;
+            (*troop).flags2 = MF2_BOSS;
+            pit_radius_attack(troop as *mut crate::doom::c_ffi::mobj_t);
+            assert_eq!((*troop).health, hp, "a BOSS-flagged victim is immune");
+            (*troop).flags2 = 0;
+
+            // The bouncer-spot cyborg rule: a bouncing spot fired by a
+            // cyborg spares cyborg victims even word-less ones.
+            (*spot).flags = MF_BOUNCES as c_int;
+            (*cyborg).health = 1000;
+            let shooter = mobj();
+            (*shooter).mobjtype = MT_CYBORG;
+            bombsource = shooter as *mut crate::doom::c_ffi::mobj_t;
+            (*cyborg).flags2 = 0;
+            pit_radius_attack(cyborg as *mut crate::doom::c_ffi::mobj_t);
+            assert_eq!((*cyborg).health, 1000, "the bouncer-cyborg rule spares the victim");
+            (*spot).flags = 0;
+
+            // The splash-group immunity: an authored shared group
+            // spares the group-mate from a trooper-typed blast.
+            (*spot).mobjtype = MT_TROOP;
+            (*troop).mobjtype = MT_TROOP;
+            (*troop).flags2 = 0;
+            crate::doom::deh::mbf21::MOBJ_EXT[MT_TROOP as usize].splash_group = 5;
+            (*troop).health = 1000;
+            pit_radius_attack(troop as *mut crate::doom::c_ffi::mobj_t);
+            assert_eq!((*troop).health, 1000, "the same splash group is spared");
+            crate::doom::deh::mbf21::MOBJ_EXT[MT_TROOP as usize].splash_group = 0;
+
+            bombspot = bombspot_before;
+            bombsource = bombsource_before;
+            bombdamage = bombdamage_before;
+        }
+
+        // Freeze pin: below the tier the vanilla type check stands --
+        // the word-less cyborg is immune again and the authored splash
+        // group is unread.
+        set_live_complevel(Complevel::Vanilla);
+
+        unsafe
+        {
+            let spot = mobj();
+            (*spot).x = 192 * FRACUNIT;
+            (*spot).y = 192 * FRACUNIT;
+            (*spot).mobjtype = MT_TROOP;
+            place_subsector(spot, world._subsector_box.as_mut_ptr());
+
+            let troop = mobj();
+            (*troop).flags = MF_SHOOTABLE;
+            (*troop).x = 240 * FRACUNIT;
+            (*troop).y = 192 * FRACUNIT;
+            (*troop).health = 1000;
+            (*troop).radius = 16 * FRACUNIT;
+            (*troop).mobjtype = MT_TROOP;
+            (*((*troop).info as *mut MobjInfo)).mass = 100; // the thrust divisor
+            place_subsector(troop, world._subsector_box.as_mut_ptr());
+
+            crate::doom::deh::mbf21::MOBJ_EXT[MT_TROOP as usize].splash_group = 5;
+            bombspot = spot as *mut crate::doom::c_ffi::mobj_t;
+            bombsource = std::ptr::null_mut();
+            bombdamage = 60;
+
+            pit_radius_attack(troop as *mut crate::doom::c_ffi::mobj_t);
+            assert_eq!((*troop).health, 1000 - (60 - 32), "below the tier the splash lands");
+
+            crate::doom::deh::mbf21::MOBJ_EXT[MT_TROOP as usize].splash_group = 0;
+            let cyborg = mobj();
+            (*cyborg).flags = MF_SHOOTABLE;
+            (*cyborg).x = 240 * FRACUNIT;
+            (*cyborg).y = 192 * FRACUNIT;
+            (*cyborg).health = 1000;
+            (*cyborg).mobjtype = MT_CYBORG;
+            pit_radius_attack(cyborg as *mut crate::doom::c_ffi::mobj_t);
+            assert_eq!((*cyborg).health, 1000, "the vanilla type check holds");
+
+            bombspot = std::ptr::null_mut();
+            bombsource = std::ptr::null_mut();
+            bombdamage = 0;
+        }
+
+        unsafe
+        {
+            (*troop_row).painsound = troop_painsound;
+            (*troop_row).painchance = troop_painchance;
+        }
+    }
 }

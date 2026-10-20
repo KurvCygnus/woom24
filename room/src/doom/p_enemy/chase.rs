@@ -13,8 +13,12 @@ use std::os::raw::c_uint;
 use crate::doom::c_ffi::line_t;
 use crate::doom::compat::queries::{
     avoid_hazards, controlled_dropoffs, dog_jumping, friend_distance, help_friends,
-    infighting_style, mbf21_chase_flee_melee, mbf_friends, monster_pursuit, monsters_back_out,
-    monsters_obey_friction, monsters_stay_on_lifts, monsters_remember, InfightStyle,
+    infighting_style, mbf21_chase_flee_melee, mbf21_melee_range_column, mbf21_missile_range_flags,
+    mbf_friends, monster_pursuit, monsters_back_out, monsters_obey_friction, monsters_stay_on_lifts,
+    monsters_remember, InfightStyle,
+};
+use crate::doom::deh::mbf21::{
+    MF2_HIGHERMPROB, MF2_LONGMELEE, MF2_RANGEHALF, MF2_SHORTMRANGE,
 };
 use crate::doom::d_items::table::WPF_FLEEMELEE;
 use crate::doom::d_items::weaponinfo;
@@ -142,7 +146,28 @@ pub unsafe extern "C" fn check_melee_range(actor: *mut mobj_t) -> Boolean
     // tier, so the guard is all-false there.
     if mbf_friends() && ((*actor).flags & (*pl).flags & MF_FRIEND) != 0 { return Boolean::FALSE; }
     let dist: fixed_t = P_AproxDistance((*pl).x - (*actor).x, (*pl).y - (*actor).y);
-    if dist >= MELEERANGE - 20 as c_int * FRACUNIT + (*((*pl).info as *mut MobjInfo)).radius { return Boolean::FALSE; }
+    // mbf21 (dsda `p_enemy.c:180`): the range base is the attacker's
+    // deh melee-range column (`MOBJ_EXT[actor->mobjtype].meleerange`,
+    // default `MELEERANGE`) -- the subject is the ATTACKER's info row
+    // (`actor->info->meleerange`). Below the tier the constant is
+    // byte-frozen (the recorded gate-drift posture).
+    let range: fixed_t = if mbf21_melee_range_column()
+    {
+        crate::doom::deh::mbf21::MOBJ_EXT[(*actor).mobjtype as usize].meleerange
+    }
+    else { MELEERANGE };
+    // ! The melee column is deh-authored and unbounded (`d_deh.c:2024`
+    // applies no bound): the `range - 20*FRACUNIT + target.radius`
+    // scales wrap explicitly -- gcc's release wrap, bit-exact for every
+    // in-range column (the T3d hardening posture; WAD input must not
+    // panic a debug build).
+    if dist
+        >= range
+            .wrapping_sub(20 as c_int * FRACUNIT)
+            .wrapping_add((*((*pl).info as *mut MobjInfo)).radius)
+    {
+        return Boolean::FALSE;
+    }
     if P_CheckSight(actor, (*actor).target) == 0 { return Boolean::FALSE; }
     Boolean::TRUE
 }
@@ -217,17 +242,39 @@ pub unsafe extern "C" fn check_missile_range(actor: *mut mobj_t) -> Boolean
     ) as fixed_t;
     if(*((*actor).info as *mut MobjInfo)).meleestate == 0 { dist -= 128 as c_int * FRACUNIT; }
     dist >>= 16 as c_int;
-    if(*actor).mobjtype as c_uint == MT_VILE as c_int as c_uint && dist > 14 as c_int * 64 as c_int { return Boolean::FALSE; }
-    if(*actor).mobjtype as c_uint == MT_UNDEAD as c_int as c_uint
+    // mbf21 (dsda `p_enemy.c:254-271`): the four attack-shape `flags2`
+    // flags replace the hardcoded boss-type ladder -- the seeded
+    // per-type rows reproduce it exactly (SHORTMRANGE on the vile,
+    // LONGMELEE | RANGEHALF on the revenant, RANGEHALF on the
+    // mastermind and the lost soul, HIGHERMPROB on the cyberdemon,
+    // `dsda/global.c:291-300`), so a deh patch can move each behavior
+    // independently. The dsda ladder is UNGATED; the landed type ladder
+    // stands byte-frozen below the tier (the recorded T4b-ii
+    // gate-drift posture). The per-thing word is the subject (dsda
+    // reads `actor->flags2`, mutable by `A_AddFlags`).
+    if mbf21_missile_range_flags()
     {
-        if dist < 196 as c_int { return Boolean::FALSE; }
-        dist >>= 1 as c_int;
+        let flags2 = (*actor).flags2;
+        if flags2 & MF2_SHORTMRANGE != 0 && dist > 14 as c_int * 64 as c_int { return Boolean::FALSE; }
+        if flags2 & MF2_LONGMELEE != 0 && dist < 196 as c_int { return Boolean::FALSE; }
+        if flags2 & MF2_RANGEHALF != 0 { dist >>= 1 as c_int; }
+        if dist > 200 as c_int { dist = 200 as c_int as fixed_t; }
+        if flags2 & MF2_HIGHERMPROB != 0 && dist > 160 as c_int { dist = 160 as c_int as fixed_t; }
     }
-    if(*actor).mobjtype as c_uint == MT_CYBORG as c_int as c_uint ||
-        (*actor).mobjtype as c_uint == MT_SPIDER as c_int as c_uint ||
-        (*actor).mobjtype as c_uint == MT_SKULL as c_int as c_uint { dist >>= 1 as c_int; }
-    if dist > 200 as c_int { dist = 200 as c_int as fixed_t; }
-    if(*actor).mobjtype as c_uint == MT_CYBORG as c_int as c_uint && dist > 160 as c_int { dist = 160 as c_int as fixed_t; }
+    else
+    {
+        if(*actor).mobjtype as c_uint == MT_VILE as c_int as c_uint && dist > 14 as c_int * 64 as c_int { return Boolean::FALSE; }
+        if(*actor).mobjtype as c_uint == MT_UNDEAD as c_int as c_uint
+        {
+            if dist < 196 as c_int { return Boolean::FALSE; }
+            dist >>= 1 as c_int;
+        }
+        if(*actor).mobjtype as c_uint == MT_CYBORG as c_int as c_uint ||
+            (*actor).mobjtype as c_uint == MT_SPIDER as c_int as c_uint ||
+            (*actor).mobjtype as c_uint == MT_SKULL as c_int as c_uint { dist >>= 1 as c_int; }
+        if dist > 200 as c_int { dist = 200 as c_int as fixed_t; }
+        if(*actor).mobjtype as c_uint == MT_CYBORG as c_int as c_uint && dist > 160 as c_int { dist = 160 as c_int as fixed_t; }
+    }
     if P_Random_class(PrClass::MissRange) < dist { return Boolean::FALSE; }
     // killough 12/98 (mbf p_enemy.c:233-234): `P_HitFriend` -- a friend
     // holds fire when the line to its target first crosses another same-
@@ -1007,8 +1054,15 @@ pub unsafe extern "C" fn action_look(actor: *mut mobj_t)
             Sfx::Bgsit1 | Sfx::Bgsit2 => Sfx::Bgsit1 as c_int + P_Random_class(PrClass::See) % 2 as c_int,
             s => s as c_int,
         };
-        if(*actor).mobjtype as c_uint == MT_SPIDER as c_int as c_uint ||
-            (*actor).mobjtype as c_uint == MT_CYBORG as c_int as c_uint { S_StartSound(std::ptr::null_mut::<c_void>(), sound); }
+        // mbf21 (dsda `p_enemy.c:1197-1209`): the see scream routes
+        // through the void speaker when the per-thing `flags2` carries
+        // BOSS or FULLVOLSOUNDS -- the decision helper is shared with
+        // `A_Scream` (`death::full_volume_scream`, the gate-drift note
+        // lives there).
+        if super::death::full_volume_scream(actor)
+        {
+            S_StartSound(std::ptr::null_mut::<c_void>(), sound);
+        }
         else { S_StartSound(actor as *mut c_void, sound); }
     }
     P_SetMobjState(
@@ -1204,5 +1258,272 @@ pub unsafe extern "C" fn action_chase(actor: *mut mobj_t)
             actor as *mut c_void,
             (*((*actor).info as *mut MobjInfo)).activesound as c_int,
         );
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Tests
+// ---------------------------------------------------------------------------
+#[cfg(test)]
+mod tests
+{
+    use std::os::raw::c_int;
+
+    use super::*;
+
+    use crate::doom::compat::complevel::{set_live_complevel, Complevel};
+
+    use crate::doom::deh::mbf21::{
+        decode_mnemonic_bits, MBF21_MOBJ_FLAG_MNEMONICS, MF2_HIGHERMPROB, MF2_LONGMELEE,
+        MF2_RANGEHALF,
+    };
+
+    use crate::doom::info::{MobjInfo, MT_CYBORG, MT_TROOP, MT_VILE};
+
+    use crate::doom::m_random::{prndindex, rndindex};
+
+    use crate::doom::p_enemy::mbf21::test_support::{mobj, place_subsector, World};
+
+    /// Places an actor/target pair `units` map units apart on the x
+    /// axis inside `world`'s single (REJECT-visible) subsector, so the
+    /// sight probes between them succeed.
+    unsafe fn pair_in(world: &mut World, units: c_int, actor_type: c_int) -> *mut mobj_t
+    {
+        let actor = mobj();
+        let target = mobj();
+        (*actor).target = target;
+        (*actor).mobjtype = actor_type;
+        (*actor).x = 0;
+        (*target).x = units * FRACUNIT;
+        // The fabricated info is zeroed, which would route every pair
+        // through the no-melee `-128*FRACUNIT` ladder arm; give the
+        // actor a melee state so the probe distances below are the
+        // raw `- 64*FRACUNIT` map units.
+        (*((*actor).info as *mut MobjInfo)).meleestate = 1;
+        place_subsector(actor, world._subsector_box.as_mut_ptr());
+        place_subsector(target, world._subsector_box.as_mut_ptr());
+        actor
+    }
+
+    /// Probes the vanilla `pr_missrange` draw at a given `prndindex`
+    /// (restoring the cursor), so the below-tier fall-through
+    /// expectation is exact rather than probabilistic. Vanilla-tier
+    /// only: the vanilla RNG is the rndtable walk behind `prndindex`
+    /// (the Boom class LCG at the mbf21 tier has no cursor to poke).
+    fn probe_missrange_roll(at: c_int) -> c_int
+    {
+        // The probe is a PLAIN fn (not inside a test unsafe block), so
+        // the cursor accesses keep their own unsafe.
+        let saved = unsafe { prndindex };
+        unsafe { prndindex = at };
+        let roll = P_Random_class(PrClass::MissRange);
+        unsafe { prndindex = saved };
+        roll
+    }
+
+    /// Arms the Boom class RNG (reseeded for determinism, then the
+    /// offset replayed) so the NEXT `pr_missrange` draw returns a value
+    /// inside `window` -- the mbf21-tier roll steering the tier's
+    /// decisions use. The seed walk is the public `reseed`/draw pair
+    /// only; no RNG internals are touched.
+    fn arm_next_draw_in(window: std::ops::Range<c_int>)
+    {
+        crate::doom::m_random::boom::reseed();
+
+        let mut n = 0;
+
+        while !window.contains(&P_Random_class(PrClass::MissRange))
+        {
+            n += 1;
+            assert!(n < 4096, "no pr_missrange roll in {window:?}");
+        }
+
+        crate::doom::m_random::boom::reseed();
+
+        for _ in 0..n { P_Random_class(PrClass::MissRange); }
+    }
+
+    /// The `P_CheckMissileRange` flag ladder (dsda `p_enemy.c:254-271`)
+    /// against the landed type ladder: the seeded Vile row keeps the
+    /// 14*64 cutoff draw-free at the tier; a patched-on LONGMELEE floor
+    /// arms any type (the trooper) draw-free, and the same authored
+    /// flags2 word is inert below the tier (the vanilla ladder draws);
+    /// RANGEHALF flips the hold-fire decision through the halved
+    /// distance and HIGHERMPROB's 160 cap fires where the raw distance
+    /// holds.
+    #[test]
+    fn missile_range_flags_replace_the_type_ladder()
+    {
+        let mut world = World::install();
+
+        unsafe
+        {
+            // The seeded Vile: SHORTMRANGE cutoff -- the -64*FRACUNIT
+            // melee buffer puts 1000 map units at dist 936 > 14*64 =
+            // 896 -- draw-free (both cursors), exactly the vanilla
+            // arm's image at the tier.
+            let actor = pair_in(&mut world, 1000, MT_VILE);
+            let seed = crate::doom::deh::mbf21::MOBJ_EXT[MT_VILE as usize];
+            (*actor).flags2 = seed.flags2;
+            let (prnd_before, rnd_before) = (prndindex, rndindex);
+            assert_eq!(
+                check_missile_range(actor),
+                Boolean::FALSE,
+                "the seeded vile holds fire past 14*64"
+            );
+            let (prnd_after, rnd_after) = (prndindex, rndindex);
+            assert_eq!(prnd_after, prnd_before, "the cutoff arm draws nothing");
+            assert_eq!(rnd_after, rnd_before, "the cutoff arm draws nothing (boom cursor)");
+
+            // A trooper with an authored LONGMELEE floor: dist 100 <
+            // 196 -> hold fire, draw-free -- an arm the vanilla ladder
+            // has for no trooper.
+            let actor = pair_in(&mut world, 100, MT_TROOP);
+            (*actor).flags2 = MF2_LONGMELEE;
+            let prnd_before = prndindex;
+            assert_eq!(
+                check_missile_range(actor),
+                Boolean::FALSE,
+                "the authored LONGMELEE floor holds the trooper"
+            );
+            let prnd_after = prndindex;
+            assert_eq!(prnd_after, prnd_before, "the floor arm draws nothing");
+
+            // RANGEHALF: arm a roll where halving fires and the raw
+            // distance holds -- 190 map units is dist 126 behind the
+            // melee buffer, halved 63, so the flip window is 63..126.
+            arm_next_draw_in(63..126);
+
+            let actor = pair_in(&mut world, 190, MT_TROOP);
+            (*actor).flags2 = MF2_RANGEHALF;
+            assert_eq!(
+                check_missile_range(actor),
+                Boolean::TRUE,
+                "the halved distance lets the trooper fire"
+            );
+
+            // Same roll, no flag: the raw 190 holds fire.
+            arm_next_draw_in(95..190);
+            let actor = pair_in(&mut world, 190, MT_TROOP);
+            assert_eq!(check_missile_range(actor), Boolean::FALSE, "the raw distance holds fire");
+
+            // HIGHERMPROB: 290 map units is dist 226, the raw ladder
+            // caps it at 200 and the flag at 160 -- a roll in 160..200
+            // fires under the cap and holds on the raw distance.
+            arm_next_draw_in(160..200);
+
+            let actor = pair_in(&mut world, 190, MT_CYBORG);
+            (*actor).flags2 = MF2_HIGHERMPROB;
+            assert_eq!(
+                check_missile_range(actor),
+                Boolean::TRUE,
+                "the 160 cap fires where the raw distance holds"
+            );
+
+            // The seeded flag reproduces it through the spawn seed.
+            arm_next_draw_in(160..200);
+            let actor = pair_in(&mut world, 190, MT_CYBORG);
+            let seed = crate::doom::deh::mbf21::MOBJ_EXT[MT_CYBORG as usize];
+            (*actor).flags2 = seed.flags2;
+            assert!(seed.flags2 & MF2_HIGHERMPROB != 0, "the cyborg seeds HIGHERMPROB");
+            assert_eq!(
+                check_missile_range(actor),
+                Boolean::TRUE,
+                "the seeded cyberdemon fires under the cap"
+            );
+        }
+
+        // Freeze pin: the same authored flags2 word below the tier --
+        // the vanilla type ladder has no trooper arms, so the
+        // fall-through draw happens and the roll decides (probed).
+        set_live_complevel(Complevel::Vanilla);
+
+        unsafe
+        {
+            // The vanilla cursor wraps at 256 (rndtable size), so the
+            // search runs inside one table rotation.
+            let mut start = 0;
+
+            while !(0..(100 - 64)).contains(&probe_missrange_roll(start))
+            {
+                start += 1;
+            }
+
+            let actor = pair_in(&mut world, 100, MT_TROOP);
+            (*actor).flags2 = MF2_LONGMELEE;
+            prndindex = start;
+            assert_eq!(
+                check_missile_range(actor),
+                Boolean::FALSE,
+                "below the tier the authored floor is inert (the probed roll holds fire)"
+            );
+            let prnd_after = prndindex;
+            assert_eq!(
+                prnd_after,
+                start + 1,
+                "the vanilla ladder falls through to the draw"
+            );
+        }
+    }
+
+    /// The `P_CheckMeleeRange` column read (dsda `p_enemy.c:180`): the
+    /// attacker's authored melee-range column widens the strike at the
+    /// tier; the default column and the below-tier freeze keep the
+    /// `MELEERANGE` constant.
+    #[test]
+    fn melee_range_column_widens_the_strike()
+    {
+        let mut world = World::install();
+
+        unsafe
+        {
+            // Dist 100*FRACUNIT, target radius 16*FRACUNIT: the
+            // constant range (64-20+16 = 60) refuses; the authored 128
+            // column (128-20+16 = 124) admits.
+            let actor = pair_in(&mut world, 100, MT_TROOP);
+            let target = (*actor).target;
+            (*target).mobjtype = MT_TROOP;
+            (*((*target).info as *mut MobjInfo)).radius = 16 * FRACUNIT;
+            crate::doom::deh::mbf21::MOBJ_EXT[MT_TROOP as usize].meleerange = 128 * FRACUNIT;
+
+            assert_eq!(check_melee_range(actor), Boolean::TRUE, "the authored column admits");
+
+            crate::doom::deh::mbf21::MOBJ_EXT[MT_TROOP as usize].meleerange = 64 * FRACUNIT;
+            assert_eq!(check_melee_range(actor), Boolean::FALSE, "the default column refuses");
+        }
+
+        // Freeze pin: the same authored column below the tier keeps
+        // the constant.
+        set_live_complevel(Complevel::Vanilla);
+
+        unsafe
+        {
+            let actor = pair_in(&mut world, 100, MT_TROOP);
+            let target = (*actor).target;
+            (*target).mobjtype = MT_TROOP;
+            (*((*target).info as *mut MobjInfo)).radius = 16 * FRACUNIT;
+            crate::doom::deh::mbf21::MOBJ_EXT[MT_TROOP as usize].meleerange = 128 * FRACUNIT;
+
+            assert_eq!(
+                check_melee_range(actor),
+                Boolean::FALSE,
+                "the authored column is inert below the tier"
+            );
+            crate::doom::deh::mbf21::MOBJ_EXT[MT_TROOP as usize].meleerange = 64 * FRACUNIT;
+        }
+    }
+
+
+    /// The ladder flags decode from the patch grammar the runtime arm
+    /// reads behind: LONGMELEE/RANGEHALF/HIGHERMPROB/SHORTMRANGE come
+    /// back with their positional masks.
+    #[test]
+    fn ladder_flags_decode_from_the_patch_grammar()
+    {
+        let (value, unknown, inert) =
+            decode_mnemonic_bits("LONGMELEE+RANGEHALF+HIGHERMPROB", MBF21_MOBJ_FLAG_MNEMONICS);
+
+        assert_eq!(value, MF2_LONGMELEE | MF2_RANGEHALF | MF2_HIGHERMPROB);
+        assert!(unknown.is_empty() && inert.is_empty());
     }
 }

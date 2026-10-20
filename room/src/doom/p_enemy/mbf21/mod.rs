@@ -88,7 +88,11 @@
 
 mod attacks;
 
+mod boss;
+
 mod flags;
+
+mod groups;
 
 mod heal;
 
@@ -118,6 +122,13 @@ pub use self::spawn::{action_monster_projectile, action_spawn_object};
 pub use self::tracer::{
     action_clear_tracer, action_find_tracer, action_noise_alert, action_seek_tracer,
 };
+
+//* The C3-T5 shared predicates and gates: the freeze-zone consumer
+//* sites (p_inter/damage.rs, p_map/move.rs, p_map/radius.rs,
+//* p_enemy/map_events.rs) read the single implementations here.
+pub use self::boss::{episode_boss_gate_tiered, map07_boss1_exit, map07_boss_gate};
+
+pub use self::groups::{infighting_immune, projectile_immune, splash_immune};
 
 use std::os::raw::c_int;
 
@@ -219,7 +230,7 @@ unsafe fn state_args(actor: *mut mobj_t) -> [i64; 8]
 }
 
 #[cfg(test)]
-mod test_support
+pub(crate) mod test_support
 {
     use std::ffi::c_void;
 

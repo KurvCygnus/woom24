@@ -52,10 +52,10 @@
 //!
 //! Enumerated but NOT carried here: dsda's per-type `droppeditem`
 //! rows (`global.c:286-289` -- no side-table column; the column lands
-//! with `A_DropItem`), `crashstate` (0 for every doom type, no
-//! override), and the `states`-table `STATEF_SKILL5FAST` seeding
-//! (`global.c:309-310` -- a STATE_EXT flags-column gap, tracked
-//! separately from this mobjinfo fix).
+//! with `A_DropItem`) and `crashstate` (0 for every doom type, no
+//! override). The `states`-table `STATEF_SKILL5FAST` seeding
+//! (`global.c:309-310`) LANDED with the C3-T5 fast-parms consumer
+//! ([`dsda_state_ext_end_state`]).
 #![allow(non_upper_case_globals)]
 
 use std::ffi::c_int;
@@ -80,12 +80,18 @@ const MELEERANGE: c_int = 64 * FRACUNIT;
 //* enums (`dsda info.h:6499-6515`) and `NO_ALTSPEED` (`info.h`, right
 //* after `mobjinfo_t`). The deh values are patch-verbatim in the IR;
 //* these are what the engine slots actually hold.
+/// `IG_DEFAULT`: the vanilla species-infighting slot value (0; the
+/// `infighting_group_t` enum leads with it, dsda `info.h:6499-6500`).
+pub const IG_DEFAULT: c_int = 0;
 /// `IG_END`: vanilla groups before the deh-authored ones
 /// (`infighting_group_t`: `IG_DEFAULT`, `IG_END`).
 pub const IG_END: c_int = 1;
 /// `PG_GROUPLESS`: the deh-authored negative (`projectile_group_t`
 /// leads with `PG_GROUPLESS = -1`).
 pub const PG_GROUPLESS: c_int = -1;
+/// `PG_DEFAULT`: the vanilla no-projectile-immunity-table slot value
+/// (0; dsda `info.h:6506-6509`).
+pub const PG_DEFAULT: c_int = 0;
 /// `PG_END`: vanilla groups before the deh-authored ones
 /// (`PG_GROUPLESS`, `PG_DEFAULT`, `PG_BARON`, `PG_END`).
 pub const PG_END: c_int = 2;
@@ -94,6 +100,9 @@ pub const PG_END: c_int = 2;
 /// `info.h:6506-6509`); the baron / hell-knight pair is born in it
 /// (`dsda/global.c:302-303`).
 pub const PG_BARON: c_int = 1;
+/// `SG_DEFAULT`: the vanilla takes-all-splash slot value (0; the
+/// `splash_group_t` enum leads with it, dsda `info.h:6512-6513`).
+pub const SG_DEFAULT: c_int = 0;
 /// `SG_END`: vanilla groups before the deh-authored ones
 /// (`splash_group_t`: `SG_DEFAULT`, `SG_END`).
 pub const SG_END: c_int = 1;
@@ -174,6 +183,38 @@ const STATE_EXT_DEFAULT: StateMbf21 = StateMbf21
     flags: 0
 };
 
+/// `STATEF_SKILL5FAST` (dsda `info.h:5769`, the one `STATEF_*` bit the
+/// doom state table carries): the frame's tics halve on nightmare /
+/// `-fast` -- the `G_SetFastMonsters` sweep's row selector (dsda
+/// `g_game.c:2923-2929`), pub for that site (`g_game/actions.rs`).
+pub const STATEF_SKILL5FAST: c_int = 0x001;
+
+/// The `STATE_EXT` boot end state: the reset row everywhere, then
+/// dsda's per-state seeding applied on top -- the demon run/pain states
+/// get `STATEF_SKILL5FAST` (`dsda_InitDoom`'s tail, `global.c:309-310`:
+/// `for (i = S_SARG_RUN1; i <= S_SARG_PAIN2; ++i) states[i].flags |=
+/// STATEF_SKILL5FAST;`), which is what makes the mbf21 tics sweep cover
+/// exactly the vanilla hardcoded `S_SARG_RUN1..=S_SARG_PAIN2` range on
+/// un-patched tables. Const-eval like [`dsda_init_end_state`], so the
+/// static is BORN seeded and the DeHacked applier stays the only other
+/// writer (patches OR their own state flags through the same column).
+const fn dsda_state_ext_end_state() -> [StateMbf21; NUMSTATES]
+{
+    let mut table = [STATE_EXT_DEFAULT; NUMSTATES];
+
+    // The seeding rider (C3-T3d-B residue, landed here): dsda seeds the
+    // demon states complevel-blind at startup, before any `-deh` parse.
+    let mut i = crate::doom::statenum::S_SARG_RUN1 as usize;
+
+    while i <= crate::doom::statenum::S_SARG_PAIN2 as usize
+    {
+        table[i].flags |= STATEF_SKILL5FAST;
+        i += 1;
+    }
+
+    table
+}
+
 const MOBJ_EXT_DEFAULT: MobjMbf21 = MobjMbf21
 {
     flags2: 0,
@@ -194,30 +235,59 @@ const MOBJ_EXT_DEFAULT: MobjMbf21 = MobjMbf21
 //* exactly the flag dsda names, per `MBF21_MOBJ_FLAG_MNEMONICS`
 //* (`spec.md:105-131`); the consistency is pinned by
 //* `override_masks_match_their_mnemonic_rows`.
-const MF2_SHORTMRANGE: u64 = 1 << 1;
-const MF2_DMGIGNORED: u64 = 1 << 2;
+/// `spec.md:111` LOGRAV, row 0: the eighth-gravity fall (`p_mobj.c:1065`)
+/// -- pub for the `P_ZMovement` arm (`p_mobj/movement.rs`).
+pub const MF2_LOGRAV: u64 = 1 << 0;
+/// `spec.md:112` SHORTMRANGE, row 1: the arch-vile 14*64 missile
+/// cutoff (`p_enemy.c:254`) -- pub for the `P_CheckMissileRange` flag
+/// ladder (`p_enemy/chase.rs`).
+pub const MF2_SHORTMRANGE: u64 = 1 << 1;
+/// `spec.md:113` DMGIGNORED, row 2: the source-side "other things
+/// ignore its attacks" retaliation blocker (`p_inter.c:1789`) -- pub
+/// for the `P_DamageMobj` target-selection arm (`p_inter/damage.rs`).
+pub const MF2_DMGIGNORED: u64 = 1 << 2;
 /// The radius-attack immunity mask (`spec.md:114` NORADIUSDMG, row 3):
 /// pub for the `A_RadiusDamage` pit (`p_enemy/mbf21.rs`), the only
 /// engine consumer outside this table.
 pub const MF2_NORADIUSDMG: u64 = 1 << 3;
-const MF2_HIGHERMPROB: u64 = 1 << 5;
+/// `spec.md:116` HIGHERMPROB, row 5: the cyberdemon 160 distance cap
+/// (`p_enemy.c:270`) -- pub for the `P_CheckMissileRange` flag ladder.
+pub const MF2_HIGHERMPROB: u64 = 1 << 5;
 /// `spec.md:118` FORCERADIUSDMG, row 4: the spot-side override that
 /// pierces the target-side immunity (`p_map.c:2860`).
 pub const MF2_FORCERADIUSDMG: u64 = 1 << 4;
 /// `spec.md:120` BOSS, row 9: the heretic-lineage splash immunity
 /// (`p_map.c:2860`).
 pub const MF2_BOSS: u64 = 1 << 9;
-const MF2_RANGEHALF: u64 = 1 << 6;
-const MF2_NOTHRESHOLD: u64 = 1 << 7;
-const MF2_LONGMELEE: u64 = 1 << 8;
-const MF2_MAP07BOSS1: u64 = 1 << 10;
-const MF2_MAP07BOSS2: u64 = 1 << 11;
-const MF2_E1M8BOSS: u64 = 1 << 12;
-const MF2_E2M8BOSS: u64 = 1 << 13;
-const MF2_E3M8BOSS: u64 = 1 << 14;
-const MF2_E4M6BOSS: u64 = 1 << 15;
-const MF2_E4M8BOSS: u64 = 1 << 16;
-const MF2_FULLVOLSOUNDS: u64 = 1 << 18;
+/// `spec.md:117` RANGEHALF, row 6: the halved missile distance
+/// (`p_enemy.c:264`) -- pub for the `P_CheckMissileRange` flag ladder.
+pub const MF2_RANGEHALF: u64 = 1 << 6;
+/// `spec.md:119` NOTHRESHOLD, row 7: the target-side "no targeting
+/// threshold" retaliation arm (`p_inter.c:1790`) -- pub for the
+/// `P_DamageMobj` target-selection arm.
+pub const MF2_NOTHRESHOLD: u64 = 1 << 7;
+/// `spec.md:121` LONGMELEE, row 8: the revenant 196-unit
+/// melee-preference floor (`p_enemy.c:258`) -- pub for the
+/// `P_CheckMissileRange` flag ladder (`p_enemy/chase.rs`).
+pub const MF2_LONGMELEE: u64 = 1 << 8;
+/// The seven level-boss rows (`spec.md:122-129`, dsda
+/// `global.c:293-300`): the `A_BossDeath` gate keys (`p_enemy.c:2644`
+/// / `:2662-2706` / `:2731-2744`) -- pub for the flag matrix helper
+/// (`p_enemy/mbf21/boss.rs`).
+pub const MF2_MAP07BOSS1: u64 = 1 << 10;
+pub const MF2_MAP07BOSS2: u64 = 1 << 11;
+pub const MF2_E1M8BOSS: u64 = 1 << 12;
+pub const MF2_E2M8BOSS: u64 = 1 << 13;
+pub const MF2_E3M8BOSS: u64 = 1 << 14;
+pub const MF2_E4M6BOSS: u64 = 1 << 15;
+pub const MF2_E4M8BOSS: u64 = 1 << 16;
+/// `spec.md:130` RIP, row 17: the ripper pass-through (`p_map.c:1081`)
+/// -- pub for the `PIT_CheckThing` arm (`p_map/move.rs`).
+pub const MF2_RIP: u64 = 1 << 17;
+/// `spec.md:131` FULLVOLSOUNDS, row 18: the see/death void-sound pair
+/// (`p_enemy.c:1197`, `:2435`) -- pub for the `A_Look` / `A_Scream`
+/// arms (`p_enemy/chase.rs` / `death.rs`).
+pub const MF2_FULLVOLSOUNDS: u64 = 1 << 18;
 
 /// The `MOBJ_EXT` boot end state: the reset row everywhere, then dsda's
 /// per-type init overrides applied on top. Const-eval, so the static is
@@ -254,28 +324,35 @@ const fn dsda_init_end_state() -> [MobjMbf21; NUMMOBJTYPES]
 }
 
 /// The mbf21 columns of the `states` table, one entry per state index.
-/// Written only by the DeHacked applier (single-threaded boot);
-/// read-only afterwards (the C3 consumers). A `-deh`-less boot leaves
-/// every entry at the all-zero reset default (dsda's `Z_Calloc` shape,
-/// `dsda/mobjinfo.c:98`; the `STATEF_SKILL5FAST` seeding at
-/// `dsda/global.c:309-310` is a tracked STATE_EXT gap, not landed
-/// here).
-pub static mut STATE_EXT: [StateMbf21; NUMSTATES] = [STATE_EXT_DEFAULT; NUMSTATES];
+/// Written only by the DeHacked applier (single-threaded boot) and by
+/// nothing else -- the `STATEF_SKILL5FAST` seeding rides the const
+/// initializer (`dsda_state_ext_end_state`, mirroring dsda's
+/// complevel-blind boot seeding, `dsda/global.c:309-310`); read-only
+/// afterwards (the C3 consumers, the fast-parms sweep among them).
+/// A `-deh`-less boot leaves every entry at dsda's init end state (the
+/// reset row plus the demon-state seeding).
+pub static mut STATE_EXT: [StateMbf21; NUMSTATES] = dsda_state_ext_end_state();
 
 /// The mbf21 columns of the `mobjinfo` table, one entry per thing type.
 ///
-/// Writer contract: the DeHacked applier is STILL the only writer of
-/// this table (single-threaded boot; read-only afterwards).  The T3c
-/// flag mutators do NOT write it -- dsda's `actor->flags2` is a
-/// per-thing word (`p_mobj.h:394`) whose mutations two same-type
-/// things can diverge on, which a per-type row cannot express, so the
-/// bodies mutate the runtime `p_telept::mobj_t::flags2` word instead
-/// (the T3c representation ruling, recorded there).  What this column
-/// feeds is the spawn-time default copy: `p_mobj/spawn.rs` reads
+/// Writer contract: the DeHacked applier is the boot-time writer of
+/// this table (single-threaded boot; read-only during play) -- with
+/// ONE sanctioned runtime writer joined by the C3-T5 fast-parms
+/// consumer: dsda's `G_SetFastMonsters` altspeed swap writes
+/// `mobjinfo[i].altspeed` back on every fast-state flip
+/// (`g_game.c:2913-2919`: `swap = speed; speed = altspeed; altspeed =
+/// swap`), and our `g_game/actions.rs` mirrors that into
+/// `MOBJ_EXT[i].altspeed` at the mbf21 tier. The T3c flag mutators do
+/// NOT write it -- dsda's `actor->flags2` is a per-thing word
+/// (`p_mobj.h:394`) whose mutations two same-type things can diverge
+/// on, which a per-type row cannot express, so the bodies mutate the
+/// runtime `p_telept::mobj_t::flags2` word instead (the T3c
+/// representation ruling, recorded there).  What this column feeds is
+/// the spawn-time default copy: `p_mobj/spawn.rs` reads
 /// `MOBJ_EXT[type].flags2` into every freshly spawned thing, the same
 /// read path dsda's `mobj->flags2 = info->flags2` takes
 /// (`p_mobj.c:1740`) -- the runtime word is a COPY, so applier
-/// single-writer discipline holds on both tables.  A `-deh`-less boot
+/// single-writer discipline holds on that column.  A `-deh`-less boot
 /// leaves every entry at dsda's init end state (the reset row plus the
 /// per-type overrides, `dsda_init_end_state`).
 pub static mut MOBJ_EXT: [MobjMbf21; NUMMOBJTYPES] = dsda_init_end_state();
@@ -818,5 +895,34 @@ mod tests
         assert_eq!(MF2_E4M6BOSS, mask_of("E4M6BOSS"));
         assert_eq!(MF2_E4M8BOSS, mask_of("E4M8BOSS"));
         assert_eq!(MF2_FULLVOLSOUNDS, mask_of("FULLVOLSOUNDS"));
+    }
+
+    //* The C3-T5 seeding rider (the T3d-B residue gap, closed here):
+    //* dsda seeds `STATEF_SKILL5FAST` over S_SARG_RUN1..=S_SARG_PAIN2
+    //* at boot (`global.c:309-310`), which is what makes the mbf21
+    //* fast-parms tics sweep cover exactly the vanilla hardcoded range
+    //* on un-patched tables. Pinned inclusive-boundary-exact.
+    #[test]
+    fn state_ext_seeds_the_demon_skill5fast_rows()
+    {
+        use crate::doom::info::{S_SARG_PAIN2, S_SARG_RUN1};
+
+        // The shared lock serializes against the applier suites.
+        let _g = crate::doom::violations::ENGINE_STATICS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+
+        let flags = |i: usize| unsafe { std::ptr::addr_of!(STATE_EXT[i]).read().flags };
+
+        assert_eq!(flags(S_SARG_RUN1 as usize), STATEF_SKILL5FAST, "run1 seeded");
+        assert_eq!(flags(S_SARG_PAIN2 as usize), STATEF_SKILL5FAST, "pain2 seeded");
+
+        // Both neighbors stay at the reset row: the seeding is the
+        // inclusive reference range, nothing more.
+        assert_eq!(flags(S_SARG_RUN1 as usize - 1), 0);
+        assert_eq!(flags(S_SARG_PAIN2 as usize + 1), 0);
+
+        // Only the flags column: the args rows keep the reset default.
+        let args = unsafe { std::ptr::addr_of!(STATE_EXT[S_SARG_RUN1 as usize]).read().args };
+
+        assert_eq!(args, [0; 8]);
     }
 }

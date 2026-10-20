@@ -321,22 +321,52 @@ pub unsafe extern "C" fn P_DamageMobj(
 
     (*target).reactiontime = 0;
 
-    if ((*target).threshold == 0 || (*target).mobjtype == MT_VILE)
+    // mbf21 (dsda `p_inter.c:1785-1801`): the retaliation gate's two
+    // archvile type arms generalize to the per-thing `flags2` reads --
+    // `!(source->flags2 & MF2_DMGIGNORED)` ("other things ignore its
+    // attacks"; the seeded Vile row carries it, `dsda/global.c:291`) and
+    // `target->flags2 & MF2_NOTHRESHOLD` (the Vile never holds a
+    // threshold) -- the exact subjects being the SOURCE for the ignore
+    // read and the TARGET for the threshold read. Below the tier the
+    // landed MBF `MT_VILE` arms stand byte-frozen (the recorded
+    // gate-drift posture; dsda's reads are ungated).
+    let dmg_target_flags = crate::doom::compat::queries::mbf21_damage_target_flags();
+    let threshold_open = if dmg_target_flags
+    {
+        (*target).threshold == 0
+            || (*target).flags2 & crate::doom::deh::mbf21::MF2_NOTHRESHOLD != 0
+    }
+    else
+    {
+        (*target).threshold == 0 || (*target).mobjtype == MT_VILE
+    };
+    if threshold_open
         && !source.is_null()
         && source != target
-        && (*source).mobjtype != MT_VILE
+        && (if dmg_target_flags
+        {
+            (*source).flags2 & crate::doom::deh::mbf21::MF2_DMGIGNORED == 0
+        }
+        else { (*source).mobjtype != MT_VILE })
     {
         // killough 9/9/98 (mbf p_inter.c:884-887): MBF adds the
         // infighting gate -- fight back across the friend/enemy divide,
         // or when the monster_infighting knob allows it. The reference's
         // `|| demo_version < 203` third arm makes the gate all-true
         // below the MBF tier.
+        //
+        // mbf21 (dsda `p_inter.c:1216-1220` + `:1800`): the
+        // `P_InfightingImmune` refusal joins the same gate -- things
+        // sharing a non-default deh infighting-group column never
+        // retarget onto each other (`spec.md:64-68`). The column read
+        // is the helper's; gated off below the tier.
         let infight_ok = if mbf_friends()
         {
             ((*source).flags ^ (*target).flags) & MF_FRIEND != 0
                 || infighting_style() == InfightStyle::Vanilla
         }
-        else { true };
+        else { true } && !(crate::doom::compat::queries::mbf21_infighting_groups()
+            && crate::doom::p_enemy::mbf21::infighting_immune(target, source));
 
         if infight_ok
         {
@@ -456,5 +486,139 @@ mod tests
         assert_eq!(thp, 500);
 
         unsafe { gameskill = gameskill_before };
+    }
+
+    /// The mbf21 retaliation gate (dsda `p_inter.c:1785-1801` +
+    /// `p_inter.c:1216-1220`): the per-thing DMGIGNORED source read,
+    /// the NOTHRESHOLD target read and the deh infighting-group
+    /// refusal drive the retarget -- with the seeded Vile rows
+    /// reproducing the landed MBF type arms and the same MOBJ_EXT
+    /// state inert below the tier.
+    #[test]
+    fn mbf21_damage_flags_and_groups_drive_the_retaliation_gate()
+    {
+        use crate::doom::deh::mbf21::{decode_infighting_group, MF2_DMGIGNORED, MF2_NOTHRESHOLD};
+
+        use crate::doom::info::{MT_TROOP, MT_VILE};
+
+        use crate::doom::p_enemy::mbf21::test_support::{boot_spawn_engine_once, mobj, World};
+
+        boot_spawn_engine_once();
+
+        let world = World::install();
+
+        unsafe
+        {
+            // A hostile wound with no pain roll (painchance 0), no
+            // wake-up dispatch (the target parked at S_NULL) and no
+            // player: the ONLY observable is the retarget block.
+            let shoot = |target: *mut mobj_t, source: *mut mobj_t| {
+                (*target).flags = MF_SHOOTABLE;
+                (*target).health = 1000;
+                (*target).state = std::ptr::addr_of!(info::states[S_NULL as usize])
+                    as *mut crate::doom::p_telept::state_t;
+                P_DamageMobj(target, std::ptr::null_mut(), source, 10);
+                ((*target).target, (*target).threshold)
+            };
+
+            let target = mobj();
+            (*target).mobjtype = MT_TROOP;
+            let source = mobj();
+            (*source).mobjtype = MT_TROOP;
+
+            // Baseline: an unpatched trooper pair retargets (the
+            // vanilla/MBF shape at the tier).
+            let (tgt, thr) = shoot(target, source);
+            assert_eq!(tgt, source, "unpatched troopers retarget");
+            assert_eq!(thr, BASETHRESHOLD);
+            (*target).target = std::ptr::null_mut();
+            (*target).threshold = 0;
+
+            // The infighting group: an authored shared group refuses
+            // the retarget outright.
+            crate::doom::deh::mbf21::MOBJ_EXT[MT_TROOP as usize].infighting_group =
+                decode_infighting_group(2).unwrap();
+            let (tgt, thr) = shoot(target, source);
+            assert!(tgt.is_null(), "same infighting group refuses the retarget");
+            assert_eq!(thr, 0, "the refusal never builds a threshold");
+            crate::doom::deh::mbf21::MOBJ_EXT[MT_TROOP as usize].infighting_group = 0;
+
+            // DMGIGNORED on the SOURCE: the victim ignores its attacks.
+            (*source).flags2 = MF2_DMGIGNORED;
+            let (tgt, _) = shoot(target, source);
+            assert!(tgt.is_null(), "a DMGIGNORED source is ignored");
+            (*source).flags2 = 0;
+
+            // NOTHRESHOLD on the TARGET: a held threshold no longer
+            // blocks the retarget.
+            (*target).threshold = BASETHRESHOLD;
+            let (tgt, _) = shoot(target, source);
+            assert!(tgt.is_null(), "a built threshold blocks (vanilla arm)");
+            (*target).flags2 = MF2_NOTHRESHOLD;
+            let (tgt, thr) = shoot(target, source);
+            assert_eq!(tgt, source, "NOTHRESHOLD retargets through the threshold");
+            assert_eq!(thr, BASETHRESHOLD);
+            (*target).flags2 = 0;
+            (*target).threshold = 0;
+
+            // The seeded Vile rows reproduce the MBF type arms: a real
+            // Vile source is ignored (DMGIGNORED seed) and a real Vile
+            // target retargets through a held threshold (NOTHRESHOLD
+            // seed).
+            let onfloorz: c_int = i32::MIN;
+            let vile_target =
+                crate::doom::p_mobj::P_SpawnMobj(0, 0, onfloorz, MT_VILE);
+            let vile_source =
+                crate::doom::p_mobj::P_SpawnMobj(64 * FRACUNIT, 0, onfloorz, MT_VILE);
+            (*vile_target).state =
+                std::ptr::addr_of!(info::states[S_NULL as usize]) as *mut crate::doom::p_telept::state_t;
+            let (tgt, _) = shoot(vile_target, vile_source);
+            assert!(tgt.is_null(), "the seeded vile source is DMGIGNORED");
+
+            (*vile_target).threshold = BASETHRESHOLD;
+            let (tgt, _) = shoot(vile_target, vile_source);
+            assert!(tgt.is_null(), "the seeded vile source is still ignored");
+
+            let troop_source2 = mobj();
+            (*troop_source2).mobjtype = MT_TROOP;
+            let (tgt, _) = shoot(vile_target, troop_source2);
+            assert_eq!(tgt, troop_source2, "the seeded vile target is NOTHRESHOLD");
+        }
+
+        // Freeze pin: the same MOBJ_EXT state below the tier keeps the
+        // landed MBF type arms -- the trooper pair retargets despite
+        // the authored group, and the DMGIGNORED/NOTHRESHOLD words are
+        // unread.
+        set_live_complevel(Complevel::Mbf);
+
+        unsafe
+        {
+            let shoot = |target: *mut mobj_t, source: *mut mobj_t| {
+                (*target).flags = MF_SHOOTABLE;
+                (*target).health = 1000;
+                (*target).threshold = 0;
+                (*target).state = std::ptr::addr_of!(info::states[S_NULL as usize])
+                    as *mut crate::doom::p_telept::state_t;
+                P_DamageMobj(target, std::ptr::null_mut(), source, 10);
+                (*target).target
+            };
+
+            crate::doom::deh::mbf21::MOBJ_EXT[MT_TROOP as usize].infighting_group = 3;
+            let target = mobj();
+            (*target).mobjtype = MT_TROOP;
+            let source = mobj();
+            (*source).mobjtype = MT_TROOP;
+            (*source).flags2 = MF2_DMGIGNORED;
+            (*target).flags2 = MF2_NOTHRESHOLD;
+
+            assert_eq!(
+                shoot(target, source),
+                source,
+                "below the tier the flags and groups are inert: the MBF type arms retarget"
+            );
+            crate::doom::deh::mbf21::MOBJ_EXT[MT_TROOP as usize].infighting_group = 0;
+        }
+
+        drop(world);
     }
 }

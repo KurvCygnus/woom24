@@ -552,6 +552,14 @@ pub unsafe extern "C" fn init_new(skill: skill_t, episode: c_int, map: c_int)
 // Fast-monster helper for G_InitNew
 // ---------------------------------------------------------------------------
 
+/// The mbf21 fast-parms latch (dsda's `static int fast`,
+/// `g_game.c:2889`): remembers the latched fast state so the column
+/// swap only runs on an actual flip. Module-level for the test harness
+/// (reset it under [`crate::doom::violations::ENGINE_STATICS_TEST_LOCK`]
+/// when a test drives the mbf21 sweep directly).
+#[doc(hidden)]
+pub static mut MBF21_FAST_LATCHED: c_int = 0;
+
 /// Convenience wrapper around [`set_fast_monsters`] that takes a `bool`.
 ///
 /// Exists to keep the `G_InitNew` call sites readable; the state-tic and
@@ -595,29 +603,101 @@ unsafe fn set_fast_monsters_bool(fast: bool)
 #[export_name = "G_SetFastMonsters"]
 pub unsafe extern "C" fn set_fast_monsters(fast: c_int)
 {
-    use crate::doom::info::{mobjinfo, states, MT_BRUISERSHOT, MT_HEADSHOT, MT_TROOPSHOT, S_SARG_PAIN2, S_SARG_RUN1};
+    use crate::doom::deh::mbf21::{MOBJ_EXT, NO_ALTSPEED, STATEF_SKILL5FAST, STATE_EXT};
+    use crate::doom::info::{mobjinfo, states, MT_BRUISERSHOT, MT_HEADSHOT, MT_TROOPSHOT, S_SARG_PAIN2, S_SARG_RUN1, NUMMOBJTYPES, NUMSTATES};
 
-    for i in S_SARG_RUN1 as usize..=S_SARG_PAIN2 as usize
+    // mbf21 (dsda `g_game.c:2887-2929`): the fast-parms shape swaps to
+    // the deh columns -- every type with a `Fast speed` column trades
+    // `speed <-> altspeed` (`:2913-2919`) and the tics sweep keys on
+    // the `STATEF_SKILL5FAST` frame flags (`:2920-2929`) instead of the
+    // hardcoded S_SARG range and the 20/15/10/10 triple (the seeded
+    // columns reproduce both exactly: the three player shots carry
+    // `altspeed = 20*FRACUNIT`, `dsda/global.c:305-307`, and the
+    // demon run/pain states carry SKILL5FAST, `:309-310` -- the C3-T5
+    // seeding rider). The sweep's halve arm carries killough's
+    // `tics != 1` guard (the reference's `|| demo_compatibility` arm
+    // is dead at this tier -- 221 demos are never demo-compatible);
+    // the double arm is blind. Below the tier the hardcoded shape is
+    // byte-frozen.
+    if crate::doom::compat::queries::mbf21_fast_parms_columns()
     {
-        if fast != 0
+        // The only-on-change latch (dsda's `static int fast`,
+        // `g_game.c:2889`): the column swap is NOT idempotent, so a
+        // repeated `G_InitNew` at an unchanged fast state (the
+        // fastparm-every-level call shape) must not swap twice. The
+        // hardcoded triple below the tier is idempotent and needs no
+        // latch. Module-level (not fn-local) so the test harness can
+        // reset it under the engine-statics lock.
+        if fast != MBF21_FAST_LATCHED
         {
-            // killough 4/10/98 (boom g_game.c:1644): don't change 1->0,
-            // it causes cycles -- the guard is the Boom tier's arm;
-            // vanilla halves blindly.
-            if states[i].tics != 1 || !crate::doom::compat::queries::fast_parms()
+            MBF21_FAST_LATCHED = fast;
+
+            for i in 0..NUMMOBJTYPES
             {
-                states[i].tics >>= 1;
+                if MOBJ_EXT[i].altspeed != NO_ALTSPEED
+                {
+                    // ! The manual swap is the dsda shape verbatim
+                    // (`g_game.c:2915-2918`: `swap = speed; speed =
+                    // altspeed; altspeed = swap` -- two DIFFERENT
+                    // stores, the pinned table and the side table);
+                    // `mem::swap` would be idiom for the same bytes,
+                    // the lint is silenced at the function to keep the
+                    // call sites line-for-line with the reference.
+                    #[allow(clippy::manual_swap)]
+                    {
+                        let swap = mobjinfo[i].speed;
+                        mobjinfo[i].speed = MOBJ_EXT[i].altspeed;
+                        MOBJ_EXT[i].altspeed = swap;
+                    }
+                }
+            }
+
+            if fast != 0
+            {
+                for i in 0..NUMSTATES
+                {
+                    if STATE_EXT[i].flags & STATEF_SKILL5FAST != 0 && states[i].tics != 1
+                    {
+                        states[i].tics >>= 1;
+                    }
+                }
+            }
+            else
+            {
+                for i in 0..NUMSTATES
+                {
+                    if STATE_EXT[i].flags & STATEF_SKILL5FAST != 0
+                    {
+                        states[i].tics <<= 1;
+                    }
+                }
             }
         }
-        else { states[i].tics <<= 1; }
     }
+    else
+    {
+        for i in S_SARG_RUN1 as usize..=S_SARG_PAIN2 as usize
+        {
+            if fast != 0
+            {
+                // killough 4/10/98 (boom g_game.c:1644): don't change 1->0,
+                // it causes cycles -- the guard is the Boom tier's arm;
+                // vanilla halves blindly.
+                if states[i].tics != 1 || !crate::doom::compat::queries::fast_parms()
+                {
+                    states[i].tics >>= 1;
+                }
+            }
+            else { states[i].tics <<= 1; }
+        }
 
-    let (bruiser_spd, head_spd, troop_spd): (fixed_t, fixed_t, fixed_t) = if fast != 0 { (20 * 65536, 20 * 65536, 20 * 65536) }
-    else { (15 * 65536, 10 * 65536, 10 * 65536) };
+        let (bruiser_spd, head_spd, troop_spd): (fixed_t, fixed_t, fixed_t) = if fast != 0 { (20 * 65536, 20 * 65536, 20 * 65536) }
+        else { (15 * 65536, 10 * 65536, 10 * 65536) };
 
-    mobjinfo[MT_BRUISERSHOT as usize].speed = bruiser_spd;
-    mobjinfo[MT_HEADSHOT as usize].speed = head_spd;
-    mobjinfo[MT_TROOPSHOT as usize].speed = troop_spd;
+        mobjinfo[MT_BRUISERSHOT as usize].speed = bruiser_spd;
+        mobjinfo[MT_HEADSHOT as usize].speed = head_spd;
+        mobjinfo[MT_TROOPSHOT as usize].speed = troop_spd;
+    }
 }
 
 #[cfg(test)]
@@ -705,6 +785,114 @@ mod tests
                 assert_eq!(states[i].tics, *t, "state table restored");
             }
         }
+        }
+    }
+
+    /// The mbf21 fast-parms column shape (dsda `g_game.c:2887-2929`):
+    /// the altspeed swap over every columned type (non-idempotent --
+    /// the latch keeps a repeated call at the same fast state inert),
+    /// the SKILL5FAST tics sweep with killough's `tics != 1` guard on
+    /// the halve arm (the seeded demon states halve; an authored
+    /// out-of-range state rides along; a state at tics == 1 stays),
+    /// and the below-tier freeze to the hardcoded triple.
+    #[test]
+    fn mbf21_fast_parms_swap_columns_and_sweep_skill5fast()
+    {
+        use crate::doom::deh::mbf21::{NO_ALTSPEED, STATEF_SKILL5FAST, STATE_EXT, MOBJ_EXT};
+
+        use crate::doom::info::{
+            states, MT_TROOPSHOT, NUMMOBJTYPES, NUMSTATES, S_SARG_PAIN2, S_SARG_RUN1,
+        };
+
+        use super::MBF21_FAST_LATCHED;
+
+        let _g = ENGINE_STATICS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+
+        set_live_complevel(Complevel::Mbf21);
+
+        unsafe
+        {
+            // Snapshot everything the sweep touches.
+            let speeds_before = [
+                mobjinfo[MT_BRUISERSHOT as usize].speed,
+                mobjinfo[MT_HEADSHOT as usize].speed,
+                mobjinfo[MT_TROOPSHOT as usize].speed,
+            ];
+            let altspeeds_before: Vec<c_int> =
+                (0..NUMMOBJTYPES).map(|i| MOBJ_EXT[i].altspeed).collect();
+            let speeds_all_before: Vec<c_int> =
+                (0..NUMMOBJTYPES).map(|i| mobjinfo[i].speed).collect();
+            let tics_before: Vec<c_int> = (0..NUMSTATES).map(|i| states[i].tics).collect();
+            MBF21_FAST_LATCHED = 0;
+
+            // Author an out-of-range SKILL5FAST state and park a state
+            // at tics == 1 inside the seeded range (the guard probe).
+            let extra_state = S_SARG_PAIN2 as usize + 4;
+            STATE_EXT[extra_state].flags |= STATEF_SKILL5FAST;
+            let probe = (S_SARG_RUN1 as usize..=S_SARG_PAIN2 as usize)
+                .find(|i| states[*i].tics > 2)
+                .unwrap();
+            let probe_tics = states[probe].tics;
+            states[(S_SARG_PAIN2 as usize) - 1].tics = 1;
+
+            // Fast ON: the three seeded shots swap to 20*FRACUNIT, the
+            // altspeed columns hold the old speeds, the seeded states
+            // halve, the tics == 1 state stays (killough's guard), the
+            // authored out-of-range state halves.
+            set_fast_monsters(1);
+
+            assert_eq!(mobjinfo[MT_BRUISERSHOT as usize].speed, 20 * 65536);
+            assert_eq!(mobjinfo[MT_HEADSHOT as usize].speed, 20 * 65536);
+            assert_eq!(mobjinfo[MT_TROOPSHOT as usize].speed, 20 * 65536);
+            assert_eq!(MOBJ_EXT[MT_BRUISERSHOT as usize].altspeed, 15 * 65536);
+            assert_eq!(MOBJ_EXT[MT_TROOPSHOT as usize].altspeed, 10 * 65536);
+            assert_eq!(states[probe].tics, probe_tics >> 1, "the seeded state halved");
+            assert_eq!(states[(S_SARG_PAIN2 as usize) - 1].tics, 1, "1 stays 1 (the guard)");
+            assert_eq!(
+                states[extra_state].tics,
+                tics_before[extra_state] >> 1,
+                "the authored state rides the sweep"
+            );
+
+            // The latch: a repeated call at the same fast state is
+            // inert (the swap would otherwise bounce the columns back).
+            set_fast_monsters(1);
+            assert_eq!(mobjinfo[MT_BRUISERSHOT as usize].speed, 20 * 65536);
+            assert_eq!(MOBJ_EXT[MT_BRUISERSHOT as usize].altspeed, 15 * 65536);
+            assert_eq!(states[probe].tics, probe_tics >> 1);
+
+            // Fast OFF: the columns swap back and the tics double.
+            set_fast_monsters(0);
+            assert_eq!(mobjinfo[MT_BRUISERSHOT as usize].speed, 15 * 65536);
+            assert_eq!(MOBJ_EXT[MT_BRUISERSHOT as usize].altspeed, 20 * 65536);
+            assert_eq!(states[probe].tics, probe_tics);
+            assert_eq!(states[(S_SARG_PAIN2 as usize) - 1].tics, 2, "the blind double arm");
+
+            // Put the shared tables back (leave no trace).
+            for i in 0..NUMMOBJTYPES
+            {
+                mobjinfo[i].speed = speeds_all_before[i];
+                MOBJ_EXT[i].altspeed = altspeeds_before[i];
+            }
+
+            for i in 0..NUMSTATES { states[i].tics = tics_before[i]; }
+            STATE_EXT[extra_state].flags &= !STATEF_SKILL5FAST;
+            MBF21_FAST_LATCHED = 0;
+            let _ = speeds_before;
+            let _ = NO_ALTSPEED;
+        }
+
+        // The below-tier freeze: the hardcoded triple + S_SARG range,
+        // the columns untouched.
+        set_live_complevel(Complevel::Vanilla);
+
+        unsafe
+        {
+            MBF21_FAST_LATCHED = 0;
+            set_fast_monsters(1);
+            assert_eq!(mobjinfo[MT_BRUISERSHOT as usize].speed, 20 * 65536, "the hardcoded triple");
+            assert_eq!(MOBJ_EXT[MT_BRUISERSHOT as usize].altspeed, 20 * 65536, "columns untouched");
+            MBF21_FAST_LATCHED = 0;
         }
     }
 }

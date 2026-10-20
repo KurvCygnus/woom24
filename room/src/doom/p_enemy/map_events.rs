@@ -177,12 +177,40 @@ pub unsafe extern "C" fn action_boss_death(mo: *mut mobj_t)
         specialdata: std::ptr::null_mut::<c_void>(),
     };
     let _i: c_int = 0;
+    // dsda's `A_BossDeath` opens with the `dsda_BossAction(mo)` head
+    // (the mapinfo boss-action registry, `dsda/mapinfo.c:340-348`) --
+    // a subsystem this tree does not carry; with no registry the
+    // reference call returns false and falls through, so the port has
+    // no arm there.
     if gamemode as c_uint == commercial as c_int as c_uint
     {
         if gamemap != 7 as c_int { return; }
-        if(*mo).mobjtype as c_uint != MT_FATSO as c_int as c_uint && (*mo).mobjtype as c_uint != MT_BABY as c_int as c_uint { return; }
+        // mbf21 (dsda `p_enemy.c:2643-2644`, adjudication 7): the
+        // Mancubus/Arachnotron type gate generalizes to the
+        // MF2_MAP07BOSS1 | MF2_MAP07BOSS2 per-thing rows (the seeded
+        // defaults put exactly those rows on exactly those types,
+        // `dsda/global.c:294-295`). Below the tier the type pair is
+        // byte-frozen (the recorded gate-drift posture).
+        let map07_boss = if crate::doom::compat::queries::mbf21_boss_death_flags()
+        {
+            crate::doom::p_enemy::mbf21::map07_boss_gate((*mo).flags2)
+        }
+        else
+        {
+            (*mo).mobjtype as c_uint == MT_FATSO as c_int as c_uint
+                || (*mo).mobjtype as c_uint == MT_BABY as c_int as c_uint
+        };
+        if !map07_boss { return; }
     }
-    else if check_boss_end((*mo).mobjtype).is_false() { return; }
+    // mbf21 (dsda `p_enemy.c:2659-2706`): the doom1 episode/map gate
+    // swaps the `check_boss_end` type terms for the five E?M?BOSS
+    // per-thing rows; the helper carries the landed gameversion matrix
+    // at the tier (the module doc records the comp_666 keying note).
+    else if crate::doom::p_enemy::mbf21::episode_boss_gate_tiered((*mo).mobjtype, (*mo).flags2)
+        .is_false()
+    {
+        return;
+    }
     let mut i: usize = 0;
     while i < MAXPLAYERS
     {
@@ -204,7 +232,17 @@ pub unsafe extern "C" fn action_boss_death(mo: *mut mobj_t)
     {
         if gamemap == 7 as c_int
         {
-            if(*mo).mobjtype as c_uint == MT_FATSO as c_int as c_uint
+            // mbf21 (dsda `p_enemy.c:2731-2744`): the 666/667 tags key
+            // on the MAP07 rows; the reference's if-chain takes the 666
+            // arm first when both rows are authored, so the precedence
+            // rides the helper. Below the tier the type pair is
+            // byte-frozen.
+            let boss1 = if crate::doom::compat::queries::mbf21_boss_death_flags()
+            {
+                crate::doom::p_enemy::mbf21::map07_boss1_exit((*mo).flags2)
+            }
+            else { (*mo).mobjtype as c_uint == MT_FATSO as c_int as c_uint };
+            if boss1
             {
                 junk.tag = 666 as c_short;
                 EV_DoFloor(
@@ -213,7 +251,15 @@ pub unsafe extern "C" fn action_boss_death(mo: *mut mobj_t)
                 );
                 return;
             }
-            if(*mo).mobjtype as c_uint == MT_BABY as c_int as c_uint
+            // The 667 arm (dsda `:2738-2744`): at the tier the entry
+            // gate already guaranteed the row; the vanilla type check
+            // stands below it.
+            let boss2 = if crate::doom::compat::queries::mbf21_boss_death_flags()
+            {
+                (*mo).flags2 & crate::doom::deh::mbf21::MF2_MAP07BOSS2 != 0
+            }
+            else { (*mo).mobjtype as c_uint == MT_BABY as c_int as c_uint };
+            if boss2
             {
                 junk.tag = 667 as c_short;
                 EV_DoFloor(&mut junk as *mut line_t as *mut PLineThing, raiseToTexture);
@@ -433,5 +479,104 @@ mod tests
             function: crate::doom::p_tick::actionf_t { acp1: None },
         };
         assert!(!unsafe { super::is_mobj_thinker(&mut empty) });
+    }
+
+    /// The action-level mbf21 arm: a flag-carrying death on E2M8 from
+    /// a NON-boss type passes the generalized gate and falls through
+    /// the episode dispatch to `G_ExitLevel` (the `gameaction` edge),
+    /// while the same authored flags2 below the tier die silently (the
+    /// vanilla `check_boss_end` type matrix). The MAP07 666/667 EV
+    /// dispatch arms are covered at the gate level by the
+    /// `mbf21::boss` matrix tests (the EV plumbing itself is the
+    /// vanilla, tier-blind machinery).
+    #[test]
+    fn boss_death_flags_fire_the_episode_exit()
+    {
+        use crate::doom::deh::mbf21::MF2_E2M8BOSS;
+
+        use crate::doom::g_game::{gameaction, playeringame, players};
+
+        use crate::doom::info::MT_TROOP;
+
+        use crate::doom::compat::complevel::{set_live_complevel, Complevel};
+
+        use crate::doom::p_enemy::mbf21::test_support::{boot_spawn_engine_once, mobj, World};
+
+        static LOCK: Mutex<()> = Mutex::new(());
+        let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+
+        boot_spawn_engine_once();
+
+        unsafe
+        {
+            let saved = (gameversion, gameepisode, gamemap, gameaction);
+            // The per-episode matrix arm (>= exe_ultimate) for both the
+            // tier phase and the freeze pin.
+            gameversion = super::exe_ultimate;
+            let ingame0 = playeringame[0];
+            let health0 = players[0].health;
+            playeringame[0] = 1;
+            players[0].health = 100;
+
+            // A trooper-typed thing authored E2M8BOSS dies on E2M8:
+            // the flag gate passes, the count scan finds no other live
+            // trooper, and episode 2's dispatch falls to G_ExitLevel.
+            let world = World::install();
+            gameepisode = 2;
+            gamemap = 8;
+            gameaction = 0 /* ga_nothing */;
+
+            let boss = mobj();
+            (*boss).mobjtype = MT_TROOP;
+            (*boss).flags2 = MF2_E2M8BOSS;
+            super::action_boss_death(boss);
+
+            let action = gameaction;
+            assert_eq!(action, 6 /* ga_completed */, "the flag gate fired the exit");
+            drop(world);
+
+            // The deh gate: the same death WITHOUT the row exits
+            // nowhere (the flag arm refuses).
+            let world = World::install();
+            gameepisode = 2;
+            gamemap = 8;
+            gameaction = 0 /* ga_nothing */;
+
+            let boss = mobj();
+            (*boss).mobjtype = MT_TROOP;
+            super::action_boss_death(boss);
+
+            let action = gameaction;
+            assert_eq!(action, 0 /* ga_nothing */, "an unflagged death stays silent");
+            drop(world);
+
+            (gameversion, gameepisode, gamemap, gameaction) = saved;
+            playeringame[0] = ingame0;
+            players[0].health = health0;
+        }
+
+        // Freeze pin: the same authored flags2 below the tier -- the
+        // vanilla type matrix refuses the trooper outright.
+        set_live_complevel(Complevel::Vanilla);
+
+        unsafe
+        {
+            let world = World::install();
+            let saved = (gameepisode, gamemap, gameaction);
+            gameepisode = 2;
+            gamemap = 8;
+            gameaction = 0 /* ga_nothing */;
+
+            let boss = mobj();
+            (*boss).mobjtype = MT_TROOP;
+            (*boss).flags2 = crate::doom::deh::mbf21::MF2_E2M8BOSS;
+            super::action_boss_death(boss);
+
+            let action = gameaction;
+            assert_eq!(action, 0 /* ga_nothing */, "below the tier the authored row is inert");
+
+            (gameepisode, gamemap, gameaction) = saved;
+            drop(world);
+        }
     }
 }

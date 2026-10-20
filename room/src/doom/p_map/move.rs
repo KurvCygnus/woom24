@@ -426,15 +426,92 @@ pub unsafe extern "C" fn pit_check_thing(thing: *mut mobj_t) -> c_uint
             let target = (*tmthing).target as *mut mobj_t;
             let target_type = (*target).type_;
             let thing_type = thing.type_;
-            if target_type == thing_type
-                || (target_type == MT_KNIGHT && thing_type == MT_BRUISER)
-                || (target_type == MT_BRUISER && thing_type == MT_KNIGHT)
+            // mbf21 (dsda `p_map.c:686-703` + `:1046-1055`): the
+            // same-species immunity ladder generalizes to the
+            // deh projectile-group columns (`P_ProjectileImmune`, the
+            // SOURCE being the missile's TARGET -- the shooter): the
+            // seeded rows reproduce the vanilla shape exactly
+            // (PG_DEFAULT same-type for every species pair, the
+            // PG_BARON pair for baron/knight), so a patch can extend
+            // or dissolve each immunity independently. Below the tier
+            // the type ladder stands byte-frozen (the recorded
+            // gate-drift posture; dsda's arm is ungated).
+            // The reference has ONE ladder here -- dsda's pit calls
+            // `P_ProjectileImmune` in place of the vanilla species
+            // compare with no fallback -- so at the tier the vanilla
+            // type ladder does NOT run when the columns decline the
+            // immunity (a GROUPLESS pair falls through to the damage
+            // path). The shared `thing == target` skip and the
+            // explode-without-damage arm are common to both ladders
+            // (dsda `:1048-1054`: the `monsters_infight` knob lets deh
+            // monsters slug each other with their own fire).
+            let species_hit = if crate::doom::compat::queries::mbf21_projectile_groups()
+            {
+                crate::doom::p_enemy::mbf21::projectile_immune(
+                    thing as *const _ as *mut TeleptMobj,
+                    target as *mut TeleptMobj,
+                )
+            }
+            else
+            {
+                target_type == thing_type
+                    || (target_type == MT_KNIGHT && thing_type == MT_BRUISER)
+                    || (target_type == MT_BRUISER && thing_type == MT_KNIGHT)
+            };
+            if species_hit
             {
                 if std::ptr::eq(thing, target) { return 1; }
                 if thing_type != MT_PLAYER && deh_species_infighting == 0 { return 0; }
             }
         }
         if thing.flags & MF_SHOOTABLE == 0 { return (thing.flags & MF_SOLID == 0) as c_uint; }
+        // mbf21 (dsda `p_map.c:1081-1105`): the ripper pass-through --
+        // a missile whose per-thing `flags2` carries MF2_RIP rolls its
+        // damage against `pr_mbf21` (#64), bleeds the victim (unless
+        // MF_NOBLOOD), plays the type's deh `ripsound` column, damages,
+        // resets the guarded spechit store and FLIES ON (`return true`
+        // keeps the blockmap walk and the missile alive -- the
+        // no-explode behavior). The reference's pushable-thrust tail
+        // reads `MF2_PUSHABLE` / `MF2_CANNOTPUSH` -- heretic-family
+        // extension bits no doom session can author (the mutator and
+        // patch masks stop at the 19 mbf21 rows,
+        // `d_deh.c:3467`/`:3472`) -- dead here, documented not ported.
+        // Below the tier the vanilla damage-and-explode path is
+        // byte-frozen (the recorded gate-drift posture).
+        if crate::doom::compat::queries::mbf21_ripper_projectiles()
+            && (*(tmthing as *mut TeleptMobj)).flags2 & crate::doom::deh::mbf21::MF2_RIP != 0
+        {
+            // ! The info `damage` field is deh-authorable and
+            // unbounded: the roll multiply wraps explicitly (gcc's
+            // release wrap; WAD input must not panic a debug build).
+            let damage = ((P_Random_class(PrClass::Mbf21) & 3) + 2)
+                .wrapping_mul((*((*tmthing).info as *mut MobjInfo)).damage);
+            let thing_pt = thing as *const _ as *mut TeleptMobj;
+            if thing.flags & crate::doom::info::MF_NOBLOOD == 0
+            {
+                crate::doom::p_mobj::P_SpawnBlood(
+                    (*tmthing).x,
+                    (*tmthing).y,
+                    (*tmthing).z,
+                    damage,
+                );
+            }
+            let rip =
+                crate::doom::deh::mbf21::MOBJ_EXT[(*(tmthing as *mut TeleptMobj)).mobjtype as usize]
+                    .ripsound;
+            if rip != crate::doom::sounds::Sfx::None
+            {
+                crate::doom::s_sound::S_StartSound(tmthing as *mut std::ffi::c_void, rip as c_int);
+            }
+            P_DamageMobj(
+                thing_pt,
+                tmthing as *mut TeleptMobj,
+                (*tmthing).target as *mut TeleptMobj,
+                damage,
+            );
+            numspechit = 0;
+            return 1;
+        }
         let damage = ((P_Random_class(PrClass::Damage) % 8) + 1) * (*((*tmthing).info as *mut MobjInfo)).damage;
         let target = (*tmthing).target as *mut TeleptMobj;
         P_DamageMobj(
@@ -1809,6 +1886,244 @@ mod tests
             tmbbox = tmbbox_before;
             set_live_complevel(Complevel::Vanilla);
             clear_boom_demo_state();
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Tests (C3-T5: the projectile-group and ripper arms of pit_check_thing)
+// ---------------------------------------------------------------------------
+#[cfg(test)]
+mod mbf21_t5_tests
+{
+    use super::*;
+
+    use crate::doom::compat::complevel::{set_live_complevel, Complevel};
+
+    use crate::doom::deh::mbf21::{MF2_RIP, PG_GROUPLESS};
+
+    use crate::doom::info::{MobjInfo, MT_TROOP};
+
+    use crate::doom::m_random::{prndindex, rndindex};
+
+    use crate::doom::p_enemy::mbf21::test_support::{boot_spawn_engine_once, mobj, place_subsector, World};
+
+    use crate::doom::p_telept::mobj_t as TeleptMobjT;
+
+    /// Arms `pit_check_thing`'s scratchpad for a missile sweep over
+    /// `victim`: `tmthing` = the missile (MISSILE flag, target =
+    /// `shooter`), coincident coordinates and nonzero radii so the
+    /// blockdist gate passes.
+    unsafe fn arm_missile_sweep(
+        missile: *mut TeleptMobjT,
+        shooter: *mut TeleptMobjT,
+        victim: *mut TeleptMobjT,
+    )
+    {
+        (*missile).flags |= MF_MISSILE;
+        (*missile).target = shooter;
+        (*missile).radius = 8 * FRACUNIT;
+        (*victim).radius = 8 * FRACUNIT;
+        // The thrust divisor (P_DamageMobj divides by the victim's
+        // info mass; the fabricated info is zeroed) and the missile
+        // damage the roll multiplies.
+        (*((*victim).info as *mut MobjInfo)).mass = 100;
+        (*((*missile).info as *mut MobjInfo)).damage = 10;
+        tmthing = missile as *mut mobj_t;
+        tmx = (*victim).x;
+        tmy = (*victim).y;
+        (*missile).x = (*victim).x;
+        (*missile).y = (*victim).y;
+        (*missile).z = (*victim).z;
+    }
+
+    /// The projectile-group arm (dsda `p_map.c:686-703` +
+    /// `:1046-1055`) against the vanilla species ladder: an unpatched
+    /// same-species missile explodes without damage on BOTH sides
+    /// (the seeded columns reproduce the vanilla ladder); a GROUPLESS
+    /// author dissolves the immunity at the tier (the missile damages
+    /// and explodes) while the same columns below the tier keep the
+    /// vanilla no-damage explode.
+    #[test]
+    fn projectile_group_arm_replaces_the_species_ladder()
+    {
+        boot_spawn_engine_once();
+
+        let mut world = World::install();
+
+        unsafe
+        {
+            let make_pair = |world: &mut World| {
+                let missile = mobj();
+                (*missile).mobjtype = MT_TROOP;
+                let shooter = mobj();
+                (*shooter).mobjtype = MT_TROOP;
+                let victim = mobj();
+                (*victim).mobjtype = MT_TROOP;
+                (*victim).flags = MF_SHOOTABLE;
+                (*victim).health = 1000;
+                place_subsector(missile, world._subsector_box.as_mut_ptr());
+                (missile, shooter, victim)
+            };
+
+            // Unpatched: the species immunity explodes the missile
+            // WITHOUT a damage roll (no pr_damage draw, health intact).
+            let (missile, shooter, victim) = make_pair(&mut world);
+            arm_missile_sweep(missile, shooter, victim);
+            let rnd_before = rndindex;
+            assert_eq!(pit_check_thing(victim as *mut mobj_t), 0, "the missile explodes");
+            assert_eq!((*victim).health, 1000, "but deals no damage");
+            let rnd_after = rndindex;
+            assert_eq!(rnd_after, rnd_before, "no damage roll was drawn");
+
+            // GROUPLESS: the immunity dissolves -- damage roll, health
+            // drop, still an explode (return 0).
+            crate::doom::deh::mbf21::MOBJ_EXT[MT_TROOP as usize].projectile_group =
+                PG_GROUPLESS;
+            let (missile, shooter, victim) = make_pair(&mut world);
+            arm_missile_sweep(missile, shooter, victim);
+            let rnd_before = rndindex;
+            assert_eq!(pit_check_thing(victim as *mut mobj_t), 0, "the missile still explodes");
+            assert!(
+                (*victim).health < 1000,
+                "but the groupless missile deals its damage (health {})",
+                (*victim).health
+            );
+            // Two class draws: pr_damage for the roll, pr_painchance
+            // inside P_DamageMobj (the fabricated painchance is 0, but
+            // the reference draws before comparing).
+            let rnd_after = rndindex;
+            assert_eq!(rnd_after, rnd_before + 2, "the roll and pain draws ran");
+            crate::doom::deh::mbf21::MOBJ_EXT[MT_TROOP as usize].projectile_group = 0;
+        }
+
+        // Freeze pin: the same GROUPLESS author below the tier keeps
+        // the vanilla species ladder (explode, no damage, no roll).
+        set_live_complevel(Complevel::Mbf);
+
+        unsafe
+        {
+            let missile = mobj();
+            (*missile).mobjtype = MT_TROOP;
+            let shooter = mobj();
+            (*shooter).mobjtype = MT_TROOP;
+            let victim = mobj();
+            (*victim).mobjtype = MT_TROOP;
+            (*victim).flags = MF_SHOOTABLE;
+            (*victim).health = 1000;
+            place_subsector(missile, world._subsector_box.as_mut_ptr());
+            arm_missile_sweep(missile, shooter, victim);
+            crate::doom::deh::mbf21::MOBJ_EXT[MT_TROOP as usize].projectile_group =
+                PG_GROUPLESS;
+
+            let rnd_before = rndindex;
+            assert_eq!(pit_check_thing(victim as *mut mobj_t), 0, "the vanilla explode");
+            assert_eq!((*victim).health, 1000, "no damage below the tier");
+            let rnd_after = rndindex;
+            assert_eq!(rnd_after, rnd_before, "no roll below the tier");
+            crate::doom::deh::mbf21::MOBJ_EXT[MT_TROOP as usize].projectile_group = 0;
+        }
+    }
+
+    /// The ripper pass-through (dsda `p_map.c:1081-1105`): an
+    /// MF2_RIP-carrying missile rolls `((pr_mbf21 & 3) + 2) * damage`,
+    /// bleeds the victim, damages, resets the guarded spechit store
+    /// and FLIES ON (return 1 -- the no-explode behavior); the same
+    /// word below the tier keeps the vanilla roll-and-explode
+    /// (pr_damage, return 0, spechit store untouched). The rip sound
+    /// column stays `Sfx::None` here: a sounding rip would walk the
+    /// uninitialized audio listener path the house tests avoid (the
+    /// column plumbing itself is the deh applier's tested surface).
+    #[test]
+    fn ripper_missiles_pass_through_their_victims()
+    {
+        boot_spawn_engine_once();
+
+        let mut world = World::install();
+
+        unsafe
+        {
+            let missile = mobj();
+            (*missile).mobjtype = MT_TROOP;
+            (*missile).flags2 = MF2_RIP;
+            let shooter = mobj();
+            (*shooter).mobjtype = MT_TROOP;
+            // A CROSS-SPECIES victim: the projectile-immunity arm runs
+            // ahead of the ripper pass-through in dsda too
+            // (`p_map.c:1046` before `:1081`), so a same-species victim
+            // would explode without damage even for a ripper.
+            let victim = mobj();
+            (*victim).mobjtype = crate::doom::info::MT_POSSESSED;
+            (*victim).flags = MF_SHOOTABLE;
+            (*victim).health = 1000;
+            (*((*missile).info as *mut MobjInfo)).damage = 10;
+            place_subsector(missile, world._subsector_box.as_mut_ptr());
+            arm_missile_sweep(missile, shooter, victim);
+            numspechit = 5;
+
+            // Prove the roll CLASS: the class seeds collapse onto
+            // pr_all_in_one (no demo insurance), so after a reseed the
+            // pit's FIRST class draw is exactly the probed value --
+            // reseed, take one draw, reseed, and let the pit roll it.
+            crate::doom::m_random::boom::reseed();
+            let v = P_Random_class(PrClass::Mbf21);
+            crate::doom::m_random::boom::reseed();
+
+            let rnd_before = rndindex;
+            let verdict = pit_check_thing(victim as *mut mobj_t);
+
+            assert_eq!(verdict, 1, "the ripper flies on (no explode)");
+            assert_eq!(
+                1000 - (*victim).health,
+                ((v & 3) + 2) * 10,
+                "the pr_mbf21 class decided the roll (v = {v})"
+            );
+            let spechit_after = numspechit;
+            assert_eq!(spechit_after, 0, "the guarded spechit store reset");
+            let _ = rnd_before; // the blood spawn's own draws are not pinned
+        }
+
+        // Freeze pin: the same word below the tier -- the vanilla
+        // roll-and-explode (the vanilla cursor rolls, return 0, no
+        // spechit reset).
+        set_live_complevel(Complevel::Vanilla);
+
+        unsafe
+        {
+            let missile = mobj();
+            (*missile).mobjtype = MT_TROOP;
+            (*missile).flags2 = MF2_RIP;
+            let shooter = mobj();
+            (*shooter).mobjtype = MT_TROOP;
+            let victim = mobj();
+            (*victim).mobjtype = crate::doom::info::MT_POSSESSED;
+            (*victim).flags = MF_SHOOTABLE;
+            (*victim).health = 1000;
+            (*((*missile).info as *mut MobjInfo)).damage = 10;
+            place_subsector(missile, world._subsector_box.as_mut_ptr());
+            arm_missile_sweep(missile, shooter, victim);
+            numspechit = 5;
+
+            // Prove the vanilla roll class the same way: probe the
+            // cursor draw with the cursor restored (the rndtable walk
+            // is pure cursor state), then let the pit roll it.
+            let saved = prndindex;
+            let r = P_Random_class(PrClass::Damage);
+            prndindex = saved;
+
+            let prnd_before = prndindex;
+            let verdict = pit_check_thing(victim as *mut mobj_t);
+
+            assert_eq!(verdict, 0, "the vanilla missile explodes");
+            assert_eq!(
+                1000 - (*victim).health,
+                ((r % 8) + 1) * 10,
+                "the vanilla pr_damage class decided the roll (r = {r})"
+            );
+            let spechit_after = numspechit;
+            let prnd_after = prndindex;
+            assert_eq!(spechit_after, 5, "the spechit store untouched");
+            let _ = (prnd_before, prnd_after); // the blood spawn's own draws are not pinned
         }
     }
 }

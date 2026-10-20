@@ -384,6 +384,22 @@ pub unsafe extern "C" fn z_movement(mo: *mut mobj_t)
             return;
         }
     }
+    else if crate::doom::compat::queries::mbf21_low_gravity()
+        && mo.flags2 & crate::doom::deh::mbf21::MF2_LOGRAV != 0
+    {
+        // mbf21 (dsda `p_mobj.c:1065-1071`): the `MF2_LOGRAV` low-
+        // gravity arm -- an eighth of normal gravity, with the same
+        // `momz == 0` initial-doubler the vanilla branch carries
+        // (`-(gravity >> 3) * 2` vs `-gravity * 2`; GRAVITY is
+        // FRACUNIT here, exactly dsda's doom-format `P_MobjGravity`).
+        // The arm sits AHEAD of the free-fall branch in dsda's
+        // else-if chain; no vanilla doom type seeds the bit, so it is
+        // inert without a deh author or an `A_AddFlags` body. Below
+        // the tier the arm is gated off (the recorded gate-drift
+        // posture; the dsda arm itself is ungated).
+        if mo.momz == 0 { mo.momz = -((GRAVITY >> 3) * 2); }
+        else { mo.momz -= GRAVITY >> 3; }
+    }
     else if mo.flags & MF_NOGRAVITY == 0
     {
         if mo.momz == 0 { mo.momz = -GRAVITY * 2; }
@@ -396,5 +412,91 @@ pub unsafe extern "C" fn z_movement(mo: *mut mobj_t)
         mo.z = mo.ceilingz - mo.height;
         if mo.flags & MF_SKULLFLY != 0 { mo.momz = -mo.momz; }
         if mo.flags & MF_MISSILE != 0 && mo.flags & MF_NOCLIP == 0 { explode_missile(mo as *mut mobj_t); }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Tests
+// ---------------------------------------------------------------------------
+#[cfg(test)]
+mod tests
+{
+    use super::*;
+
+    use crate::doom::compat::complevel::{set_live_complevel, Complevel};
+
+    use crate::doom::deh::mbf21::MF2_LOGRAV;
+
+    use crate::doom::p_enemy::mbf21::test_support::{mobj, place_subsector, World};
+
+    /// A fabricated floater: above the floor, below the ceiling, no
+    /// player, no FLOAT flag -- `z_movement` runs the gravity chain
+    /// and nothing else.
+    unsafe fn floater(world: &mut World) -> *mut mobj_t
+    {
+        let mo = mobj();
+        (*mo).z = 64 * FRACUNIT;
+        (*mo).floorz = -64 * FRACUNIT;
+        (*mo).ceilingz = 256 * FRACUNIT;
+        place_subsector(mo, world._subsector_box.as_mut_ptr());
+        mo
+    }
+
+    /// The `MF2_LOGRAV` arm (dsda `p_mobj.c:1065-1071`): at the tier a
+    /// flagged thing falls at an eighth gravity (the same `momz == 0`
+    /// doubler the vanilla branch carries, at `gravity >> 3`); the
+    /// arm sits AHEAD of the free-fall branch, so it also wins over
+    /// `MF_NOGRAVITY` exactly like the reference's else-if chain; the
+    /// unflagged thing keeps the vanilla fall; below the tier the
+    /// authored bit is inert.
+    #[test]
+    fn lograv_halves_the_gravity_at_the_tier()
+    {
+        let mut world = World::install();
+
+        unsafe
+        {
+            // The seeded arm: momz 0 -> the doubled eighth-gravity
+            // kick, then the eighth-gravity step.
+            let mo = floater(&mut world);
+            (*mo).flags2 = MF2_LOGRAV;
+
+            z_movement(mo);
+            assert_eq!((*mo).momz, -((GRAVITY >> 3) * 2), "the initial doubled kick");
+            z_movement(mo);
+            assert_eq!((*mo).momz, -((GRAVITY >> 3) * 2) - (GRAVITY >> 3), "the eighth step");
+
+            // Ahead of NOGRAVITY: the reference chain tests LOGRAV
+            // first, so a both-flagged thing still falls (at the low
+            // rate) where NOGRAVITY alone would hang.
+            let mo = floater(&mut world);
+            (*mo).flags2 = MF2_LOGRAV;
+            (*mo).flags = MF_NOGRAVITY;
+            z_movement(mo);
+            assert_eq!((*mo).momz, -((GRAVITY >> 3) * 2), "LOGRAV wins over NOGRAVITY");
+
+            // NOGRAVITY alone hangs (the vanilla branch untouched).
+            let mo = floater(&mut world);
+            (*mo).flags = MF_NOGRAVITY;
+            z_movement(mo);
+            assert_eq!((*mo).momz, 0, "NOGRAVITY alone hangs");
+
+            // The unflagged thing keeps the vanilla fall.
+            let mo = floater(&mut world);
+            z_movement(mo);
+            assert_eq!((*mo).momz, -GRAVITY * 2, "the vanilla doubled kick");
+        }
+
+        // Freeze pin: the authored bit is inert below the tier -- the
+        // vanilla free-fall runs.
+        set_live_complevel(Complevel::Vanilla);
+
+        unsafe
+        {
+            let mo = floater(&mut world);
+            (*mo).flags2 = MF2_LOGRAV;
+            z_movement(mo);
+            assert_eq!((*mo).momz, -GRAVITY * 2, "below the tier the bit is inert");
+        }
     }
 }

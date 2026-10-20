@@ -629,6 +629,106 @@ pub fn mbf21_pickup_autoswitch() -> bool { is_mbf21() }
 /// it on `mbf21`, so ours needs no deviation ruling.
 pub fn mbf21_extra_validcount() -> bool { is_mbf21() }
 
+/// Whether `P_CheckMissileRange`'s distance ladder reads the per-thing
+/// mbf21 attack-shape flags in place of the hardcoded boss-type arms
+/// (F3-C C3-T5; spec.md:112-121, dsda `p_enemy.c:254-271`:
+/// `flags2 & MF2_SHORTMRANGE` -> the 14*64 missile cutoff,
+/// `MF2_LONGMELEE` -> the 196 melee-preference floor,
+/// `MF2_RANGEHALF` -> the halved distance, `MF2_HIGHERMPROB` -> the
+/// 160 cap). The dsda consumer is UNGATED (it has only the one flag
+/// ladder, and its per-type flag defaults reproduce the vanilla ladder
+/// at every complevel); this tree freezes the landed vanilla type
+/// ladder below the tier instead, so deh-authored flags lie dormant
+/// there -- the recorded T4b-ii gate-drift posture (the F2-M4 ledger).
+pub fn mbf21_missile_range_flags() -> bool { is_mbf21() }
+
+/// Whether `P_CheckMeleeRange` takes its range from the attacker's deh
+/// melee-range column instead of the `MELEERANGE` constant (F3-C C3-T5;
+/// spec.md:144-147, dsda `p_enemy.c:180`: `range =
+/// actor->info->meleerange`). Below the tier the constant is
+/// byte-frozen (the same gate-drift posture; dsda's read is ungated).
+pub fn mbf21_melee_range_column() -> bool { is_mbf21() }
+
+/// Whether `A_Look` / `A_Scream` route their see/death screams through
+/// the void (full-volume) speaker when the actor's per-thing `flags2`
+/// carries `MF2_BOSS` or `MF2_FULLVOLSOUNDS` in place of the hardcoded
+/// Cyberdemon/Mastermind type pair (F3-C C3-T5; spec.md:118/:131, dsda
+/// `p_enemy.c:1197-1209` / `:2435-2440`: `if (actor->flags2 &
+/// (MF2_BOSS | MF2_FULLVOLSOUNDS)) S_StartVoidSound(sound);` --
+/// dsda's `S_StartVoidSound` is `S_StartSound(NULL, sfx_id)`,
+/// `s_sound.c:465-468`). Below the tier the type pair is byte-frozen
+/// (gate drift as above; the seeded defaults keep the pair's own
+/// screams at full volume at the tier).
+pub fn mbf21_full_volume_sounds() -> bool { is_mbf21() }
+
+/// Whether `P_DamageMobj`'s retaliation gate reads the per-thing
+/// `MF2_DMGIGNORED` (the damager is ignored) and `MF2_NOTHRESHOLD`
+/// (no targeting threshold) flags in place of the MBF-hardcoded
+/// archvile type arms (F3-C C3-T5; spec.md:113/:119, dsda
+/// `p_inter.c:1789-1790`: `!(source->flags2 & MF2_DMGIGNORED) &&
+/// (!target->threshold || target->flags2 & MF2_NOTHRESHOLD)`). Below
+/// the tier the landed MBF `MT_VILE` arms are byte-frozen (the seeded
+/// Vile flags2 reproduces them at the tier).
+pub fn mbf21_damage_target_flags() -> bool { is_mbf21() }
+
+/// Whether things sharing a non-default deh infighting-group column
+/// refuse to retarget after taking damage (`P_InfightingImmune`, dsda
+/// `p_inter.c:1216-1220`; spec.md:64-68). The columns are inert
+/// without a patch (every vanilla row is `IG_DEFAULT`); below the tier
+/// the refusal arm is gated off entirely (gate drift as above).
+pub fn mbf21_infighting_groups() -> bool { is_mbf21() }
+
+/// Whether missiles check the deh projectile-group columns before
+/// damaging a blocking thing (`P_ProjectileImmune`, dsda
+/// `p_map.c:686-703`; spec.md:69-74), replacing the vanilla
+/// same-species/knight-bruiser type ladder (which the seeded
+/// `PG_BARON` pair reproduces). Below the tier the type ladder is
+/// byte-frozen.
+pub fn mbf21_projectile_groups() -> bool { is_mbf21() }
+
+/// Whether the VANILLA radius-attack pit (barrel/rocket explosions)
+/// applies the splash-group immunity and the flags2 immunity ladder
+/// (`P_SplashImmune` + `MF2_NORADIUSDMG | MF2_BOSS` vs
+/// `MF2_FORCERADIUSDMG`, dsda `p_map.c:2833` / `:2849-2862`) -- the
+/// T3d mbf21 `A_RadiusDamage` pit already carries both, but dsda runs
+/// ONE pit for every splash source, so the vanilla explosion path
+/// generalizes at the tier too. Below the tier the vanilla
+/// Cyberdemon/Mastermind type check is byte-frozen.
+pub fn mbf21_radius_flags() -> bool { is_mbf21() }
+
+/// Whether `A_BossDeath` gates its episode/map special-line dispatch on
+/// the seven boss `flags2` rows in place of the hardcoded boss types
+/// (F3-C C3-T5, adjudication 7; spec.md:118-129, dsda
+/// `p_enemy.c:2636-2744`). Below the tier the landed
+/// `check_boss_end` type matrix and the FATSO/BABY commercial gate are
+/// byte-frozen.
+pub fn mbf21_boss_death_flags() -> bool { is_mbf21() }
+
+/// Whether `P_ZMovement` applies the `MF2_LOGRAV` low-gravity arm --
+/// an eighth of normal gravity -- ahead of the vanilla free-fall branch
+/// (F3-C C3-T5; spec.md:111, dsda `p_mobj.c:1065-1071`). The dsda arm
+/// is UNGATED (no vanilla doom type seeds the bit, so it is inert
+/// without a deh author or an `A_AddFlags` body); this tree gates it at
+/// the tier like its sibling flag arms (gate drift as above).
+pub fn mbf21_low_gravity() -> bool { is_mbf21() }
+
+/// Whether missiles carrying the per-thing `MF2_RIP` flag rip through
+/// their victims instead of exploding: the pass-through damage roll,
+/// the blood/rip-sound pair and the `numspechit` reset (F3-C C3-T5;
+/// spec.md:130/:133-135, dsda `p_map.c:1081-1105`). The draw class is
+/// dsda's dedicated `pr_mbf21`. Below the tier the vanilla
+/// damage-and-explode path is byte-frozen.
+pub fn mbf21_ripper_projectiles() -> bool { is_mbf21() }
+
+/// Whether `G_SetFastMonsters` runs the mbf21 column shape: the
+/// `altspeed` swap over every type with a `Fast speed` column (dsda
+/// `g_game.c:2911-2919`) and the `STATEF_SKILL5FAST` tics sweep with
+/// killough's `tics != 1` guard (`:2920-2929`), in place of the
+/// hardcoded S_SARG range and the 20/15/10/10 speed triple (which the
+/// seeded columns reproduce). Below the tier the hardcoded shape is
+/// byte-frozen.
+pub fn mbf21_fast_parms_columns() -> bool { is_mbf21() }
+
 #[cfg(test)]
 mod tests
 {

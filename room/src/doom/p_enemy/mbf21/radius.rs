@@ -14,7 +14,9 @@ use crate::doom::c_ffi::MAPBLOCKSHIFT;
 
 use crate::doom::compat::queries::mbf21_codepointers;
 
-use crate::doom::deh::mbf21::{MF2_BOSS, MF2_FORCERADIUSDMG, MF2_NORADIUSDMG, MOBJ_EXT};
+use crate::doom::deh::mbf21::{MF2_BOSS, MF2_FORCERADIUSDMG, MF2_NORADIUSDMG};
+
+use super::groups::splash_immune;
 
 use crate::doom::info::{MF_BOUNCES, MF_SHOOTABLE};
 
@@ -70,21 +72,10 @@ static mut BOMB_DAMAGE: c_int = 0;
 static mut BOMB_DISTANCE: c_int = 0;
 
 /// `P_SplashImmune` (dsda `p_map.c:2798-2803`): same non-default
-/// splash group between the victim and the bomb spot -- the mbf21
-/// deh-authored group columns (`MOBJ_EXT.splash_group`, engine slot
-/// `SG_DEFAULT` = 0 when untouched).
-///
-/// # Safety
-///
-/// Both arguments must be live `mobj_t`s.
-unsafe fn splash_immune(target: *mut mobj_t, spot: *mut mobj_t) -> bool
-{
-    let target_group = MOBJ_EXT[(*target).mobjtype as usize].splash_group;
-    let spot_group = MOBJ_EXT[(*spot).mobjtype as usize].splash_group;
-
-    target_group != 0 && target_group == spot_group
-}
-
+/// splash group between the victim and the bomb spot -- shared with
+/// the vanilla-pit mbf21 arm through the groups helper module (the
+/// single implementation the whole tree reads; C3-T5 moved it from
+/// this file's private copy without touching its shape).
 /// `P_SplashDamage` (dsda `p_map.c:2805-2817`, the "[XA] independent
 /// damage/distance calculation", Eternity's formula): the vanilla
 /// linear falloff exactly when damage equals distance (every
