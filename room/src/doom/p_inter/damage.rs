@@ -12,6 +12,8 @@ use std::os::raw::c_int;
 
 use crate::doom::am_map::{automapactive, AM_Stop};
 use crate::doom::compat::queries::{infighting_style, mbf_friends, InfightStyle};
+use crate::doom::d_items::table::WPF_NOTHRUST;
+use crate::doom::d_items::weaponinfo;
 use crate::doom::d_player::{consoleplayer, players, PlayerT, CF_GODMODE};
 use crate::doom::doomstat::gameversion;
 use crate::doom::g_game::{gameskill, netgame};
@@ -197,7 +199,22 @@ pub unsafe extern "C" fn P_DamageMobj(
         && ((*target).flags & MF_NOCLIP) == 0
         && (source.is_null()
             || (*source).player.is_null()
-            || (*((*source).player as *mut PlayerT)).readyweapon != wp_chainsaw)
+            || {
+                let readyweapon = (*((*source).player as *mut PlayerT)).readyweapon;
+                // mbf21 (dsda `p_inter.c:1484-1493`): the source arm of
+                // the thrust guard reads the ready weapon's
+                // `WPF_NOTHRUST` flag in place of the vanilla chainsaw
+                // check -- `(hexen || weaponinfo[..].flags &
+                // WPF_NOTHRUST)` with hexen dead in this tree (the
+                // default chainsaw row carries the flag, `d_items.c:158`,
+                // so the un-patched tables agree). Below the tier the
+                // vanilla check stands byte-frozen.
+                if crate::doom::compat::queries::mbf21_damage_nothrust()
+                {
+                    (weaponinfo[readyweapon as usize].flags & WPF_NOTHRUST) == 0
+                }
+                else { readyweapon != wp_chainsaw }
+            })
     {
         let mut ang = R_PointToAngle2((*inflictor).x, (*inflictor).y, (*target).x, (*target).y);
         let info = (*target).info as *mut MobjInfo;

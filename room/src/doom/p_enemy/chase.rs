@@ -13,9 +13,11 @@ use std::os::raw::c_uint;
 use crate::doom::c_ffi::line_t;
 use crate::doom::compat::queries::{
     avoid_hazards, controlled_dropoffs, dog_jumping, friend_distance, help_friends,
-    infighting_style, mbf_friends, monster_pursuit, monsters_back_out, monsters_obey_friction,
-    monsters_stay_on_lifts, monsters_remember, InfightStyle,
+    infighting_style, mbf21_chase_flee_melee, mbf_friends, monster_pursuit, monsters_back_out,
+    monsters_obey_friction, monsters_stay_on_lifts, monsters_remember, InfightStyle,
 };
+use crate::doom::d_items::table::WPF_FLEEMELEE;
+use crate::doom::d_items::weaponinfo;
 use crate::doom::d_main::fastparm;
 use crate::doom::d_player::{players, PlayerT};
 use crate::doom::g_game::playeringame;
@@ -688,16 +690,55 @@ pub unsafe extern "C" fn new_chase_dir(actor: *mut mobj_t)
             // Live enemy target (mbf p_enemy.c:676-688): back away from
             // a melee-capable pursuer when `monster_backing` is set --
             // the `pr_enemystrafe` strafe-length draw.
+            //
+            // mbf21 (dsda `p_enemy.c:757-772`): the two melee distances
+            // read the deh melee-range columns (dsda's
+            // `target->info->meleerange` / `target->player->mo->info->
+            // meleerange`, defaults `MELEERANGE` -- our `MOBJ_EXT` side
+            // table holds the columns) and the player arm reads the
+            // ready weapon's `WPF_FLEEMELEE` flag in place of the
+            // hardcoded fist/saw pair (`spec.md:163`; the default rows
+            // flag exactly fist and saw, `d_items.c:67, :158`, so the
+            // un-patched tier agrees with the landed MBF shape). Below
+            // the tier the hardcoded MBF shape stands byte-frozen.
+            let flee_melee = mbf21_chase_flee_melee();
+            let target_melee_range = if flee_melee
+            {
+                crate::doom::deh::mbf21::MOBJ_EXT[(*target).mobjtype as usize].meleerange
+            }
+            else { MELEERANGE };
+
             if monsters_back_out()
                 && (*((*actor).info as *mut MobjInfo)).missilestate != 0
                 && (*actor).mobjtype != MT_SKULL
                 && ((*((*target).info as *mut MobjInfo)).missilestate == 0
-                    && dist < MELEERANGE * 2
+                    && dist < target_melee_range * 2
                     || (!(*target).player.is_null()
-                        && dist < MELEERANGE * 3
-                        && ((*((*target).player as *mut PlayerT)).readyweapon == WP_FIST
-                            || (*((*target).player as *mut PlayerT)).readyweapon
-                                == WP_CHAINSAW)))
+                        && dist < (if flee_melee
+                        {
+                            // dsda's `target->player->mo->info->
+                            // meleerange`: the PLAYER MOBJ's column, the
+                            // deref chain through the player's `mo`
+                            // field (the `player` link is the opaque
+                            // `player_s`, cast through `PlayerT` like
+                            // the readyweapon read below).
+                            let player_mo =
+                                (*((*target).player as *mut PlayerT)).mo as *mut mobj_t;
+
+                            crate::doom::deh::mbf21::MOBJ_EXT[(*player_mo).mobjtype as usize]
+                                .meleerange
+                        }
+                        else { MELEERANGE }) * 3
+                            && {
+                                let readyweapon =
+                                    (*((*target).player as *mut PlayerT)).readyweapon;
+                                if flee_melee
+                                {
+                                    (weaponinfo[readyweapon as usize].flags & WPF_FLEEMELEE)
+                                        != 0
+                                }
+                                else { readyweapon == WP_FIST || readyweapon == WP_CHAINSAW }
+                            }))
             {
                 mbf::mbf_set_strafecount(actor, P_Random_class(PrClass::EnemyStrafe) & 15);
                 deltax = -deltax;

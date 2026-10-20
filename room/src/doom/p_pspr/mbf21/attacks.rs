@@ -5,7 +5,7 @@
 //! monster attack pair, split out of the mbf21 weapon campaign
 //! module (F10 per-mechanism anatomy).
 //!
-//! ## The masked bulletslope (fix round 1)
+//! ## The masked bulletslope (fix round 1; shared-spot adoption T4b-ii)
 //!
 //! The bullet attack aims through [`bullet_slope_masked_mbf21`], the
 //! masked twin of the tree's vanilla `weapons::P_BulletSlope`: dsda's
@@ -13,12 +13,13 @@
 //! `dsda_PlayerAimBad(mo, mo->angle, &aim, mbf_features ? MF_FRIEND :
 //! 0)` (`p_pspr.c:1023`), so at every mbf-feature tier its aim is the
 //! friend-masked cone ladder plus killough 8/2/98's mask-free second
-//! pass. `// !` The SHARED spot itself is deliberately not rewired:
-//! dsda routes the whole native fire path (`A_FirePistol` and
-//! friends) through the same function, and moving this tree's native
-//! weapons onto the masked aim is the later weapon-BEHAVIORS task's
-//! decision -- until then only the mbf21 weapon pointers aim masked,
-//! exactly like the mbf21 pointer bodies in the reference.
+//! pass. T4b-ii adopted the shared spot at the mbf21 tier: the native
+//! fire path's `weapons::P_BulletSlope` dispatches to this twin through
+//! `queries::mbf21_masked_fire_aim()` (the whole native fire path gets
+//! the masked aim, exactly like the reference), and the twin is
+//! `pub(crate)` for it. `// !` dsda gates the mask at `mbf_features`;
+//! this tree adopts at mbf21 so the landed lower tiers stay byte-frozen
+//! (the MBF-tier adoption is F2-M4's ledger, not this one).
 
 use std::ffi::c_void;
 
@@ -68,14 +69,15 @@ use super::{state_args, weapon_pointer_context_ok};
 ///
 /// This is the masked TWIN of the tree's vanilla
 /// `weapons::P_BulletSlope` (three-parameter aim, no mask, no second
-/// pass), not a rewiring of it -- see the module doc for the
-/// shared-spot note.
+/// pass). T4b-ii wired the shared spot: the vanilla entry dispatches
+/// here at the mbf21 tier (`queries::mbf21_masked_fire_aim`), so the
+/// twin is `pub(crate)` for `weapons.rs` -- see the module doc.
 ///
 /// # Safety
 ///
 /// `mo` must be a valid, non-null pointer to an initialised `mobj_t`;
 /// map data must be initialised (the ladder runs the full traversal).
-unsafe fn bullet_slope_masked_mbf21(mo: *mut mobj_t)
+pub(crate) unsafe fn bullet_slope_masked_mbf21(mo: *mut mobj_t)
 {
     let start_angle = (*mo).angle;
     let mut angle = start_angle;
@@ -99,6 +101,18 @@ unsafe fn bullet_slope_masked_mbf21(mo: *mut mobj_t)
             angle = angle.wrapping_sub(2 << 26);
             bulletslope =
                 aim_line_attack_masked(mo as *mut CffiMobj, angle, 16 * 64 * FRACUNIT, mask);
+        }
+
+        // The reset arm (`aim.c:124-127`): a fully missed ladder leaves
+        // the probe angle at start - 2<<26 -- dsda re-centers it to the
+        // passed-in angle and zeroes the slope (`raven` is dead in this
+        // tree) BEFORE the killough retry re-runs the body, so the
+        // second pass probes center/+1<<26/-2<<26 from the ORIGINAL
+        // angle, and a total miss leaves the slope at 0.
+        if linetarget.is_null()
+        {
+            angle = start_angle;
+            bulletslope = 0;
         }
 
         // killough 8/2/98 (`aim.c:128`): repeat once, mask-free, when
@@ -630,26 +644,33 @@ mod tests
             );
             assert_eq!((*friend).health, 1000, "the friendly monster was not the aim");
 
-            // The unmasked vanilla ladder on the SAME world aims the
-            // friend instead (the pre-fix shape): its mid-window slope
-            // sits inside the friend's hit window [bottom, top] (the
-            // 100-based constants are NARROWER than the probed window
-            // -- the projection tilt only widens it -- so the
-            // membership claim is conservative), and strictly below
-            // the masked slope.
+            // The unmasked vanilla probe on the SAME world aims the
+            // friend instead: its mid-window slope sits inside the
+            // friend's hit window [bottom, top] (the 100-based
+            // constants are NARROWER than the probed window -- the
+            // projection tilt only widens it -- so the membership claim
+            // is conservative), and strictly below the masked slope.
+            // T4b-ii adopted the shared spot at the tier
+            // (`queries::mbf21_masked_fire_aim`): `P_BulletSlope` now
+            // dispatches to the masked twin, so the shared static reads
+            // the masked ladder's slope -- the pre-adoption shape this
+            // tail once pinned (`P_BulletSlope` == the unmasked probe)
+            // is the thing the adoption removed, at the tier.
             let unmasked_probe = P_AimLineAttack(mo as *mut CffiMobj, 0, 16 * 64 * FRACUNIT);
-            P_BulletSlope(mo);
-
-            let unmasked = std::ptr::addr_of!(bulletslope).read();
-
-            assert_eq!(unmasked, unmasked_probe, "the unmasked ladder aims the friend");
             assert!(
-                friend_bottom <= unmasked && unmasked <= friend_top,
+                friend_bottom <= unmasked_probe && unmasked_probe <= friend_top,
                 "the unmasked aim lands inside the friend's hit window"
             );
             assert!(
-                unmasked < expect_slope,
-                "the unmasked ladder rode the friend, not the back thing"
+                unmasked_probe < expect_slope,
+                "the unmasked probe rode the friend, not the back thing"
+            );
+
+            P_BulletSlope(mo);
+            assert_eq!(
+                std::ptr::addr_of!(bulletslope).read(),
+                expect_slope,
+                "the shared spot aims masked at the tier"
             );
 
             restore_rng_words(rng_saved);

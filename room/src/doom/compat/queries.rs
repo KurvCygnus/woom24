@@ -529,6 +529,78 @@ pub fn mbf21_check_ammo_aps() -> bool { is_mbf21() }
 /// the tier the vanilla decrement is byte-frozen.
 pub fn mbf21_subtract_aps() -> bool { is_mbf21() }
 
+/// Whether knockback thrust skips a player-inflicted wound when the ready
+/// weapon carries `WPF_NOTHRUST` (F3-C C3 T4b-ii; spec.md:160, dsda
+/// `p_inter.c:1484-1493`: the thrust guard's source arm is
+/// `(hexen || weaponinfo[source->player->readyweapon].flags &
+/// WPF_NOTHRUST)` -- the flag read replaces the vanilla chainsaw check
+/// wholesale (the default chainsaw row carries the flag, so the
+/// un-patched tables agree, `d_items.c:158`). Below the tier the vanilla
+/// chainsaw check is byte-frozen.
+pub fn mbf21_damage_nothrust() -> bool { is_mbf21() }
+
+/// Whether `P_FireWeapon` suppresses the `P_NoiseAlert` when the ready
+/// weapon carries `WPF_SILENT` (F3-C C3 T4b-ii; spec.md:161, dsda
+/// `p_pspr.c:516`: `if (hexen || !(weaponinfo[..].flags & WPF_SILENT))
+/// P_NoiseAlert(player->mo, player->mo)`). `// !` the flag silences the
+/// MONSTER-ALERT side effect, not the fire sound itself -- the sound
+/// dispatch stays with the atkstate's own action frames in both trees.
+/// Below the tier the unconditional alert is byte-frozen (no default row
+/// carries `WPF_SILENT`, so the un-patched tier agrees with vanilla).
+pub fn mbf21_fire_silent() -> bool { is_mbf21() }
+
+/// Whether `A_WeaponReady`'s held-attack refire gate reads the ready
+/// weapon's `WPF_NOAUTOFIRE` flag instead of the hardcoded
+/// rocket-launcher/BFG pair (F3-C C3 T4b-ii; spec.md:162, dsda
+/// `p_pspr.c:614-618`: `!player->attackdown || !(weaponinfo[..].flags &
+/// WPF_NOAUTOFIRE)` opens the fire arm; a refused refire leaves
+/// `attackdown` set, so the weapon fires only on a fresh press). The
+/// default rows put the flag on exactly the vanilla pair (`d_items.c:119,
+/// :145`), so the un-patched tier agrees with vanilla; below the tier the
+/// hardcoded pair is byte-frozen.
+pub fn mbf21_weapon_ready_noautofire() -> bool { is_mbf21() }
+
+/// Whether `P_NewChaseDir`'s `monster_backing` arm reads the deh
+/// melee-range columns and the ready weapon's `WPF_FLEEMELEE` flag in
+/// place of the MBF-hardcoded `MELEERANGE` constants and fist/saw pair
+/// (F3-C C3 T4b-ii; spec.md:163, dsda `p_enemy.c:757-772`:
+/// `dist < target->info->meleerange*2` / `dist <
+/// target->player->mo->info->meleerange*3 && weaponinfo[..].flags &
+/// WPF_FLEEMELEE` -- our `MOBJ_EXT` side table is what dsda's
+/// `info->meleerange` fields hold, defaults `MELEERANGE`). Below the tier
+/// the landed MBF shape (`mbf p_enemy.c:676-686`) is byte-frozen.
+pub fn mbf21_chase_flee_melee() -> bool { is_mbf21() }
+
+/// Whether the SHARED bulletslope spot aims through the friend-masked
+/// cone ladder with killough 8/2/98's mask-free second pass (F3-C C3
+/// T4b-ii, the T4a shared-spot decision; dsda `p_pspr.c:1019-1026`:
+/// `P_BulletSlope` calls `dsda_PlayerAimBad(mo, mo->angle, &aim,
+/// mbf_features ? MF_FRIEND : 0)` -- ONE shared spot feeding the whole
+/// native fire path, `:1060, :1081, :1103, :1142`, and the weapon
+/// pointer, `:1295`; the retry is `while (target_mask && (target_mask =
+/// 0, !linetarget))`, `dsda/aim.c:107-130`). `// !` dsda gates the mask
+/// at `mbf_features` (MBF's own killough arm); this tree adopts it at
+/// mbf21 -- the landed lower tiers stay byte-frozen (the MBF-tier
+/// adoption is F2-M4's ledger, not this one). No RNG: the ladder draws
+/// nothing, so the adoption is byte-neutral wherever no friendly thing
+/// stands in the aim cone.
+pub fn mbf21_masked_fire_aim() -> bool { is_mbf21() }
+
+/// Whether `A_Punch` / `A_Saw` read the player mobj's deh melee-range
+/// column and aim through the friend-masked two-probe pair (F3-C C3
+/// T4b-ii; dsda `p_pspr.c:827` / `:868`:
+/// `range = (mbf21 ? player->mo->info->meleerange : MELEERANGE)` -- the
+/// RANGE read is mbf21-gated in dsda itself (`spec.md:146-147`: "adjusting
+/// the player mobj's melee range will adjust the range of A_Punch and
+/// A_Saw") -- plus the killough 8/2/98 pair `:829-833` / `:870-874`:
+/// `if (!mbf_features || (slope = P_AimLineAttack(.., MF_FRIEND),
+/// !linetarget)) slope = P_AimLineAttack(.., 0)`. `// !` dsda gates the
+/// MASK at `mbf_features` (mbf p_pspr.c A_Punch, `demo_version < 203`);
+/// this tree adopts both arms at mbf21 per the [`mbf21_masked_fire_aim`]
+/// ruling. Below the tier the vanilla single unmasked probe at the
+/// `MELEERANGE` constants is byte-frozen.
+pub fn mbf21_player_melee_aim() -> bool { is_mbf21() }
+
 /// Whether an ammo pickup's weapon auto-switch decision rides the mbf21
 /// flag/aps ladder instead of the hardcoded vanilla one (F3-C C3 T4b-i;
 /// spec.md:181-188, dsda `p_inter.c:191-192`:

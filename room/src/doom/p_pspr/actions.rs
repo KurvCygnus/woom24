@@ -14,6 +14,7 @@ use std::ffi::c_void;
 use std::os::raw::c_int;
 
 use crate::doom::c_ffi::{LOWERSPEED, RAISESPEED, WEAPONBOTTOM, WEAPONTOP};
+use crate::doom::d_items::table::WPF_NOAUTOFIRE;
 use crate::doom::d_items::{weaponinfo, WIF_ENABLEAPS};
 use crate::doom::d_player::{PlayerT, PspdefT, NUMAMMO};
 use crate::doom::info::{self, State, S_PLAY, S_PLAY_ATK1, S_PLAY_ATK2, S_SAW, S_NULL};
@@ -76,10 +77,25 @@ pub unsafe extern "C" fn A_WeaponReady(player: *mut PlayerT, psp: *mut PspdefT)
     }
 
     // Check for fire: the missile launcher and bfg do not auto fire.
+    // mbf21 (dsda `p_pspr.c:614-618`): the hardcoded no-fire pair
+    // becomes the ready weapon's `WPF_NOAUTOFIRE` flag -- the fire arm
+    // opens on `!attackdown || !(flags & WPF_NOAUTOFIRE)`, and a
+    // refused refire leaves `attackdown` set (only the release clears
+    // it), so the weapon fires on a fresh press, never while held. The
+    // default rows flag exactly the vanilla pair (`d_items.c:119`,
+    // `:145`); below the tier the hardcoded pair stands byte-frozen.
     if (*player).cmd.buttons & BT_ATTACK != 0
     {
-        if (*player).attackdown == 0
-            || ((*player).readyweapon != wp_missile && (*player).readyweapon != wp_bfg)
+        let may_fire = if crate::doom::compat::queries::mbf21_weapon_ready_noautofire()
+        {
+            (weaponinfo[(*player).readyweapon as usize].flags & WPF_NOAUTOFIRE) == 0
+        }
+        else
+        {
+            (*player).readyweapon != wp_missile && (*player).readyweapon != wp_bfg
+        };
+
+        if (*player).attackdown == 0 || may_fire
         {
             (*player).attackdown = 1;
             P_FireWeapon(player);

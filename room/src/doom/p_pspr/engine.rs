@@ -14,6 +14,7 @@ use std::ffi::c_void;
 use std::os::raw::c_int;
 
 use crate::doom::c_ffi::WEAPONBOTTOM;
+use crate::doom::d_items::table::WPF_SILENT;
 use crate::doom::d_items::weaponinfo;
 use crate::doom::d_mode::{commercial, shareware};
 use crate::doom::d_player::{PlayerT, PspdefT, NUMPSPRITES};
@@ -303,7 +304,18 @@ pub unsafe extern "C" fn P_FireWeapon(player: *mut PlayerT)
     P_SetMobjState((*player).mo as *mut mobj_t, S_PLAY_ATK1);
     let newstate = weaponinfo[(*player).readyweapon as usize].atkstate;
     P_SetPsprite(player, 0, newstate);
-    P_NoiseAlert((*player).mo as *mut mobj_t, (*player).mo as *mut mobj_t);
+
+    // mbf21 (dsda `p_pspr.c:516`): `if (hexen || !(weaponinfo[..].flags
+    // & WPF_SILENT)) P_NoiseAlert(...)` with hexen dead in this tree --
+    // `WPF_SILENT` suppresses the monster-alert side effect, NOT the
+    // fire sound (the sound dispatch stays with the atkstate's own
+    // action frames in both trees). Below the tier the alert is
+    // unconditional, byte-frozen.
+    if !(crate::doom::compat::queries::mbf21_fire_silent()
+        && (weaponinfo[(*player).readyweapon as usize].flags & WPF_SILENT) != 0)
+    {
+        P_NoiseAlert((*player).mo as *mut mobj_t, (*player).mo as *mut mobj_t);
+    }
 }
 
 /// Begin lowering the current weapon (called on player death or weapon switch).

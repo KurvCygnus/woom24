@@ -18,7 +18,7 @@ use crate::doom::d_player::{PlayerT, PspdefT};
 #[cfg(test)]
 use crate::doom::info::{MT_PUFF, S_BFGEXP, S_BFGSHOT, S_PLASBALL, S_ROCKET};
 use crate::doom::info::{
-    self, State, MF_JUSTATTACKED, MT_BFG, MT_EXTRABFG, MT_PLASMA, MT_ROCKET, S_CHAIN1,
+    self, State, MF_FRIEND, MF_JUSTATTACKED, MT_BFG, MT_EXTRABFG, MT_PLASMA, MT_ROCKET, S_CHAIN1,
     S_PLAY_ATK2,
 };
 use crate::doom::m_fixed::FRACUNIT;
@@ -58,11 +58,38 @@ pub unsafe extern "C" fn A_Punch(player: *mut PlayerT, _psp: *mut PspdefT)
 
     let mut angle = (*mo).angle;
     angle = angle.wrapping_add(dtmc::spread_angle(P_Random_class(PrClass::PunchAngle), P_Random_class(PrClass::PunchAngle), 18));
-    let slope = P_AimLineAttack(mo as *mut _ as *mut CffiMobj, angle, MELEERANGE);
+
+    // mbf21 (dsda `p_pspr.c:827-833`): the range reads the player
+    // mobj's deh melee-range column (`range = (mbf21 ?
+    // player->mo->info->meleerange : MELEERANGE)` -- our `MOBJ_EXT`
+    // side table, defaults `MELEERANGE`; `spec.md:146-147`), and
+    // killough 8/2/98's autoaim prefers enemies: the friend-masked
+    // probe first, the mask-free retry on a miss (`spec.md:194`'s
+    // `A_WeaponMeleeAttack` shape). `// !` dsda gates the mask at
+    // `mbf_features` (mbf p_pspr.c A_Punch); this tree adopts both
+    // arms at mbf21 -- the landed lower tiers stay byte-frozen.
+    let (range, slope) = if crate::doom::compat::queries::mbf21_player_melee_aim()
+    {
+        let range = crate::doom::deh::mbf21::MOBJ_EXT[(*mo).mobjtype as usize].meleerange;
+        let slope = crate::doom::p_map::aim_line_attack_masked(
+            mo as *mut _ as *mut CffiMobj,
+            angle,
+            range,
+            MF_FRIEND,
+        );
+        let slope = if linetarget.is_null()
+        {
+            P_AimLineAttack(mo as *mut _ as *mut CffiMobj, angle, range)
+        }
+        else { slope };
+        (range, slope)
+    }
+    else { (MELEERANGE, P_AimLineAttack(mo as *mut _ as *mut CffiMobj, angle, MELEERANGE)) };
+
     P_LineAttack(
         mo as *mut _ as *mut CffiMobj,
         angle,
-        MELEERANGE,
+        range,
         slope,
         damage,
     );
@@ -93,11 +120,39 @@ pub unsafe extern "C" fn A_Saw(player: *mut PlayerT, _psp: *mut PspdefT)
     let mut angle = (*mo).angle;
     angle = angle.wrapping_add(dtmc::spread_angle(P_Random_class(PrClass::Saw), P_Random_class(PrClass::Saw), 18));
 
-    let slope = P_AimLineAttack(mo as *mut _ as *mut CffiMobj, angle, MELEERANGE + 1);
+    // mbf21 (dsda `p_pspr.c:868-874`): the punch's column read and the
+    // masked two-probe pair at the saw's `+ 1` range ("Use meleerange +
+    // 1 so that the puff doesn't skip the flash", the landed comment
+    // and dsda's own). Same `mbf_features`-vs-mbf21 mask ruling as
+    // [`A_Punch`].
+    let (range, slope) = if crate::doom::compat::queries::mbf21_player_melee_aim()
+    {
+        let range = crate::doom::deh::mbf21::MOBJ_EXT[(*mo).mobjtype as usize].meleerange + 1;
+        let slope = crate::doom::p_map::aim_line_attack_masked(
+            mo as *mut _ as *mut CffiMobj,
+            angle,
+            range,
+            MF_FRIEND,
+        );
+        let slope = if linetarget.is_null()
+        {
+            P_AimLineAttack(mo as *mut _ as *mut CffiMobj, angle, range)
+        }
+        else { slope };
+        (range, slope)
+    }
+    else
+    {
+        (
+            MELEERANGE + 1,
+            P_AimLineAttack(mo as *mut _ as *mut CffiMobj, angle, MELEERANGE + 1),
+        )
+    };
+
     P_LineAttack(
         mo as *mut _ as *mut CffiMobj,
         angle,
-        MELEERANGE + 1,
+        range,
         slope,
         damage,
     );
@@ -185,12 +240,32 @@ pub unsafe extern "C" fn A_FirePlasma(player: *mut PlayerT, _psp: *mut PspdefT)
 /// small side offsets so that near-miss shots stay roughly at the intended
 /// target's height.
 ///
+/// At the mbf21 tier the aim rides the masked twin
+/// ([`super::mbf21::bullet_slope_masked_mbf21`]): dsda's own
+/// `P_BulletSlope` is ONE shared spot called with
+/// `dsda_PlayerAimBad(mo, mo->angle, &aim, mbf_features ? MF_FRIEND : 0)`
+/// (`p_pspr.c:1019-1026`), feeding the whole native fire path (`:1060`,
+/// `:1081`, `:1103`, `:1142`) and the weapon pointer (`:1295`) alike --
+/// at the tier the cone ladder runs under the `MF_FRIEND` target mask
+/// with killough 8/2/98's mask-free second pass (`dsda/aim.c:107-130`).
+/// `// !` dsda gates the mask at `mbf_features`; this tree adopts it at
+/// mbf21 (the landed lower tiers stay byte-frozen -- the MBF-tier
+/// adoption is F2-M4's ledger). The ladder draws no RNG, so the arm is
+/// byte-neutral wherever no friendly thing stands in the aim cone.
+///
 /// # Safety
 ///
-/// `mo` must be a valid, non-null pointer to an initialised `mobj_t`.
+/// `mo` must be a valid, non-null pointer to an initialised `mobj_t`;
+/// map data must be initialised (the ladder runs the full traversal).
 #[no_mangle]
 pub unsafe extern "C" fn P_BulletSlope(mo: *mut mobj_t)
 {
+    if crate::doom::compat::queries::mbf21_masked_fire_aim()
+    {
+        super::mbf21::bullet_slope_masked_mbf21(mo);
+        return;
+    }
+
     let mut an = (*mo).angle;
     bulletslope = P_AimLineAttack(mo as *mut _ as *mut CffiMobj, an, 16 * 64 * FRACUNIT);
 

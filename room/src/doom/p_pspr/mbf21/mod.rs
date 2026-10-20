@@ -46,14 +46,14 @@
 //! `A_WeaponBulletAttack` aims through the masked bulletslope twin in
 //! `attacks/` (dsda `P_BulletSlope` -> `dsda_PlayerAimBad` with the
 //! `MF_FRIEND` mask and killough's mask-free second pass,
-//! `p_pspr.c:1023` + `dsda/aim.c:107-130`). `// !` The reference's
-//! `P_BulletSlope` is ONE shared spot -- the native fire path
-//! (`A_FirePistol` and friends) gets the masked aim at mbf-feature
-//! tiers there -- but rewiring this tree's native weapons is the
-//! LATER WEAPON-BEHAVIORS task's decision: until then this tree's
-//! native fire path keeps the vanilla unmasked
-//! `weapons::P_BulletSlope`, and only the mbf21 weapon pointers aim
-//! masked.
+//! `p_pspr.c:1023` + `dsda/aim.c:107-130`). T4b-ii adopted the shared
+//! spot at the mbf21 tier: the native fire path's `weapons::P_BulletSlope`
+//! dispatches to the twin through `queries::mbf21_masked_fire_aim()`,
+//! so the whole native fire path (and the punch/saw pair, through
+//! `mbf21_player_melee_aim`) aims masked exactly like the reference's
+//! mbf-feature tiers. `// !` dsda gates the mask at `mbf_features`;
+//! this tree adopts at mbf21 so the landed lower tiers stay byte-frozen
+//! (the MBF-tier adoption is F2-M4's ledger, not this one).
 //!
 //! ## Args
 //!
@@ -98,11 +98,19 @@
 
 mod attacks;
 
+#[cfg(test)]
+mod flags;
+
 mod projectile;
 
 mod util;
 
 pub use self::attacks::{action_weapon_bullet_attack, action_weapon_melee_attack};
+
+// The shared bulletslope spot's masked twin, re-exported for the native
+// fire path's tier dispatch in `weapons::P_BulletSlope` (T4b-ii; the
+// `attacks` module itself stays private to the campaign module).
+pub(crate) use self::attacks::bullet_slope_masked_mbf21;
 
 pub use self::projectile::action_weapon_projectile;
 
@@ -158,7 +166,7 @@ unsafe fn weapon_pointer_context_ok(player: *mut PlayerT) -> bool
 }
 
 #[cfg(test)]
-mod test_support
+pub(crate) mod test_support
 {
     use std::ffi::c_void;
 
