@@ -183,7 +183,19 @@ pub unsafe extern "C" fn P_DamageMobj(
     mut damage: c_int,
 )
 {
-    if((*target).flags & MF_SHOOTABLE) == 0 { return; }
+    // killough 8/31/98 (dsda `p_inter.c:1229-1230`): allow bouncers
+    // to take damage -- the entry gate widens to
+    // `MF_SHOOTABLE | MF_BOUNCES` at the tier (the T3d-parked
+    // divergence, resolved tier-gated by the C3-T5 fix round 1 review
+    // directive; the T3d pit's entry join and the vanilla pit's join
+    // feed it). Below the tier the vanilla SHOOTABLE-only shape is
+    // byte-frozen.
+    let damageable = if crate::doom::compat::queries::mbf21_bouncer_damage()
+    {
+        (*target).flags & (MF_SHOOTABLE | crate::doom::info::MF_BOUNCES) != 0
+    }
+    else { (*target).flags & MF_SHOOTABLE != 0 };
+    if !damageable { return; }
     if(*target).health <= 0 { return; }
     if ((*target).flags & MF_SKULLFLY) != 0
     {

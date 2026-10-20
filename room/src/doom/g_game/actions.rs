@@ -554,9 +554,16 @@ pub unsafe extern "C" fn init_new(skill: skill_t, episode: c_int, map: c_int)
 
 /// The mbf21 fast-parms latch (dsda's `static int fast`,
 /// `g_game.c:2889`): remembers the latched fast state so the column
-/// swap only runs on an actual flip. Module-level for the test harness
-/// (reset it under [`crate::doom::violations::ENGINE_STATICS_TEST_LOCK`]
-/// when a test drives the mbf21 sweep directly).
+/// swap only runs on an actual flip; written UNCONDITIONALLY at fn
+/// entry (complevel-blind, exactly like the reference's static), while
+/// the swap itself stays tier-gated. Architectural ceiling (ledgered
+/// in the C3-T5 report): the frozen below-tier hardcoded shape cannot
+/// adopt the swap protocol, so the column state does not survive a
+/// tier change that flips fast through the hardcoded shape -- the
+/// latch only guarantees the NEXT mbf21 flip re-swaps. Module-level
+/// for the test harness (reset it under
+/// [`crate::doom::violations::ENGINE_STATICS_TEST_LOCK`] when a test
+/// drives the mbf21 sweep directly).
 #[doc(hidden)]
 pub static mut MBF21_FAST_LATCHED: c_int = 0;
 
@@ -619,19 +626,28 @@ pub unsafe extern "C" fn set_fast_monsters(fast: c_int)
     // is dead at this tier -- 221 demos are never demo-compatible);
     // the double arm is blind. Below the tier the hardcoded shape is
     // byte-frozen.
+    // The only-on-change latch (dsda's `static int fast`,
+    // `g_game.c:2889`): the column swap is NOT idempotent, so a
+    // repeated `G_InitNew` at an unchanged fast state (the
+    // fastparm-every-level call shape) must not swap twice. The
+    // remember-write is UNCONDITIONAL at fn entry -- complevel-blind
+    // exactly like the reference's static -- so a tier change through
+    // the frozen hardcoded shape still updates the remembered state:
+    // with a tier-gated write, mbf21 fast=1 -> a lower-tier session
+    // that flips fast off (latch stuck at 1) -> mbf21 fast=1 again
+    // would skip the swap and leave the shots slow. The SWAP itself
+    // stays tier-gated (below the tier the hardcoded shape is
+    // byte-frozen; it cannot adopt the swap protocol across tiers --
+    // the recorded architectural ceiling). Module-level (not
+    // fn-local) so the test harness can reset it under the
+    // engine-statics lock.
+    let latched = MBF21_FAST_LATCHED;
+    MBF21_FAST_LATCHED = fast;
+
     if crate::doom::compat::queries::mbf21_fast_parms_columns()
     {
-        // The only-on-change latch (dsda's `static int fast`,
-        // `g_game.c:2889`): the column swap is NOT idempotent, so a
-        // repeated `G_InitNew` at an unchanged fast state (the
-        // fastparm-every-level call shape) must not swap twice. The
-        // hardcoded triple below the tier is idempotent and needs no
-        // latch. Module-level (not fn-local) so the test harness can
-        // reset it under the engine-statics lock.
-        if fast != MBF21_FAST_LATCHED
+        if fast != latched
         {
-            MBF21_FAST_LATCHED = fast;
-
             for i in 0..NUMMOBJTYPES
             {
                 if MOBJ_EXT[i].altspeed != NO_ALTSPEED
@@ -892,6 +908,55 @@ mod tests
             set_fast_monsters(1);
             assert_eq!(mobjinfo[MT_BRUISERSHOT as usize].speed, 20 * 65536, "the hardcoded triple");
             assert_eq!(MOBJ_EXT[MT_BRUISERSHOT as usize].altspeed, 20 * 65536, "columns untouched");
+            MBF21_FAST_LATCHED = 0;
+        }
+
+        // Fix round 1 (the tier-edge hole): the latch is
+        // complevel-blind (dsda's `static int fast`), so the
+        // three-session sequence mbf21 fast=1 -> a lower-tier session
+        // that flips fast off -> mbf21 fast=1 again must re-run the
+        // swap (the lower-tier off flip restored the slow speeds; a
+        // tier-gated latch would have skipped it).
+        unsafe
+        {
+            MBF21_FAST_LATCHED = 0;
+            // Session 1: mbf21 fast on -- the columns swap.
+            set_live_complevel(Complevel::Mbf21);
+            set_fast_monsters(1);
+            assert_eq!(mobjinfo[MT_BRUISERSHOT as usize].speed, 20 * 65536, "session 1: fast on");
+
+            // Session 2: a lower-tier game with fast on then off --
+            // the hardcoded shape restores the slow speeds, and the
+            // latch must now remember 0.
+            set_live_complevel(Complevel::Vanilla);
+            set_fast_monsters(1);
+            set_fast_monsters(0);
+            assert_eq!(
+                mobjinfo[MT_BRUISERSHOT as usize].speed,
+                15 * 65536,
+                "session 2: the hardcoded off flip restores the slow speed"
+            );
+            let latched_after = MBF21_FAST_LATCHED;
+            assert_eq!(latched_after, 0, "the latch tracked the off flip");
+
+            // Session 3: mbf21 fast on again -- the swap must run
+            // (pending 1 != latched 0).
+            set_live_complevel(Complevel::Mbf21);
+            set_fast_monsters(1);
+            assert_eq!(
+                mobjinfo[MT_BRUISERSHOT as usize].speed,
+                20 * 65536,
+                "session 3: the swap re-ran on re-entry"
+            );
+            assert_eq!(MOBJ_EXT[MT_BRUISERSHOT as usize].altspeed, 15 * 65536);
+
+            // Leave no trace.
+            mobjinfo[MT_BRUISERSHOT as usize].speed = 15 * 65536;
+            MOBJ_EXT[MT_BRUISERSHOT as usize].altspeed = 20 * 65536;
+            mobjinfo[MT_HEADSHOT as usize].speed = 10 * 65536;
+            MOBJ_EXT[MT_HEADSHOT as usize].altspeed = 20 * 65536;
+            mobjinfo[MT_TROOPSHOT as usize].speed = 10 * 65536;
+            MOBJ_EXT[MT_TROOPSHOT as usize].altspeed = 20 * 65536;
             MBF21_FAST_LATCHED = 0;
         }
     }

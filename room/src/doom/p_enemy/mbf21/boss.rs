@@ -20,7 +20,19 @@
 //!   pre-ultimate map-8 shape, ultimate per-episode shape) with the
 //!   type terms swapped for the flags -- byte-identical on every
 //!   (episode, map) both keyings agree on, which is all of them for
-//!   un-patched tables;
+//!   un-patched tables.
+//!   - LEDGER (C3-T5 fix round 1, MINOR 3): at mbf21 dsda FORCES
+//!     `comp[comp_666] = 0` (`g_game.c:2721`), so the tier itself has
+//!     no version split -- dsda at 221 always runs the per-episode
+//!     switch. This tree honors the v1.9 map-8 pass-through for
+//!     unflagged deaths on pre-ultimate gameversions, so a residual
+//!     divergence window remains against dsda-at-221 for deaths with
+//!     authored rows (or unflagged `[CODEPTR]`-routed boss deaths)
+//!     landing on pre-ultimate gameversions: our pre-ultimate arm can
+//!     pass a death dsda's per-episode arm would refuse (and vice
+//!     versa for E1M8's episode guard). Recorded, not reconciled: the
+//!     comp-vector write is a tier-boot surface this task does not
+//!     own;
 //! - the multi-boss count scan (`P_CheckBossDeath`, `:2600-2624`)
 //!   stays TYPE-keyed in dsda too -- same type, other instance, alive
 //!   -- and the freeze-zone inline scan is already exactly that;
@@ -91,13 +103,13 @@ pub unsafe fn episode_boss_gate(flags2: u64) -> Boolean
     }
 }
 
-/// The commercial exit dispatch at the tier: `true` = the dying thing
-/// carries `MF2_MAP07BOSS1` (tag 666 floor lower), `false` = it
-/// carries `MF2_MAP07BOSS2` (tag 667 raise-to-texture). The caller
-/// checked [`map07_boss_gate`] on entry, so exactly one row can be
-/// present for a patched thing -- and for a thing carrying BOTH rows
-/// dsda's own `if`-chain takes the 666 arm first (`:2731-2738`); this
-/// predicate keeps that precedence shape at the call site.
+/// The commercial exit dispatch's 666 arm at the tier: `true` when the
+/// dying thing carries `MF2_MAP07BOSS1` (tag 666 floor lower), taking
+/// dsda's if-chain precedence over the 667 arm for a both-rows thing
+/// (`p_enemy.c:2731-2738`). `false` means the caller's 667 arm decides
+/// (behind the entry gate it carries `MF2_MAP07BOSS2`; a both-rows
+/// thing never reaches it because this predicate already returned
+/// true).
 pub fn map07_boss1_exit(flags2: u64) -> bool { flags2 & MF2_MAP07BOSS1 != 0 }
 
 /// The mbf21 query folded with the freeze-zone type arms -- the single

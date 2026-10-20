@@ -20,9 +20,7 @@
 //! compares the VICTIM's group against the BOMB SPOT's (the exploding
 //! thing, `p_map.c:2801-2802`).
 
-use std::os::raw::c_int;
-
-use crate::doom::deh::mbf21::{MOBJ_EXT, PG_BARON, PG_DEFAULT, PG_GROUPLESS};
+use crate::doom::deh::mbf21::{MOBJ_EXT, PG_DEFAULT, PG_GROUPLESS};
 
 use crate::doom::p_telept::mobj_t;
 
@@ -83,27 +81,29 @@ pub unsafe fn splash_immune(target: *mut mobj_t, spot: *mut mobj_t) -> bool
     target_group != 0 && target_group == MOBJ_EXT[(*spot).mobjtype as usize].splash_group
 }
 
-/// The seeded vanilla pair the projectile predicate must reproduce:
-/// the baron and the hell knight fireballs share `PG_BARON`
-/// (`dsda/global.c:302-303`), so a baron fireball spares a knight and
-/// vice versa -- the vanilla `(KNIGHT, BRUISER)` / `(BRUISER, KNIGHT)`
-/// type ladder. Pinned here (and by the freeze-pin test) so a group
-/// refactor cannot silently unseed the pair.
-pub const SEEDED_BARON_PAIR: (c_int, c_int) = (PG_BARON, PG_BARON);
-
 // ---------------------------------------------------------------------------
 // Tests
 // ---------------------------------------------------------------------------
 #[cfg(test)]
 mod tests
 {
+    use std::os::raw::c_int;
+
     use super::*;
 
     use super::super::test_support::{boot_spawn_engine_once, mobj, World};
 
-    use crate::doom::deh::mbf21::{decode_infighting_group, decode_projectile_group};
+    use crate::doom::deh::mbf21::{decode_infighting_group, decode_projectile_group, PG_BARON};
 
     use crate::doom::info::{MT_BRUISER, MT_CYBORG, MT_KNIGHT, MT_SPIDER, MT_TROOP};
+
+    /// The seeded vanilla pair the projectile predicate must
+    /// reproduce: the baron and the hell knight fireballs share
+    /// `PG_BARON` (`dsda/global.c:302-303`), so a baron fireball
+    /// spares a knight and vice versa -- the vanilla
+    /// `(KNIGHT, BRUISER)` / `(BRUISER, KNIGHT)` type ladder. Pinned
+    /// so a group refactor cannot silently unseed the pair.
+    const SEEDED_BARON_PAIR: (c_int, c_int) = (PG_BARON, PG_BARON);
 
     /// The three predicates against the deh group columns, with the
     /// reference clause structure pinned per predicate: infighting

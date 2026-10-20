@@ -40,9 +40,14 @@ pub static mut bombdamage: c_int = 0;
 /// Blockmap thing iterator callback for `radius_attack`.
 ///
 /// Skips non-shootable things and the two boss types immune to splash
-/// (Cyberdemon and Spider Mastermind). Computes Chebyshev distance from
-/// `bombspot`, subtracts the thing's radius, and if in range and in
-/// line-of-sight, deals `bombdamage - dist` damage.
+/// (Cyberdemon and Spider Mastermind) -- below the mbf21 tier, where
+/// the skip is exactly the landed vanilla shape; at the tier the skip
+/// generalizes to dsda's single-pit entry gate (non-shootable
+/// non-bouncers only, `p_map.c:2826-2829`) and the Cyberdemon /
+/// Mastermind immunity rides the flags2 ladder instead. Computes
+/// Chebyshev distance from `bombspot`, subtracts the thing's radius,
+/// and if in range and in line-of-sight, deals `bombdamage - dist`
+/// damage.
 ///
 /// Always returns 1 (continues blockmap iteration).
 ///
@@ -70,17 +75,27 @@ pub static mut bombdamage: c_int = 0;
 pub unsafe extern "C" fn pit_radius_attack(thing: *mut mobj_t) -> c_uint
 {
     let thing = &*thing;
-    if thing.flags & MF_SHOOTABLE == 0 { return 1; }
     // mbf21 (the vanilla ladder's mbf21 relationship; dsda runs ONE pit
-    // for every splash source, `p_map.c:2819-2905`): the barrel/rocket
-    // explosion path generalizes with the tier -- the splash-group
-    // immunity (`P_SplashImmune`, `p_map.c:2833`) and the flags2 arm
-    // (`:2849-2862`) replace the hardcoded Cyberdemon/Mastermind type
-    // check (the seeded NORADIUSDMG rows reproduce it). The
-    // bouncer-spot arm keeps the T3d pit's null-source guard for the
-    // reference's unchecked `bomb.source->type` deref (`:2853`).
-    // Below the tier the vanilla type check stands byte-frozen (the
-    // recorded gate-drift posture).
+    // for every splash source, `p_map.c:2819-2905`): the entry gate is
+    // part of the generalization -- dsda's pit skips only non-shootable
+    // NON-bouncers (`:2826-2829`, killough 8/20/98's `MF_SHOOTABLE |
+    // MF_BOUNCES` join; a deh-authored MF_BOUNCES thing takes splash
+    // without being shootable), so at the tier the landed SHOOTABLE-
+    // only early return widens with the same join. Below the tier the
+    // frozen vanilla shape stands.
+    if crate::doom::compat::queries::mbf21_radius_flags()
+    {
+        if thing.flags & (MF_SHOOTABLE | crate::doom::info::MF_BOUNCES) == 0 { return 1; }
+    }
+    else if thing.flags & MF_SHOOTABLE == 0 { return 1; }
+    // The immunity ladder generalizes with the tier too: the
+    // splash-group immunity (`P_SplashImmune`, `p_map.c:2833`) and the
+    // flags2 arm (`:2849-2862`) replace the hardcoded
+    // Cyberdemon/Mastermind type check (the seeded NORADIUSDMG rows
+    // reproduce it). The bouncer-spot arm keeps the T3d pit's
+    // null-source guard for the reference's unchecked
+    // `bomb.source->type` deref (`:2853`). Below the tier the vanilla
+    // type check stands byte-frozen (the recorded gate-drift posture).
     if crate::doom::compat::queries::mbf21_radius_flags()
     {
         let thing_pt = thing as *const _ as *mut crate::doom::p_telept::mobj_t;
@@ -319,6 +334,27 @@ mod tests
             assert_eq!((*cyborg).health, 1000, "the bouncer-cyborg rule spares the victim");
             (*spot).flags = 0;
 
+            // The entry-gate join (killough 8/20/98,
+            // `p_map.c:2826-2829`): a NON-shootable MF_BOUNCES thing
+            // takes the splash at the tier (fix round 1 -- the landed
+            // SHOOTABLE-only early return would have spared it).
+            let bouncer = mobj();
+            (*bouncer).flags = crate::doom::info::MF_BOUNCES;
+            (*bouncer).x = 240 * FRACUNIT;
+            (*bouncer).y = 192 * FRACUNIT;
+            (*bouncer).health = 1000;
+            (*bouncer).radius = 16 * FRACUNIT;
+            (*((*bouncer).info as *mut MobjInfo)).mass = 100;
+            (*bouncer).mobjtype = MT_TROOP;
+            place_subsector(bouncer, world._subsector_box.as_mut_ptr());
+            (*spot).flags = 0;
+            pit_radius_attack(bouncer as *mut crate::doom::c_ffi::mobj_t);
+            assert_eq!(
+                (*bouncer).health,
+                1000 - (60 - (48 - 16)),
+                "the non-shootable bouncer takes the splash at the tier"
+            );
+
             // The splash-group immunity: an authored shared group
             // spares the group-mate from a trooper-typed blast.
             (*spot).mobjtype = MT_TROOP;
@@ -375,6 +411,19 @@ mod tests
             (*cyborg).mobjtype = MT_CYBORG;
             pit_radius_attack(cyborg as *mut crate::doom::c_ffi::mobj_t);
             assert_eq!((*cyborg).health, 1000, "the vanilla type check holds");
+
+            // Freeze pin: below the tier the SHOOTABLE-only entry
+            // gate stands -- the same non-shootable bouncer is immune.
+            let bouncer = mobj();
+            (*bouncer).flags = crate::doom::info::MF_BOUNCES;
+            (*bouncer).x = 240 * FRACUNIT;
+            (*bouncer).y = 192 * FRACUNIT;
+            (*bouncer).health = 1000;
+            (*bouncer).radius = 16 * FRACUNIT;
+            (*bouncer).mobjtype = MT_TROOP;
+            place_subsector(bouncer, world._subsector_box.as_mut_ptr());
+            pit_radius_attack(bouncer as *mut crate::doom::c_ffi::mobj_t);
+            assert_eq!((*bouncer).health, 1000, "below the tier the bouncer is immune");
 
             bombspot = std::ptr::null_mut();
             bombsource = std::ptr::null_mut();

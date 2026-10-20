@@ -2081,6 +2081,26 @@ mod mbf21_t5_tests
             let spechit_after = numspechit;
             assert_eq!(spechit_after, 0, "the guarded spechit store reset");
             let _ = rnd_before; // the blood spawn's own draws are not pinned
+
+            // The ordering pin (fix round 1): the projectile-immunity
+            // arm runs BEFORE the ripper pass-through in dsda too
+            // (`p_map.c:1046` before `:1081`), so a SAME-SPECIES
+            // victim explodes without damage even for a ripper -- the
+            // rip arm is never reached.
+            let same = mobj();
+            (*same).mobjtype = MT_TROOP;
+            (*same).flags = MF_SHOOTABLE;
+            (*same).health = 1000;
+            place_subsector(same, world._subsector_box.as_mut_ptr());
+            arm_missile_sweep(missile, shooter, same);
+
+            let rnd_before = rndindex;
+            let verdict = pit_check_thing(same as *mut mobj_t);
+
+            assert_eq!(verdict, 0, "the same-species ripper still explodes");
+            assert_eq!((*same).health, 1000, "but deals no damage");
+            let rnd_after = rndindex;
+            assert_eq!(rnd_after, rnd_before, "no roll was drawn (the immunity arm returned)");
         }
 
         // Freeze pin: the same word below the tier -- the vanilla

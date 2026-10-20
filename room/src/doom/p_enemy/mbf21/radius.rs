@@ -71,11 +71,11 @@ static mut BOMB_DAMAGE: c_int = 0;
 /// decoupled from the damage for the first time in mbf21.
 static mut BOMB_DISTANCE: c_int = 0;
 
-/// `P_SplashImmune` (dsda `p_map.c:2798-2803`): same non-default
-/// splash group between the victim and the bomb spot -- shared with
-/// the vanilla-pit mbf21 arm through the groups helper module (the
-/// single implementation the whole tree reads; C3-T5 moved it from
-/// this file's private copy without touching its shape).
+/// `P_SplashImmune` (dsda `p_map.c:2798-2803`) moved to
+/// `super::groups::splash_immune` in C3-T5 -- the single
+/// implementation the whole tree reads (this file's pit and the
+/// vanilla pit's mbf21 arm share it), shape untouched.
+///
 /// `P_SplashDamage` (dsda `p_map.c:2805-2817`, the "[XA] independent
 /// damage/distance calculation", Eternity's formula): the vanilla
 /// linear falloff exactly when damage equals distance (every
@@ -372,18 +372,25 @@ mod tests
             (*victim).mobjtype = 0;
 
             // A bouncer victim passes the pit's shootable test without
-            // MF_SHOOTABLE (killough 8/20/98, p_map.c:2826-2829) -- but
-            // the landed `P_DamageMobj` still refuses it: its first-line
-            // gate is the vanilla `MF_SHOOTABLE`-only shape, while dsda
-            // widened it to `MF_SHOOTABLE | MF_BOUNCES` (killough
-            // 8/31/98, p_inter.c:1229-1230). That widening is a
-            // p_inter-surface change outside this pointer's scope, so
-            // the pin stays truthful to the current tree: the pit
-            // selects, the damage entry refuses.
+            // MF_SHOOTABLE (killough 8/20/98, p_map.c:2826-2829), and
+            // the damage entry accepts it at the tier (killough
+            // 8/31/98, p_inter.c:1229-1230 -- the T3d-parked entry
+            // divergence, resolved tier-gated at C3-T5 fix round 1):
+            // the pit selects AND the splash lands.
             (*victim).flags = MF_BOUNCES;
             (*victim).health = 1000;
+            // Re-link the victim: the World rig's link_thing OVERWRITES
+            // the cell head, and the splash-group phase's outsider link
+            // orphaned the victim from the sweep (the pre-fix pin
+            // passed vacuously for exactly this reason).
+            world.link_thing(1, 1, victim);
+            (*victim).health = 1000;
             action_radius_damage(spot);
-            assert_eq!((*victim).health, 1000, "the pit selects; the landed P_DamageMobj refuses");
+            assert_eq!(
+                (*victim).health,
+                1000 - (60 * (80 - 32) / 80 + 1),
+                "the pit selects and the bouncer takes the splash"
+            );
             (*victim).flags = MF_SHOOTABLE;
 
             // Zero radius reaches nothing (the cutoff `dist >= 0`).

@@ -729,6 +729,17 @@ pub fn mbf21_ripper_projectiles() -> bool { is_mbf21() }
 /// byte-frozen.
 pub fn mbf21_fast_parms_columns() -> bool { is_mbf21() }
 
+/// Whether `P_DamageMobj`'s entry gate accepts non-shootable
+/// `MF_BOUNCES` things (killough 8/31/98, dsda
+/// `p_inter.c:1229-1230`: `!(target->flags & (MF_SHOOTABLE |
+/// MF_BOUNCES))` refuses only non-shootable non-bouncers). The T3d
+/// pits' entry join (`p_map.c:2826-2829`) selects bouncer victims;
+/// without this widening the damage entry refused what the pit
+/// selected (the divergence ledgered at T3d and routed to T7c,
+/// resolved tier-gated by the C3-T5 fix round 1 review directive).
+/// Below the tier the vanilla SHOOTABLE-only entry is byte-frozen.
+pub fn mbf21_bouncer_damage() -> bool { is_mbf21() }
+
 #[cfg(test)]
 mod tests
 {
