@@ -939,8 +939,10 @@ mod tests
         assert_eq!(run_verify(&bad_offset, 2), (false, true), "an OOB list offset is rejected");
 
         // Out-of-range linedef index in a structurally sane list. (The
-        // delimiter-headed list flips skip_blstart before the index scan
-        // rejects -- the flag is only consumed after a full verify.)
+        // 0 head read leaves the flag at the validator's entry `true`
+        // when the index scan rejects -- the same entry-true shape as
+        // the overflow reject above; the flag is only consumed after a
+        // full verify.)
         let bad_index: [c_short; 8] = [0, 0, 1, 1, 5, 0, 7, -1];
         assert_eq!(
             run_verify(&bad_index, 2),

@@ -900,11 +900,16 @@ pub fn mbf21_divline_side_y_test() -> bool { is_mbf21() }
 /// -- only the PRODUCTS widen to 64 bits; the coordinate differences
 /// subtract in 32-bit first, and the final `/` is C's truncating i64
 /// division with no `FixedDiv` saturation). The reference gate is
-/// `compatibility_level >= prboom_4` (Boom and MBF included); this tree
-/// freezes the landed 8-bit pre-shift shape at every landed tier and arms
-/// the i64 form at mbf21 only -- the recorded gate-drift posture (the
-/// checkreload precedent, T7c-1). Below the tier the pre-shift form is
-/// byte-frozen.
+/// `compatibility_level < prboom_4_compatibility -> P_InterceptVector2`,
+/// and that predicate is TRUE at Boom and MBF on the doomtype.h enum
+/// ordering (:113-139: boom_202 and mbf both sort below prboom_4) --
+/// dsda runs the 8-bit pre-shift form at both landed tiers, so the i64
+/// form's observable on this tree's tier set is EXACTLY mbf21-only. No
+/// gate drift, and none recordable: arming the i64 form at Boom/Mbf
+/// would itself desync. Retraction (fix round 1): this doc previously
+/// recorded a "gate-drift posture (the checkreload precedent)" -- the
+/// real checkreload precedent is the RETRACTION of that claim form
+/// (5a1fbf9): the mbf21-only arm IS the reference-exact observable.
 pub fn mbf21_intercept_i64() -> bool { is_mbf21() }
 
 /// Whether the WALK generalized ladder dispatches the `GenCrusher` class

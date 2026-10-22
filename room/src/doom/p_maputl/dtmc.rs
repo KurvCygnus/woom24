@@ -241,11 +241,18 @@ pub fn intercept_vector(v2: &divline_t, v1: &divline_t) -> fixed_t
         // mbf21 (T8a audit row 7; developer_spec.md:599-601; dsda
         // p_maputl.c:178-190). Only the PRODUCTS widen; the coordinate
         // differences subtract in 32-bit first, exactly as the C reads.
-        // ! The i64 product subtractions are `wrapping_*`: map-authored
-        // ! divline components reach the full i32 span, so p1 - p2 can
-        // ! exceed the i64 range by one step; gcc-release wraps, so the
-        // ! wrapping is explicit and debug-safe (WAD input must not
-        // ! panic).
+        // ! The 32-bit coordinate differences wrap by construction (C's
+        // ! `fixed_t` subtraction, gcc-release-bit-identical; WAD input
+        // ! must not panic). The i64 PRODUCT subtraction is wrapping too,
+        // ! but purely defensively: max |i32 product| is
+        // ! 2^31 * (2^31 - 1) = 2^62 - 2^31 (the +2^62 corner needs an
+        // ! unrepresentable +2^31 factor), so the difference of two
+        // ! products is bounded by 2^63 - 2^32 - 2^31 + 1 -- inside i64
+        // ! with room to spare -- and the division can never hit the
+        // ! i64::MIN / -1 overflow panic from WAD input. Keep both forms
+        // ! explicit: nobody should "narrow" the differences back to 32
+        // ! bits (that would be the vanilla bug) or unwrap the
+        // ! defensive wrapping.
         let mut den = ((v1.dy as i64) * (v2.dx as i64))
             .wrapping_sub((v1.dx as i64) * (v2.dy as i64));
         den >>= 16;

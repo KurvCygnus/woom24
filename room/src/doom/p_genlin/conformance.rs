@@ -419,12 +419,21 @@ fn walk_crusher_fires_only_at_mbf21()
             GenKind::Crusher(CrusherSpec { monster: false, silent, speed: Speed::Slow })
         );
 
-        // FROZEN HALF: the identical inputs at Vanilla and Boom. No
+        // FROZEN HALF: the identical inputs at Vanilla, Boom and Mbf. No
         // thinker starts; the raw special survives (the classic dispatch
         // matched nothing).
-        for tier in [Complevel::Vanilla, Complevel::Boom]
+        for tier in [Complevel::Vanilla, Complevel::Boom, Complevel::Mbf]
         {
-            if tier == Complevel::Vanilla { to_vanilla(); } else { latch_boom(); }
+            match tier
+            {
+                Complevel::Vanilla => to_vanilla(),
+                Complevel::Boom => latch_boom(),
+                _ =>
+                {
+                    set_live_complevel(Complevel::Mbf);
+                    latch_boom_demo_state(false, Default::default());
+                }
+            }
             let mut fx = GenFixture::new(7);
             let special = w1_crusher(false);
             let _line = fx.trigger_line(special, 7);
@@ -461,12 +470,15 @@ fn walk_crusher_fires_only_at_mbf21()
         drop(fx);
 
         // MONSTER GATE (dsda :1714-1716): the StairMonster bit clear
-        // refuses monsters -- consumed (the reference returned), no
-        // mover.
+        // refuses monsters -- the reference returned before any
+        // dispatch, so nothing is consumed: no mover, the special stays
+        // armed.
         let mut fx = GenFixture::new(7);
-        let _line = fx.trigger_line(w1_crusher(false), 7);
+        let special = w1_crusher(false);
+        let _line = fx.trigger_line(special, 7);
         cross_special_line(0, 0, monster_thing());
         assert!(fx.busy(0).is_null(), "mbf21: the monster-less crusher refuses monsters");
+        assert_eq!(fx.raw_special(), special, "mbf21: the refused special stays armed");
         drop(fx);
 
         let mut fx = GenFixture::new(7);
