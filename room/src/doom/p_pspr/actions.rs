@@ -142,7 +142,7 @@ pub unsafe extern "C" fn A_ReFire(player: *mut PlayerT, _psp: *mut PspdefT)
 /// path, which this tree does not carry (the T8a audit row 14); it lands
 /// with the injection so the future record-side consumer finds the
 /// reference state in place.
-#[allow(non_upper_case_globals)]
+#[allow(non_upper_case_globals)] // ! Reason: dsda's exact global name (p_pspr.c:665), kept for the audit-sanctioned future record-side consumer
 pub static mut boom_weapon_state_injection: bool = false;
 
 /// Weapon action: check ammo and switch weapons if insufficient.

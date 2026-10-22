@@ -862,9 +862,14 @@ pub fn mbf21_vertical_door_identity() -> bool { is_mbf21() }
 /// developer_spec.md:593-595, dsda `p_pspr.c:666-677`: `if (!P_CheckAmmo(player)
 /// && compatibility_level >= prboom_4_compatibility) { boom_weapon_state_injection
 /// = true; P_SetPsprite(player, ps_weapon, weaponinfo[..].downstate); }`).
-/// The reference gate is `>= prboom_4` (Boom and MBF included); this tree
-/// freezes the landed Boom/Mbf no-injection shape and arms the fix at mbf21
-/// only -- the recorded gate-drift posture. The
+/// The reference gate is exactly mbf21 on this tree's tier set: dsda's
+/// complevel enum orders `boom_202` / `mbf` BELOW `prboom_4`
+/// (`doomtype.h:123-135`), so `>= prboom_4` is false at Boom and MBF --
+/// both anchors there are the bare pre-fix `P_CheckAmmo(player);`
+/// (`reference/boom/src/p_pspr.c:375-378`,
+/// `reference/mbf/src/p_pspr.c:390-393`) -- and true only at prboom_4+,
+/// whose sole member in our tier set is Mbf21. The mbf21-only gate is
+/// the reference-exact observable, not a drift posture. The
 /// `boom_weapon_state_injection` latch lands with the arm for the future
 /// record-side consumer (the `G_BuildTiccmd` autoswitch path, audit row 14).
 pub fn mbf21_checkreload_downstate() -> bool { is_mbf21() }
