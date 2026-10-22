@@ -76,6 +76,41 @@ fn sentient(mo: &mobj_t) -> bool
     mo.health > 0 && unsafe { (*(mo.info as *mut MobjInfo)).seestate != 0 }
 }
 
+/// `P_MobjInCompatibleSector`'s mbf21 body (F3-C C3-T6; dsda
+/// `p_spec.c:3006-3030`): the KILL_MONSTERS_MASK (0x2000) kill arm.
+/// Returns whether the thing was removed by the damage -- the caller's
+/// short-circuit. Called only at the mbf21 tier (the query gates the
+/// hook, exactly like dsda's `mbf21` guard at `:3008`).
+///
+/// # Safety
+///
+/// `mobj` must be a valid, non-null pointer to an `mobj_t` linked into a
+/// loaded subsector/sector.
+unsafe fn mobj_in_kill_monsters_sector(mobj: *mut mobj_t) -> bool
+{
+    use crate::doom::p_inter::P_DamageMobj;
+    use crate::doom::p_spec::consts::KILL_MONSTERS_MASK;
+
+    let sector = (*(*mobj).subsector).sector as *mut crate::doom::c_ffi::sector_t;
+
+    // "grounded, non-float, shootable, non-player" (dsda
+    // `p_spec.c:3012-3018`); the mask decode is WAD-authored data.
+    if (*sector).special as c_int & KILL_MONSTERS_MASK != 0
+        && (*mobj).z == (*mobj).floorz
+        && (*mobj).player.is_null()
+        && (*mobj).flags & MF_SHOOTABLE != 0
+        && (*mobj).flags & MF_FLOAT == 0
+    {
+        P_DamageMobj(mobj, std::ptr::null_mut(), std::ptr::null_mut(), 10000);
+
+        // "must have been removed" (`:3022`): the death swapped the
+        // thinker function away from `P_MobjThinker` -- our sentinel.
+        return is_sentinel((*mobj).thinker.function);
+    }
+
+    false
+}
+
 /// Per-tic thinker for every active map object.
 ///
 /// Runs XY and Z movement, advances the state machine, and initiates
@@ -162,6 +197,21 @@ pub unsafe extern "C" fn mobj_thinker(mobj: *mut mobj_t)
             );
             crate::doom::p_enemy::friends::mbf_set_gear(mobj_ptr, 0);
         }
+    }
+
+    //* mbf21 thing-sector tick (F3-C C3-T6; dsda `p_mobj.c:1426` -- the
+    //* `map_format.mobj_in_special_sector` hook sits between the at-rest
+    //* torque arm and the state cycle; the doom-format handler is
+    //* `P_MobjInCompatibleSector`, `p_spec.c:3006-3030`). A thing standing
+    //* on the floor of a sector carrying KILL_MONSTERS_MASK (0x2000) --
+    //* grounded (`z == floorz`), non-player, shootable, non-float -- takes
+    //* 10000 damage; when that removes it, the thinker returns before the
+    //* state cycle (the reference's `return true` short-circuit). Below the
+    //* tier the hook is skipped byte-identically (dsda gates the same way).
+    if crate::doom::compat::queries::mbf21_sector_specials()
+        && mobj_in_kill_monsters_sector(mobj as *mut mobj_t)
+    {
+        return;
     }
 
     if mobj.tics != -1
@@ -456,5 +506,118 @@ mod tests
             let _: c_int = iquehead;
             let _: c_int = iquetail;
         }
+    }
+
+    /// The mbf21 KILL_MONSTERS sector tick (F3-C C3-T6; dsda
+    /// `p_spec.c:3006-3030`, hooked at `p_mobj.c:1426` between the at-rest
+    /// torque arm and the state cycle): a thing standing on the floor of a
+    /// sector carrying 0x2000 -- grounded (`z == floorz`), non-player,
+    /// shootable, non-float -- takes the 10000 kill tick; floaters,
+    /// players, airborne things and 0x1000-only sectors are untouched, and
+    /// the hook short-circuits the thinker only when the damage REMOVED
+    /// the thing (the sentinel probe). The victim carries 20000 health so
+    /// the tick lands without the kill path (the removal's sound stop
+    /// needs the audio channel table no test boots). Below the tier the
+    /// whole hook is query-gated off (the freeze pin): the vanilla thinker
+    /// has no sector hook at all.
+    #[test]
+    fn kill_monsters_sector_tick_follows_the_tier()
+    {
+        use crate::doom::c_ffi::{sector_t, subsector_t};
+
+        use crate::doom::compat::complevel::{set_live_complevel, Complevel};
+        use crate::doom::compat::demo::clear_boom_demo_state;
+
+        use crate::doom::d_player::PlayerT;
+
+        use crate::doom::info::{MF_FLOAT, MF_SHOOTABLE, MobjInfo};
+
+        use crate::doom::p_telept::mobj_t;
+
+        use super::mobj_in_kill_monsters_sector;
+
+        use super::mobj_thinker;
+
+        let _g = crate::doom::violations::ENGINE_STATICS_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+
+        set_live_complevel(Complevel::Mbf21);
+        clear_boom_demo_state();
+
+        unsafe
+        {
+            let mut sec: sector_t = std::mem::zeroed();
+            let mut sub: subsector_t = std::mem::zeroed();
+            sub.sector = &mut sec as *mut sector_t as *mut _;
+            let mut minfo: MobjInfo = std::mem::zeroed();
+            let mut mo_box: Box<mobj_t> = Box::new(std::mem::zeroed());
+            let mo: *mut mobj_t = &mut *mo_box;
+            (*mo).health = 20000;
+            (*mo).flags = MF_SHOOTABLE;
+            (*mo).z = 0;
+            (*mo).floorz = 0;
+            (*mo).subsector = &mut sub as *mut subsector_t as *mut _;
+            (*mo).info = &mut minfo as *mut MobjInfo as *mut _;
+            (*mo).thinker.function.acp1 = Some(core::mem::transmute::<
+                unsafe extern "C" fn(*mut mobj_t),
+                unsafe extern "C" fn(*mut std::ffi::c_void),
+            >(mobj_thinker));
+
+            let mut run = |health: c_int, flags: c_int, z: c_int, special: c_int,
+                       player: *mut PlayerT| -> (c_int, bool)
+            {
+                (*mo).health = health;
+                (*mo).flags = flags;
+                (*mo).z = z;
+                (*mo).floorz = 0;
+                sec.special = special as i16;
+                (*mo).player = player as *mut _;
+                let removed = mobj_in_kill_monsters_sector(mo);
+                ((*mo).health, removed)
+            };
+
+            let nobody: *mut PlayerT = std::ptr::null_mut();
+
+            // The qualifying monster: grounded, shootable, non-float.
+            let (health, removed) = run(20000, MF_SHOOTABLE, 0, 0x2000, nobody);
+            assert_eq!(health, 10000, "the kill tick landed once");
+            assert!(!removed, "a surviving thing does not short-circuit the thinker");
+
+            // The exclusions: float, airborne, player-carrying, and a
+            // DEATH_MASK-only sector (the kill bit decides, not the tier).
+            let (health, _) = run(20000, MF_SHOOTABLE | MF_FLOAT, 0, 0x2000, nobody);
+            assert_eq!(health, 20000, "a floater is exempt");
+            let (health, _) = run(20000, MF_SHOOTABLE, 16 * 65536, 0x2000, nobody);
+            assert_eq!(health, 20000, "an airborne thing is exempt");
+            let mut pbox = std::mem::zeroed::<PlayerT>();
+            let (health, _) = run(20000, MF_SHOOTABLE, 0, 0x2000, &mut pbox);
+            assert_eq!(health, 20000, "a player thing is exempt");
+            let (health, _) = run(20000, MF_SHOOTABLE, 0, 0x1000, nobody);
+            assert_eq!(health, 20000, "DEATH_MASK alone does not kill things");
+
+            // The removal short-circuit shape: the reference returns true
+            // exactly when the damage swapped the thinker function away --
+            // pinned by planting the sentinel behind the tick.
+            sec.special = 0x2000;
+            debug_assert!(std::ptr::eq((*mo).subsector as *mut subsector_t, &sub));
+            debug_assert!(std::ptr::eq(
+                (*(*mo).subsector).sector as *mut sector_t,
+                &sec
+            ));
+            (*mo).health = 20000;
+            (*mo).flags = MF_SHOOTABLE;
+            (*mo).z = 0;
+            (*mo).player = std::ptr::null_mut();
+            crate::doom::p_tick::P_RemoveThinker(&mut (*mo).thinker);
+            let removed = mobj_in_kill_monsters_sector(mo);
+            assert!(removed, "a removed thing short-circuits the thinker");
+        }
+
+        // Freeze pin: below the tier the query gate is off -- the vanilla
+        // thinker carries no sector hook at all (nothing to drive).
+        set_live_complevel(Complevel::Vanilla);
+        clear_boom_demo_state();
+        assert!(!crate::doom::compat::queries::mbf21_sector_specials());
     }
 }

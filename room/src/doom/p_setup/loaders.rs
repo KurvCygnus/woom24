@@ -377,6 +377,25 @@ pub extern "C" fn load_linedefs(lump: c_int)
         for _ in 0..numlines
         {
             (*ld).flags = le_i16((*mld).flags);
+            //* mbf21 reserved-line filter (F3-C C3-T6; dsda
+            //* `p_setup.c:1907-1916` `P_TranslateCompatibleLineFlags`, called
+            //* per line from `P_LoadLineDefs` at `:2098`): `filter = (*flags
+            //* & ML_RESERVED && comp[comp_reservedlineflag]) ? ML_VANILLA :
+            //* ML_MBF21; *flags &= filter`. The mbf21 arm is exact here: a
+            //* line carrying the 0x0800 reserved bit under a set
+            //* comp_reservedlineflag byte (the tier default, the OPTIONS row)
+            //* masks its flags to the vanilla set 0x01ff -- E2M7-era maps
+            //* carry ~1000 lines with 0xFE00 garbage in the flag word (dsda
+            //* `doomdata.h:166-174`) and must not trip the extended-flag
+            //* consumers. The reference's non-mbf21 arm (`flags &= 0x03ff`
+            //* unconditionally) strips bits no consumer below mbf21 reads,
+            //* so the frozen verbatim loader is observably identical there;
+            //* the query itself is mbf21-gated (comp byte 31, default 1).
+            if crate::doom::compat::queries::reserved_line_flag()
+                && ((*ld).flags as c_int) & (LinedefFlag::RESERVED as c_int) != 0
+            {
+                (*ld).flags &= LinedefFlag::VANILLA as i16;
+            }
             (*ld).special = le_i16((*mld).special);
             (*ld).tag = le_i16((*mld).tag);
             let v1 = vertexes.offset(le_i16((*mld).v1) as isize);
@@ -612,5 +631,134 @@ mod tests
     {
         let things: [i16; 5] = [1, 3001, 3003, 3004, 88]; // Boss Brain last
         assert_eq!(count_spawnable_things(&things, false), 4);
+    }
+
+    /// The mbf21 reserved-line filter (F3-C C3-T6; dsda
+    /// `p_setup.c:1907-1916`, applied per line from `P_LoadLineDefs` at
+    /// `:2098`): a line carrying the 0x0800 reserved bit under a set
+    /// comp_reservedlineflag byte has its flags masked to the vanilla set
+    /// (`flags &= ML_VANILLA`) -- the E2M7 garbage-flag maps. Drives the
+    /// real `load_linedefs` over a synthetic LINEDEFS lump (two lines:
+    /// 0x0801 and 0x2801). At mbf21 with the comp byte 1 both masked to
+    /// 0x0001; with the byte 0 and below the tier the flags stay verbatim
+    /// (the frozen loader; the reference's non-mbf21 `flags &= 0x03ff`
+    /// strips bits no consumer below mbf21 reads -- the query doc).
+    #[test]
+    fn reserved_line_flag_filters_extended_flags_at_setup()
+    {
+        use std::ffi::c_int;
+
+        use crate::doom::compat::complevel::{set_live_complevel, Complevel};
+        use crate::doom::compat::demo::clear_boom_demo_state;
+        use crate::doom::compat::demo::{latch_mbf_demo_state, MbfDemoState};
+        use crate::doom::c_ffi::LinedefFlag;
+        use crate::doom::p_setup::{lines, numlines, vertexes};
+        use crate::doom::violations::ENGINE_STATICS_TEST_LOCK;
+        use crate::doom::w_wad::test_support::{make_lump, mapped_wad, WAD_LOCK, WadTestScope};
+
+        use super::load_linedefs;
+        use crate::doom::w_wad::lumpinfo_t;
+        use crate::doom::z_zone::Z_Init;
+
+        let _wad = WAD_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _g = ENGINE_STATICS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+
+        unsafe
+        {
+            // Two 14-byte little-endian maplinedef_t rows: v1, v2, flags,
+            // special, tag, sidenum[2]. Both one-sided (sidenum -1) so the
+            // sector resolve stays a null; vertices 0/1 shared.
+            let mut lump_data: Vec<u8> = Vec::new();
+            let push_line = |data: &mut Vec<u8>, flags: i16|
+            {
+                data.extend_from_slice(&0u16.to_le_bytes());
+                data.extend_from_slice(&1u16.to_le_bytes());
+                data.extend_from_slice(&(flags as u16).to_le_bytes());
+                data.extend_from_slice(&0u16.to_le_bytes()); // special
+                data.extend_from_slice(&0u16.to_le_bytes()); // tag
+                data.extend_from_slice(&(-1i16).to_le_bytes());
+                data.extend_from_slice(&(-1i16).to_le_bytes());
+            };
+            push_line(&mut lump_data, 0x0801); // RESERVED | BLOCKING
+            push_line(&mut lump_data, 0x2801); // RESERVED | BLOCKLANDMONSTERS | BLOCKING
+
+            // A two-vertex store for the v1/v2 resolves.
+            let mut vertex_box: Box<[crate::doom::c_ffi::vertex_t; 2]> =
+                Box::new(std::mem::zeroed::<[crate::doom::c_ffi::vertex_t; 2]>());
+            vertex_box[1].x = 64 * 65536;
+            let vertexes_before = std::ptr::addr_of!(vertexes).read();
+            vertexes = vertex_box.as_mut_ptr();
+
+            // The synthetic lump: a mapped wad whose mapped pointer IS the
+            // data (position 0), so W_CacheLumpNum reads straight from it.
+            let wad = mapped_wad();
+            let wad: *mut crate::doom::w_file::wad_file_t =
+                Box::into_raw(Box::new(wad));
+            (*wad).mapped = lump_data.as_mut_ptr();
+            (*wad).length = lump_data.len() as u32;
+            let mut lumps: [lumpinfo_t; 1] = [make_lump(b"LINEDEFS", wad)];
+            lumps[0].position = 0;
+            lumps[0].size = lump_data.len() as c_int;
+            let _scope = WadTestScope::install(lumps.as_mut_ptr(), 1);
+
+            Z_Init();
+            crate::doom::p_tick::P_InitThinkers();
+
+            let lines_before = std::ptr::addr_of!(lines).read();
+            let numlines_before = numlines;
+
+            let run = || -> (i16, i16)
+            {
+                load_linedefs(0);
+                let f0 = (*lines.offset(0)).flags;
+                let f1 = (*lines.offset(1)).flags;
+                (f0, f1)
+            };
+
+            // mbf21, the DEFAULT comp row (reservedlineflag = 1): both
+            // masked to the vanilla flag set.
+            set_live_complevel(Complevel::Mbf21);
+            let mut state = MbfDemoState::default();
+            state.comp[31] = 1;
+            latch_mbf_demo_state(state);
+            let (f0, f1) = run();
+            assert_eq!(
+                f0,
+                ((LinedefFlag::BLOCKING as i16 | LinedefFlag::RESERVED as i16)
+                    & LinedefFlag::VANILLA as i16),
+                "the 0x0801 line masked to the vanilla set"
+            );
+            assert_eq!(f0, 0x0001);
+            assert_eq!(f1, 0x0001, "the 0x2801 line masked likewise");
+
+            // The comp byte OFF: the flags stay verbatim (0x0800 means
+            // nothing -- the developer-spec "When off" row).
+            let mut off = MbfDemoState::default();
+            off.comp[31] = 0;
+            latch_mbf_demo_state(off);
+            let (f0, f1) = run();
+            assert_eq!(f0, 0x0801, "comp_reservedlineflag = 0 keeps the flags");
+            assert_eq!(f1, 0x2801);
+
+            // Freeze pins: below the tier the loader is byte-frozen (the
+            // verbatim read -- the reference's unconditional 0x03ff mask
+            // strips bits nothing consumes there).
+            set_live_complevel(Complevel::Vanilla);
+            clear_boom_demo_state();
+            let (f0, f1) = run();
+            assert_eq!(f0, 0x0801, "vanilla: the loader is verbatim");
+            assert_eq!(f1, 0x2801);
+            set_live_complevel(Complevel::Mbf);
+            clear_boom_demo_state();
+            let (f0, _) = run();
+            assert_eq!(f0, 0x0801, "mbf: the loader is verbatim");
+
+            lines = lines_before;
+            numlines = numlines_before;
+            std::ptr::addr_of_mut!(vertexes).write(vertexes_before);
+        }
+
+        set_live_complevel(Complevel::Vanilla);
+        clear_boom_demo_state();
     }
 }

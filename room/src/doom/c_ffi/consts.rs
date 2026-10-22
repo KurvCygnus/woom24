@@ -112,6 +112,14 @@ impl LinedefFlag {
     pub const MAPPED: u16 = 256; // Already revealed on automap
     #[doc(alias = "ML_PASSUSE")]
     pub const PASSUSE: u16 = 512; // Boom (jff 3/21/98): usable through, use traversal continues
+    #[doc(alias = "ML_RESERVED")]
+    pub const RESERVED: u16 = 0x0800; // mbf21 comp_reservedlineflag filter bit (dsda doomdata.h:174)
+    #[doc(alias = "ML_BLOCKLANDMONSTERS")]
+    pub const BLOCKLANDMONSTERS: u16 = 0x1000; // mbf21: blocks non-float monsters (dsda doomdata.h:177)
+    #[doc(alias = "ML_BLOCKPLAYERS")]
+    pub const BLOCKPLAYERS: u16 = 0x2000; // mbf21: blocks players (dsda doomdata.h:178)
+    #[doc(alias = "ML_VANILLA")]
+    pub const VANILLA: u16 = 0x01ff; // the vanilla flag set -- the comp_reservedlineflag filter mask (dsda doomdata.h:180)
 }
 
 const _: () = assert!(

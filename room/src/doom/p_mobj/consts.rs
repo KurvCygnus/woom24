@@ -67,6 +67,17 @@ pub const MIF_FALLING: c_int = 1;
 /// ship); the write is carried for reference fidelity and the `MF_TOUCHY`
 /// impact consumer stays the DEH window (compat/mod.rs).
 pub const MIF_ARMED: c_int = 2;
+/// Engine-internal mobj flag: the object is affected by a scroller /
+/// pusher / puller (`dsda p_mobj.h:245`, `MIF_SCROLLING = 1<<2`). The
+/// only consumer is comp_ledgeblock's disable arm (dsda `p_map.c:1608`):
+/// scrolling movement suppresses the ledge clip for the NEXT xy move --
+/// dsda sets the bit in the carry-scroller/pusher/puller update loops and
+/// clears it in the thinker right after every XY move (`dsda
+/// p_mobj.c:1309`). On this tree no setter exists yet (the tagged side
+/// scrollers move textures, not things; the Boom carry/pusher family is
+/// unported), so the bit is never set at runtime -- the disable arm is
+/// inert by construction, carried for reference fidelity.
+pub const MIF_SCROLLING: c_int = 4;
 
 /// Ledge-torque overdrive gear (`mbf p_mobj.h:366`): torque momentum is
 /// scaled by `2^(OVERDRIVE - gear)` while the gear is below it, decaying

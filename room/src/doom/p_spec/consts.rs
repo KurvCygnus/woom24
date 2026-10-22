@@ -93,8 +93,25 @@ pub(super) const build8: c_int = 0;
 pub(super) const turbo16: c_int = 1;
 
 // powers — index into `player_t::powers[]`.
+/// Index of the Invulnerability power in the powers array (dsda
+/// `p_spec.c:2793` reads it for the DEATH_MASK case-0 arm; the same
+/// doom `powers[]` layout p_inter/consts pins).
+pub(super) const pw_invulnerability: usize = 0;
 /// Index of the Radiation Suit power in the powers array; grants immunity to slime damage.
 pub(super) const pw_ironfeet: usize = 3;
+
+// mbf21 generalized sector types (dsda `p_spec.h:79-94`): the Boom
+// generalized-decode masks plus the two mbf21 bits (F3-C C3-T6).
+/// `DAMAGE_MASK` (jff 3/14/98): bits 5-6 carry the generalized damage code.
+pub(super) const DAMAGE_MASK: c_int = 0x60;
+/// `DAMAGE_SHIFT`: the damage code's bit offset.
+pub(super) const DAMAGE_SHIFT: c_int = 5;
+/// `DEATH_MASK` -- mbf21 bit 12: alternate damage mode (`dsda
+/// p_spec.h:93`, `mbf21/docs/spec.md:5-21`).
+pub(crate) const DEATH_MASK: c_int = 0x1000;
+/// `KILL_MONSTERS_MASK` -- mbf21 bit 13: kill grounded monsters
+/// (`dsda p_spec.h:94`, `mbf21/docs/spec.md:22-24`).
+pub(crate) const KILL_MONSTERS_MASK: c_int = 0x2000;
 
 #[cfg(test)]
 mod tests

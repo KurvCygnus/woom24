@@ -740,6 +740,101 @@ pub fn mbf21_fast_parms_columns() -> bool { is_mbf21() }
 /// Below the tier the vanilla SHOOTABLE-only entry is byte-frozen.
 pub fn mbf21_bouncer_damage() -> bool { is_mbf21() }
 
+//* --- F3-C C3-T6: the map-feature queries + the four new gate-C wrappers --
+
+/// Whether the generalized sector types are live: bit 12 (0x1000)
+/// `DEATH_MASK` re-means the damage bits 5-6 and bit 13 (0x2000)
+/// `KILL_MONSTERS_MASK` kills grounded monsters (F3-C C3-T6;
+/// spec.md:5-21, dsda `p_spec.h:93-94` masks, `p_spec.c:2788-2814`
+/// the player damage arm, `:3006-3030` `P_MobjInCompatibleSector`).
+/// dsda's arms are gated on its `mbf21` global exactly like this.
+/// Below the tier the vanilla damage ladder (with its unknown-special
+/// `I_Error`) is byte-frozen.
+pub fn mbf21_sector_specials() -> bool { is_mbf21() }
+
+/// Whether the mbf21 linedef flags are live: bit 12 (0x1000)
+/// `ML_BLOCKLANDMONSTERS` blocks non-float monsters and bit 13
+/// (0x2000) `ML_BLOCKPLAYERS` blocks players (F3-C C3-T6;
+/// spec.md:23-26, dsda `doomdata.h:177-178`, `p_map.c:611` /
+/// `:632`). dsda's checks are gated on its `mbf21` global. Below the
+/// tier the vanilla line checks are byte-frozen.
+pub fn mbf21_line_flags() -> bool { is_mbf21() }
+
+/// Whether the tagged side scrollers (line specials 1024/1025/1026)
+/// spawn at map setup (F3-C C3-T6; spec.md:32-54, dsda
+/// `p_spec.c:3809-3827`). dsda's case arm sits inside
+/// `P_SpawnCompatibleScroller`, whose caller chain is doom-format
+/// ungated; this tree gates the whole arm at the tier because the
+/// vanilla/F3-B setup has no scroller surface at all (the specials are
+/// unreachable numbers below 21 -- the gate-drift posture is
+/// observably identical: a 1024-carrying WAD at a lower tier hits
+/// neither tree's spawn path).
+pub fn mbf21_tag_scrollers() -> bool { is_mbf21() }
+
+/// comp_ledgeblock (28): ledges block ground enemies --
+/// `ledgeblock = comp[comp_ledgeblock] && !(mbf21 && thing->intflags
+/// & MIF_SCROLLING)` in dsda's own latch shape (`p_map.c:1607-1608`;
+/// `developer_spec.md:493-509` table row, default 1 at mbf21). The
+/// comp byte is mbf21-scoped in dsda (`G_Compatibility`'s levels
+/// table gives the flag fix=boom/opt=mbf21, `g_game.c:2698-2699`: at
+/// every level below mbf21 the level default forces it 0), so the
+/// wrapper is tier-gated at mbf21 -- an MBF (203) demo byte at
+/// comp[28] cannot arm it, exactly like the reference. The consumer
+/// is `p_map/move.rs`'s `try_move_dropoff` ledge clip.
+pub fn ledge_blocking() -> bool { is_mbf21() && mbf_comp(28) }
+
+/// comp_friendlyspawn (29): `A_Spawn`'s new thing inherits the
+/// source's friend flag when the comp bit is SET (`mbf_features &&
+/// comp[comp_friendlyspawn]`, dsda `p_enemy.c:3103-3108`;
+/// `developer_spec.md:493-509` table row, default 1 at mbf21 =
+/// vanilla-ish inheritance; PR dsda-doom#34). THE MBF21 SPEC DOC AND
+/// THIS TREE'S F3C WORKING SPEC 2.1 INVERT THE POLARITY ("off ->
+/// inherits") -- the reference code is unambiguous: ON inherits, OFF
+/// keeps the spawnee's default friend flag. The wrapper is
+/// mbf21-gated like its siblings (dsda's levels table: fix=
+/// prboom_1/opt=mbf21, `g_game.c:2700-2701`). DEFERRED CONSUMER: the
+/// `A_Spawn` body does not exist on this tree -- the MBF-era BEX
+/// pointer lane was deferred wholesale at F2-M4 (annex 3.7) and the
+/// T8a audit's census keeps it outside the C3 work list, so there is
+/// no friend-inheritance site to gate yet; the deh name table has no
+/// "Spawn" mnemonic either, so no patch can even assign the pointer
+/// (the window is provably unreachable-in-effects). The gate lands
+/// WITH the A_Spawn body (T8b follow-up); documented window + soak
+/// note: an mbf21 demo whose patch assigns A_Spawn already desyncs at
+/// the deh layer regardless of this flag.
+pub fn friendly_spawn() -> bool { is_mbf21() && mbf_comp(29) }
+
+/// comp_voodooscroller (30): voodoo dolls on slow scrollers stop dead
+/// under the friction tail when the comp bit is SET (`comp[comp_
+/// voodooscroller] || !(mo->intflags & MIF_SCROLLING)` inside the
+/// doll arm, dsda `p_mobj.c:590`; `developer_spec.md:493-509` row,
+/// default 0 at mbf21 = the fix). DEFERRED CONSUMER (adjudication 6
+/// shape): dsda's site is the voodoo-doll half of the XY friction
+/// tail -- `player->mo != mo` -- and this tree has NO voodoo dolls
+/// (`players[].mo` is the only player mobj, the F2-M4/F3-B documented
+/// shape), so there is no divergence point to gate; inventing one is
+/// prohibited. The whole arm is provably unreachable here; when the
+/// voodoo-doll surface ever lands, the gate rides this query.
+/// Documented desync window + soak-curation note: an mbf21 demo with
+/// a voodoo doll resting on a slow scroller (comp byte 30 = 0) would
+/// replay the doll stopped here; no such mapset may enter the soak
+/// manifest until the doll surface exists.
+pub fn voodoo_scroller_bug() -> bool { is_mbf21() && mbf_comp(30) }
+
+/// comp_reservedlineflag (31): a line carrying the 0x0800 reserved
+/// bit clears the extended flags at line setup (`flags &= 0x01ff`,
+/// dsda `p_setup.c:1907-1916` `P_TranslateCompatibleLineFlags`:
+/// `filter = (*flags & ML_RESERVED && comp[comp_reservedlineflag]) ?
+/// ML_VANILLA : ML_MBF21`; `developer_spec.md:493-509` row, default 1
+/// at mbf21). The comp byte is mbf21-scoped like its siblings (fix=
+/// mbf21/opt=mbf21, `g_game.c:2704-2705`). The consumer is
+/// `p_setup/loaders.rs`'s line loader. Note the reference's
+/// non-mbf21 arm (`flags &= ML_BOOM` unconditionally, 0x0400+ always
+/// stripped) has no consumers for those bits below mbf21 on this
+/// tree, so keeping the lower-tier loader verbatim is observably
+/// identical through the engine; the mbf21 arm is exact.
+pub fn reserved_line_flag() -> bool { is_mbf21() && mbf_comp(31) }
+
 #[cfg(test)]
 mod tests
 {

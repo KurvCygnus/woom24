@@ -285,7 +285,17 @@ pub unsafe extern "C" fn pit_check_line(ld: *mut line_t) -> c_uint
     }
     if (*tmthing).flags & MF_MISSILE == 0
     {
-        if(ld.flags as c_int) & (LinedefFlag::BLOCKING as c_int) != 0
+        //* mbf21 ML_BLOCKPLAYERS (F3-C C3-T6; dsda `p_map.c:607-611`): the
+        //* 0x2000 flag joins the ML_BLOCKING disjunction for players --
+        //* `(mbf21 && tmthing->player && ld->flags & ML_BLOCKPLAYERS)` --
+        //* and the escape arm answers identically for both disjuncts
+        //* (`return tmunstuck && !untouched(ld)`). Below the tier the
+        //* disjunct is gated off (the vanilla/MBF blocking check stands
+        //* byte-frozen; 0x2000 is inert data there).
+        if (ld.flags as c_int) & (LinedefFlag::BLOCKING as c_int) != 0
+            || (crate::doom::compat::queries::mbf21_line_flags()
+                && !(*tmthing).player.is_null()
+                && (ld.flags as c_int) & (LinedefFlag::BLOCKPLAYERS as c_int) != 0)
         {
             // killough 8/1/98 (mbf p_map.c:355-357): the same escape
             // arm for explicitly blocking lines.
@@ -298,9 +308,21 @@ pub unsafe extern "C" fn pit_check_line(ld: *mut line_t) -> c_uint
         // MF_FRIEND is never set (only the Mbf friend spawn paths set
         // it), so the conjunction reduces to the vanilla `!player` --
         // provably byte-identical there; the goldens pin it.
+        //
+        //* mbf21 ML_BLOCKLANDMONSTERS (F3-C C3-T6; dsda `p_map.c:628-635`):
+        //* the 0x1000 flag joins the monster-blocker disjunction for
+        //* NON-FLOAT monsters -- `(mbf21 && ld->flags &
+        //* ML_BLOCKLANDMONSTERS && !(tmthing->flags & MF_FLOAT))` -- under
+        //* the same `!(MF_FRIEND || player)` wrapper (friends and players
+        //* pass). Below the tier the disjunct is gated off (the reference's
+        //* `ML_BLOCKFLOATERS` zdoom disjunct sits outside the compatible
+        //* flag mask and has no port -- see the query doc).
         if (*tmthing).player.is_null()
             && (*tmthing).flags & crate::doom::info::MF_FRIEND == 0
-            && (ld.flags as c_int) & (LinedefFlag::BLOCKMONSTERS as c_int) != 0
+            && ((ld.flags as c_int) & (LinedefFlag::BLOCKMONSTERS as c_int) != 0
+                || (crate::doom::compat::queries::mbf21_line_flags()
+                    && (ld.flags as c_int) & (LinedefFlag::BLOCKLANDMONSTERS as c_int) != 0
+                    && (*tmthing).flags & crate::doom::info::MF_FLOAT == 0))
         {
             return 0;
         }
@@ -722,11 +744,42 @@ pub(crate) unsafe fn try_move_dropoff(
         }
         if(*thing).flags & (MF_DROPOFF | MF_FLOAT) == 0
         {
-            if !crate::doom::compat::queries::controlled_dropoffs()
+            //* comp_ledgeblock (F3-C C3-T6; dsda `p_map.c:1607-1608`):
+            //* `dboolean ledgeblock = comp[comp_ledgeblock] && !(mbf21 &&
+            //* thing->intflags & MIF_SCROLLING)` -- ledges block ground
+            //* enemies at mbf21 (the comp byte defaults 1 there), and
+            //* scroll/pusher/puller movement suppresses the clip for the
+            //* NEXT xy move (dsda clears `MIF_SCROLLING` in the thinker
+            //* right after each XY move, `p_mobj.c:1309`). The side-car
+            //* intflags read is the MIF_FALLING precedent; on this tree no
+            //* setter exists yet (the carry/pusher family is unported), so
+            //* the disable arm is inert by construction -- carried for
+            //* reference fidelity.
+            let scrolling = crate::doom::p_enemy::friends::mbf_intflags(
+                thing as *mut crate::doom::p_telept::mobj_t,
+            ) & crate::doom::p_mobj::consts::MIF_SCROLLING
+                != 0;
+            let ledgeblock = crate::doom::compat::queries::ledge_blocking() && !scrolling;
+
+            if ledgeblock
+            {
+                // dsda's first branch with its leading disjunct true
+                // (`p_map.c:1622-1631`: `(ledgeblock || !dropoff ||
+                // <dead prboom arm>) && tmfloorz - tmdropoffz > 24` -- the
+                // third disjunct is dead on our tiers: `mbf_features`
+                // implies 203+, prboom_2 < mbf). The clip is dropoff-
+                // INDEPENDENT (a dog's dropoff=2 jump fails too), and the
+                // branch has no `else`: `felldown` stays false for a small
+                // step, exactly like the reference.
+                if tmfloorz - tmdropoffz > 24 * FRACUNIT { return 0; }
+            }
+            else if !crate::doom::compat::queries::controlled_dropoffs()
             {
                 // The vanilla/Boom clip and the MBF comp_dropoff arm are
                 // the same test (mbf p_map.c:735-738: comp_dropoff set =
-                // the old behavior).
+                // the old behavior). Kept byte-identical to the landed MBF
+                // shape (dsda's refactoring wraps a `!dropoff` disjunct
+                // around it -- the ledgered deviation below).
                 if tmfloorz - tmdropoffz > 24 * FRACUNIT { return 0; }
             }
             else
@@ -1252,6 +1305,132 @@ mod tests
             assert_eq!(drive(crate::doom::info::MF_FRIEND), 1, "mbf friend passes the blocker");
 
             set_live_complevel(Complevel::Vanilla);
+        }
+    }
+
+    /// The mbf21 linedef flags (F3-C C3-T6; dsda `p_map.c:607-635`):
+    /// `ML_BLOCKPLAYERS` (0x2000) joins the ML_BLOCKING disjunction for
+    /// player things and `ML_BLOCKLANDMONSTERS` (0x1000) joins the
+    /// monster-blocker disjunction for NON-FLOAT monsters (players and
+    /// `MF_FRIEND` carriers pass both). Drives `pit_check_line` with a
+    /// two-sided line carrying each flag over the same straddled bbox as
+    /// the blockmonsters fixture. Below the tier both disjuncts are gated
+    /// off -- the same flags are inert data on the frozen vanilla/MBF
+    /// checks (the freeze pin drives the plain monster at Vanilla/Boom).
+    #[test]
+    fn mbf21_line_flags_block_players_and_land_monsters()
+    {
+        use crate::doom::d_player::PlayerT;
+
+        let _g = ENGINE_STATICS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+
+        unsafe
+        {
+            // The shared line shape: vertical two-sided at x = 0 with an
+            // open span, like the blockmonsters fixture. The backing boxes
+            // travel WITH the line (a closure-local return would dangle).
+            struct FlagLine
+            {
+                _v1: Box<vertex_t>,
+                _v2: Box<vertex_t>,
+                _front: Box<sector_t>,
+                _back: Box<sector_t>,
+                line: Box<line_t>,
+            }
+
+            let build_line = |flags: c_int| -> FlagLine
+            {
+                let mut v1: Box<vertex_t> = Box::new(std::mem::zeroed());
+                let mut v2: Box<vertex_t> = Box::new(std::mem::zeroed());
+                let mut front: Box<sector_t> = Box::new(std::mem::zeroed());
+                let mut back: Box<sector_t> = Box::new(std::mem::zeroed());
+                let mut line: Box<line_t> = Box::new(std::mem::zeroed());
+                v1.x = 0;
+                v1.y = -FRACUNIT;
+                v2.x = 0;
+                v2.y = FRACUNIT;
+                front.floorheight = 0;
+                front.ceilingheight = 256 * FRACUNIT;
+                back.floorheight = 0;
+                back.ceilingheight = 256 * FRACUNIT;
+                let ld = &mut *line;
+                ld.v1 = &mut *v1;
+                ld.v2 = &mut *v2;
+                ld.dx = 0;
+                ld.dy = 2 * FRACUNIT;
+                ld.flags = (flags | LinedefFlag::TWOSIDED as c_int) as i16;
+                ld.sidenum = [0, 0];
+                ld.bbox = [
+                    FRACUNIT,   // TOP
+                    -FRACUNIT,  // BOTTOM
+                    0,          // LEFT
+                    0,          // RIGHT
+                ];
+                ld.frontsector = &mut *front as *mut sector_t as *mut _;
+                ld.backsector = &mut *back as *mut sector_t as *mut _;
+                FlagLine { _v1: v1, _v2: v2, _front: front, _back: back, line }
+            };
+
+            let mut mo: Box<mobj_t> = Box::new(std::mem::zeroed());
+            let pbox: Box<PlayerT> = Box::new(std::mem::zeroed());
+
+            let mut drive = |line: *mut line_t, flags: c_int, with_player: bool| -> c_int
+            {
+                mo.flags = flags;
+                mo.player = if with_player
+                {
+                    pbox.as_ref() as *const PlayerT as *mut PlayerT as *mut _
+                }
+                else
+                {
+                    std::ptr::null_mut()
+                };
+                let ld = line;
+                tmthing = Box::as_mut_ptr(&mut mo);
+                tmx = 0;
+                tmy = 0;
+                tmbbox[BBox::TOP] = FRACUNIT;
+                tmbbox[BBox::BOTTOM] = -FRACUNIT;
+                tmbbox[BBox::LEFT] = -FRACUNIT;
+                tmbbox[BBox::RIGHT] = FRACUNIT;
+                pit_check_line(ld) as c_int
+            };
+
+            set_live_complevel(Complevel::Mbf21);
+            clear_boom_demo_state();
+
+            // ML_BLOCKLANDMONSTERS: the grounded monster is blocked; the
+            // floater, the player and the friend pass.
+            let mut land = build_line(LinedefFlag::BLOCKLANDMONSTERS as c_int);
+            let land: *mut line_t = &mut *land.line;
+            assert_eq!(drive(land, 0, false), 0, "the land-monster line blocks a grounded monster");
+            assert_eq!(
+                drive(land, crate::doom::info::MF_FLOAT, false),
+                1,
+                "a floater passes the land-monster line"
+            );
+            assert_eq!(drive(land, 0, true), 1, "a player passes the land-monster line");
+            assert_eq!(
+                drive(land, crate::doom::info::MF_FRIEND, false),
+                1,
+                "a friend passes the land-monster line"
+            );
+
+            // ML_BLOCKPLAYERS: the player is blocked; the monster passes.
+            let mut players_only = build_line(LinedefFlag::BLOCKPLAYERS as c_int);
+            let players_only: *mut line_t = &mut *players_only.line;
+            assert_eq!(drive(players_only, 0, true), 0, "the player line blocks a player");
+            assert_eq!(drive(players_only, 0, false), 1, "a monster passes the player line");
+
+            // Freeze pins: below the tier both flags are inert data.
+            set_live_complevel(Complevel::Vanilla);
+            assert_eq!(drive(land, 0, false), 1, "vanilla: the land-monster line passes a monster");
+            assert_eq!(drive(players_only, 0, true), 1, "vanilla: the player line passes a player");
+            set_live_complevel(Complevel::Boom);
+            latch_boom_demo_state(false, Default::default());
+            assert_eq!(drive(land, 0, false), 1, "boom: the land-monster line passes a monster");
+            set_live_complevel(Complevel::Vanilla);
+            clear_boom_demo_state();
         }
     }
 
@@ -2145,5 +2324,213 @@ mod mbf21_t5_tests
             assert_eq!(spechit_after, 5, "the spechit store untouched");
             let _ = (prnd_before, prnd_after); // the blood spawn's own draws are not pinned
         }
+    }
+
+    /// comp_ledgeblock (F3-C C3-T6; dsda `p_map.c:1605-1636`): ledges block
+    /// ground enemies at mbf21 (the comp byte defaults 1 there), joining
+    /// the dropoff clip as a dropoff-INDEPENDENT arm; scroll/pusher/puller
+    /// movement (`MIF_SCROLLING`) suppresses it for the next xy move; and
+    /// a small step (< 24) still proceeds. Drives `try_move_dropoff` over
+    /// the falloff fixture's ledge (one vertical line, support floor 0
+    /// west, pit floor -64 east): a destination straddling the lip reads
+    /// `tmfloorz - tmdropoffz = 64`. The landed MBF comp_dropoff arm keeps
+    /// its byte-frozen shape (the dsda refactoring wraps a `!dropoff`
+    /// disjunct around it -- the ledgered deviation: dsda with
+    /// comp_dropoff=1 + dropoff=1 would proceed, MBF 2.03 and this tree
+    /// block; the nondefault mbf21 combination comp_dropoff=1 +
+    /// comp_ledgeblock=0 rides the frozen arm too).
+    #[test]
+    fn mbf21_ledge_block_blocks_ground_enemies_until_scrolled()
+    {
+        use std::ffi::c_short;
+
+        use crate::doom::c_ffi::vertex_t;
+        use crate::doom::violations::ENGINE_STATICS_TEST_LOCK;
+
+        use crate::doom::compat::demo::{clear_boom_demo_state, latch_mbf_demo_state, MbfDemoState};
+        use crate::doom::p_enemy::friends::{mbf_attach_mobj, mbf_init_thinkers, mbf_intflags, mbf_set_intflags};
+        use crate::doom::p_mobj::consts::MIF_SCROLLING;
+        use crate::doom::p_setup::{
+            bmapheight, bmaporgx, bmaporgy, bmapwidth, blocklinks, blockmap, blockmaplump,
+            numsubsectors, numsectors, subsectors, sectors,
+        };
+
+        let _g = ENGINE_STATICS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        mbf_init_thinkers();
+
+        unsafe
+        {
+            // The ledge geometry: the falloff fixture's line (support west,
+            // pit east).
+            let mut v1: Box<vertex_t> = Box::new(std::mem::zeroed());
+            let mut v2: Box<vertex_t> = Box::new(std::mem::zeroed());
+            let mut front: Box<sector_t> = Box::new(std::mem::zeroed());
+            let mut back: Box<sector_t> = Box::new(std::mem::zeroed());
+            let mut line: Box<line_t> = Box::new(std::mem::zeroed());
+            v1.x = 0;
+            v1.y = -128 * FRACUNIT;
+            v2.x = 0;
+            v2.y = 128 * FRACUNIT;
+            front.floorheight = -64 * FRACUNIT; // the pit (east, the line's front)
+            front.ceilingheight = 256 * FRACUNIT;
+            back.floorheight = 0; // the support platform (west)
+            back.ceilingheight = 256 * FRACUNIT;
+            let ld = &mut *line;
+            ld.v1 = &mut *v1;
+            ld.v2 = &mut *v2;
+            ld.dx = 0;
+            ld.dy = 256 * FRACUNIT;
+            ld.slopetype = 1; // ST_VERTICAL
+            ld.bbox = [
+                128 * FRACUNIT,   // TOP
+                -128 * FRACUNIT,  // BOTTOM
+                0,                // LEFT
+                0,                // RIGHT
+            ];
+            ld.frontsector = &mut *front as *mut sector_t as *mut _;
+            ld.backsector = &mut *back as *mut sector_t as *mut _;
+            let mut lines_array: [line_t; 1] = [*ld];
+
+            // One blockmap cell at (0, 0) listing linedef 0, plus the
+            // 1-subsector world the success path's relink needs.
+            let mut lump: [c_short; 3] = [0, 0, -1];
+            let mut offsets: [c_short; 1] = [0];
+            let mut sector_box: Box<[sector_t; 1]> =
+                Box::new(std::mem::zeroed::<[sector_t; 1]>());
+            let mut sub_box: Box<[subsector_t; 1]> =
+                Box::new(std::mem::zeroed::<[subsector_t; 1]>());
+            let mut links_box: Box<[*mut std::ffi::c_void; 1]> =
+                Box::new(std::mem::zeroed::<[*mut std::ffi::c_void; 1]>());
+            (*sub_box)[0].sector = sector_box.as_mut_ptr() as *mut _;
+            // The destination probe seeds tmfloorz/tmceilingz from the
+            // destination subsector's sector: give it an open span (the
+            // straddled line's opening then never lowers it).
+            sector_box[0].floorheight = 0;
+            sector_box[0].ceilingheight = 256 * FRACUNIT;
+
+            let lines_before = std::ptr::addr_of!(lines).read();
+            let bm_before = std::ptr::addr_of!(blockmap).read();
+            let bml_before = std::ptr::addr_of!(blockmaplump).read();
+            let w_before = std::ptr::addr_of!(bmapwidth).read();
+            let h_before = std::ptr::addr_of!(bmapheight).read();
+            let orgx_before = std::ptr::addr_of!(bmaporgx).read();
+            let orgy_before = std::ptr::addr_of!(bmaporgy).read();
+            let sectors_before = std::ptr::addr_of!(sectors).read();
+            let numsectors_before = numsectors;
+            let subs_before = std::ptr::addr_of!(subsectors).read();
+            let numsubs_before = numsubsectors;
+            let links_before = std::ptr::addr_of!(blocklinks).read();
+
+            lines = lines_array.as_mut_ptr();
+            blockmap = offsets.as_mut_ptr();
+            blockmaplump = lump.as_mut_ptr();
+            bmapwidth = 1;
+            bmapheight = 1;
+            bmaporgx = 0;
+            bmaporgy = 0;
+            sectors = sector_box.as_mut_ptr();
+            numsectors = 1;
+            subsectors = sub_box.as_mut_ptr();
+            numsubsectors = 1;
+            blocklinks = links_box.as_mut_ptr();
+
+            // The ground enemy: a plain shootable-class walker on the
+            // support lip, moving east over the drop.
+            let mut minfo: Box<crate::doom::info::MobjInfo> = Box::new(std::mem::zeroed());
+            let mut mo: Box<mobj_t> = Box::new(std::mem::zeroed());
+            let thing: *mut mobj_t = &mut *mo;
+            (*thing).x = 0;
+            (*thing).y = 0;
+            (*thing).z = 0;
+            (*thing).floorz = 0;
+            (*thing).ceilingz = 256 * FRACUNIT;
+            (*thing).radius = 16 * FRACUNIT;
+            (*thing).height = 56 * FRACUNIT;
+            (*thing).health = 100;
+            // NOSECTOR|NOBLOCKMAP: the success path's relink stays a no-op
+            // on the stack fixture (try_move never needs the links).
+            (*thing).flags = crate::doom::info::MF_COUNTKILL
+                | crate::doom::info::MF_NOSECTOR
+                | crate::doom::info::MF_NOBLOCKMAP;
+            (*thing).tics = -1;
+            (*thing).info = &mut *minfo as *mut crate::doom::info::MobjInfo as *mut _;
+
+            let straddle = 8 * FRACUNIT; // bbox straddles the lip line
+            let pit_interior = 64 * FRACUNIT; // clear of the line: a small step
+
+            let drive = |dest_x: fixed_t, dropoff: c_int| -> c_int
+            {
+                try_move_dropoff(thing, dest_x, 0, dropoff) as c_int
+            };
+
+            // Vanilla: the plain clip blocks the straddle (frozen).
+            set_live_complevel(Complevel::Vanilla);
+            clear_boom_demo_state();
+            assert_eq!(drive(straddle, 0), 0, "vanilla blocks the ledge straddle");
+
+            // MBF, comp row all zero: the controlled ladder. dropoff = 1
+            // (the dog-jump window is open) PROCEEDS; dropoff = 0 takes the
+            // >24 clip. The side-car attach runs at the LIVE Mbf tier
+            // (below it the attach no-ops -- mbf_friends gates it).
+            set_live_complevel(Complevel::Mbf);
+            latch_mbf_demo_state(MbfDemoState::default());
+            mbf_attach_mobj(thing as *mut crate::doom::p_telept::mobj_t);
+            assert_eq!(drive(straddle, 1), 1, "mbf: dropoff=1 proceeds over the drop");
+            assert_eq!(drive(straddle, 0), 0, "mbf: dropoff=0 takes the >24 clip");
+
+            // mbf21, the DEFAULT comp row (ledgeblock = 1): the ledge clip
+            // is dropoff-INDEPENDENT -- dropoff=1 now blocks too.
+            set_live_complevel(Complevel::Mbf21);
+            let mut state = MbfDemoState::default();
+            state.comp[28] = 1;
+            latch_mbf_demo_state(state);
+            assert_eq!(
+                drive(straddle, 1),
+                0,
+                "mbf21: the ledge clip blocks the controlled move too"
+            );
+            assert_eq!(
+                drive(pit_interior, 1),
+                1,
+                "a destination clear of the lip is a small step: proceeds"
+            );
+
+            // The scrolling disable arm: MIF_SCROLLING suppresses the clip
+            // for the next xy move (set directly -- no setter exists on
+            // this tree yet, the documented inert arm).
+            mbf_set_intflags(
+                thing as *mut crate::doom::p_telept::mobj_t,
+                mbf_intflags(thing as *mut crate::doom::p_telept::mobj_t) | MIF_SCROLLING,
+            );
+            assert_eq!(
+                drive(straddle, 1),
+                1,
+                "the scrolling disable arm opens the clip for this move"
+            );
+            mbf_set_intflags(thing as *mut crate::doom::p_telept::mobj_t, 0);
+
+            // The comp byte OFF restores the MBF world.
+            let mut off = MbfDemoState::default();
+            off.comp[28] = 0;
+            latch_mbf_demo_state(off);
+            assert_eq!(drive(straddle, 1), 1, "comp_ledgeblock = 0 restores the MBF arm");
+
+            // Restore (leave no trace).
+            lines = lines_before;
+            std::ptr::addr_of_mut!(blockmap).write(bm_before);
+            std::ptr::addr_of_mut!(blockmaplump).write(bml_before);
+            std::ptr::addr_of_mut!(bmapwidth).write(w_before);
+            std::ptr::addr_of_mut!(bmapheight).write(h_before);
+            std::ptr::addr_of_mut!(bmaporgx).write(orgx_before);
+            std::ptr::addr_of_mut!(bmaporgy).write(orgy_before);
+            std::ptr::addr_of_mut!(sectors).write(sectors_before);
+            numsectors = numsectors_before;
+            std::ptr::addr_of_mut!(subsectors).write(subs_before);
+            numsubsectors = numsubs_before;
+            std::ptr::addr_of_mut!(blocklinks).write(links_before);
+        }
+
+        set_live_complevel(Complevel::Vanilla);
+        clear_boom_demo_state();
     }
 }

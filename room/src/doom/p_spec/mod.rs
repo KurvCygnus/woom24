@@ -30,6 +30,9 @@
 //! - `player_sector.rs` -- `player_in_special_sector` (the environmental
 //!   damage ladder with the `leveltime & 0x1f` cadence and the
 //!   `P_Random() < 5` suit-bypass draw)
+//! - `scrollers.rs` -- the mbf21 tagged side scrollers (specials
+//!   1024-1026): the pure decode probe, the map-load spawn arm and the
+//!   `T_ControlSideScroller` thinker (F3-C C3-T6; dsda `dsda/scroll.c`)
 //! - `donut.rs` -- the entry-3 workaround unit: `do_donut` plus the
 //!   private `donut_overrun` default-value hook
 //! - `spawn.rs` -- `spawn_specials` (the once-per-map-load thinker
@@ -161,6 +164,7 @@ pub mod dtmc;
 pub mod friction;
 pub mod geometry;
 pub mod player_sector;
+pub mod scrollers;
 pub mod spawn;
 pub mod ticker;
 

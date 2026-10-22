@@ -118,5 +118,12 @@ pub unsafe extern "C" fn spawn_specials()
     // after the scrollers and before the line-special switch; the
     // sector VALUES are stored at both tiers (dsda p_spec.c:4264-4265),
     // the thinkers only where `friction_thinkers()` holds.
+    //
+    // F3-C C3-T6: the mbf21 tagged side scrollers (1024-1026) spawn at
+    // dsda's `P_SpawnScrollers` slot (`p_spec.c:3687` -- after the
+    // sector-special sweep, before the friction thinkers), preserving the
+    // scrollers-before-friction thinker insertion order; the arm is
+    // tier-gated inside (`mbf21_tag_scrollers`).
+    super::scrollers::add_tagged_scrollers();
     super::friction::spawn_friction();
 }
