@@ -44,8 +44,22 @@ pub extern "C" fn P_BlockLinesIterator(
         let mut list = crate::doom::p_setup::blockmaplump.offset(offset);
         // killough 1/31/98 (boom p_maputl.c:385-390): the Boom tier skips
         // the leading 0 delimiter; vanilla reads it as linedef 0 once per
-        // validcount pass.
-        if crate::doom::compat::queries::blockmap_skip()
+        // validcount pass. mbf21 (T8a audit row 9; dsda commit c31040e0,
+        // p_maputl.c:520: `(!demo_compatibility && !mbf21) || (mbf21 &&
+        // skipblstart)`) skips only when P_VerifyBlockMap found every
+        // list headed by the delimiter -- on the btsx e2 map 20 shape a
+        // leading 0 is linedef 0 and must be iterated. Boom/Mbf keep the
+        // unconditional skip, Vanilla the no-skip (the consult reduces
+        // to dsda's predicate at every tier).
+        let skip = if crate::doom::compat::queries::mbf21_blockmap_skipblstart()
+        {
+            crate::doom::p_setup::skip_blstart
+        }
+        else
+        {
+            crate::doom::compat::queries::blockmap_skip()
+        };
+        if skip
         {
             list = list.offset(1);
         }
@@ -187,6 +201,106 @@ mod tests
             bmapwidth = w_before;
             bmapheight = h_before;
             validcount = vc_before;
+        }
+    }
+
+    /// The mbf21 skipblstart consult (T8a audit row 9; dsda commit
+    /// c31040e0, `p_maputl.c:520`: `(!demo_compatibility && !mbf21) ||
+    /// (mbf21 && skipblstart)`), over the btsx e2 map 20 list shape: a
+    /// cell whose lump list is `[2, -1]` -- the list legitimately begins
+    /// with the REAL linedef 2, no leading 0 delimiter. With
+    /// `skip_blstart = false` (as `P_VerifyBlockMap` computes for such a
+    /// map) the identical input splits by tier: Vanilla and mbf21
+    /// iterate linedef 2; Boom/Mbf's unconditional skip EATS it (the
+    /// frozen Boom-tier behavior -- the collision divergence the fix
+    /// exists for). The complementary shape pins the delimiter case: a
+    /// `[0, 2, -1]` list with `skip_blstart = true` skips the 0 at both
+    /// Boom and mbf21.
+    #[test]
+    fn blockmap_lines_iterator_skipblstart_consult_at_mbf21()
+    {
+        let _g = ENGINE_STATICS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+
+        let mut line_array: [line_t; 3] = [unsafe { std::mem::zeroed() }; 3];
+        let map20_lump: [c_short; 2] = [2, -1];
+        let delimited_lump: [c_short; 3] = [0, 2, -1];
+
+        unsafe
+        {
+            let lines_before = std::ptr::addr_of!(lines).read();
+            let bm_before = std::ptr::addr_of!(blockmap).read();
+            let bml_before = std::ptr::addr_of!(blockmaplump).read();
+            let w_before = std::ptr::addr_of!(bmapwidth).read();
+            let h_before = std::ptr::addr_of!(bmapheight).read();
+            let vc_before = std::ptr::addr_of!(validcount).read();
+            let sb_before = std::ptr::addr_of!(crate::doom::p_setup::skip_blstart).read();
+
+            lines = line_array.as_mut_ptr();
+            blockmap = [0 as c_short].as_mut_ptr();
+            bmapwidth = 1;
+            bmapheight = 1;
+
+            static VISITS: AtomicUsize = AtomicUsize::new(0);
+            unsafe extern "C" fn count_visits(_ld: *mut line_t) -> c_uint
+            {
+                VISITS.fetch_add(1, Ordering::SeqCst);
+                1
+            }
+
+            // The body's static-mut access rides the enclosing unsafe
+            // block (a nested closure block would be flagged unused).
+            let drive = |lump: &[c_short], skipblstart: bool|
+            {
+                blockmaplump = lump.as_ptr() as *mut c_short;
+                crate::doom::p_setup::skip_blstart = skipblstart;
+                validcount += 1;
+                VISITS.store(0, Ordering::SeqCst);
+                P_BlockLinesIterator(0, 0, Some(count_visits));
+                VISITS.load(Ordering::SeqCst)
+            };
+
+            // --- The btsx e2 map 20 shape (no leading delimiter) ---
+
+            // Vanilla: every entry is read -> linedef 2 is visited.
+            set_live_complevel(Complevel::Vanilla);
+            clear_boom_demo_state();
+            assert_eq!(drive(&map20_lump, false), 1, "vanilla reads the real leading linedef");
+
+            // Boom/Mbf: the unconditional skip eats linedef 2 -- the
+            // frozen Boom-bug shape.
+            set_live_complevel(Complevel::Boom);
+            latch_boom_demo_state(false, Default::default());
+            assert_eq!(drive(&map20_lump, false), 0, "boom's unconditional skip eats linedef 2");
+            set_live_complevel(Complevel::Mbf);
+            latch_boom_demo_state(false, Default::default());
+            assert_eq!(drive(&map20_lump, false), 0, "mbf keeps the unconditional skip");
+
+            // mbf21: the consult reads skip_blstart = false -> linedef 2
+            // is iterated (the btsx e2 map 20 fix).
+            set_live_complevel(Complevel::Mbf21);
+            clear_boom_demo_state();
+            assert_eq!(drive(&map20_lump, false), 1, "mbf21 iterates the real leading linedef");
+
+            // --- The all-delimiter shape (skipblstart = true) ---
+
+            // mbf21 skips the 0 delimiter exactly like Boom: linedef 2
+            // only, the leading 0 is NOT read as linedef 0.
+            set_live_complevel(Complevel::Boom);
+            latch_boom_demo_state(false, Default::default());
+            assert_eq!(drive(&delimited_lump, true), 1, "boom skips the delimiter");
+            set_live_complevel(Complevel::Mbf21);
+            clear_boom_demo_state();
+            assert_eq!(drive(&delimited_lump, true), 1, "mbf21 skips the verified delimiter");
+
+            lines = lines_before;
+            blockmap = bm_before;
+            blockmaplump = bml_before;
+            bmapwidth = w_before;
+            bmapheight = h_before;
+            validcount = vc_before;
+            crate::doom::p_setup::skip_blstart = sb_before;
+            set_live_complevel(Complevel::Vanilla);
+            clear_boom_demo_state();
         }
     }
 }

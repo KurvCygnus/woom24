@@ -123,6 +123,19 @@ pub static mut bmaporgy: c_int = 0;
 #[no_mangle]
 pub static mut blocklinks: *mut *mut c_void = ptr::null_mut();
 
+/// Whether EVERY block list of the loaded blockmap starts with a `0`
+/// entry (`P_VerifyBlockMap`'s `skipblstart`, haleyjd 03/04/10). True
+/// means the leading 0 is the real delimiter and the Boom-tier skip is
+/// structure-safe at mbf21; false means some list legitimately begins
+/// with a linedef index (the btsx e2 map 20 shape) and mbf21 must
+/// iterate it. Computed by `load_blockmap`'s validation pass; reset to
+/// true at each validation entry, `false` on the first non-zero list
+/// head. Zero-initialized like dsda's BSS global (consumption only ever
+/// follows a load). Rust-side static: no C consumer links it by symbol
+/// (dsda exports it via p_setup.h; our only reader is
+/// `p_maputl::blockmap`).
+pub static mut skip_blstart: bool = false;
+
 /// Pointer to the precomputed LOS (line-of-sight) reject table.
 /// A 2-D bit array indexed by `[sector1 * numsectors + sector2]`; a set bit
 /// means the two sectors cannot see each other, so detailed LOS checks are

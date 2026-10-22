@@ -26,7 +26,7 @@ use super::dtmc::{is_noncommercial_thing, slopetype_of};
 use super::globals::{
     bmapheight, bmaporgx, bmaporgy, bmapwidth, blocklinks, blockmap, blockmaplump, lines, nodes,
     numlines, numnodes, numsectors, numsegs, numsides, numsubsectors, numvertexes, sectors, segs,
-    sides, subsectors, vertexes,
+    sides, skip_blstart, subsectors, vertexes,
 };
 use super::null_sector::sector_at_null_address;
 use super::structs::{
@@ -509,6 +509,90 @@ pub extern "C" fn load_sidedefs(lump: c_int)
     }
 }
 
+/// Verify the loaded blockmap's structure and compute [`skip_blstart`]
+/// (haleyjd 03/04/10; dsda `p_setup.c:2917-2984`, the validator behind
+/// the btsx e2 map 20 fix, dsda commit `c31040e0`).
+///
+/// For every cell the validator bounds-checks the block offset and the
+/// list offset, requires a `-1` terminator inside the lump, and rejects
+/// out-of-range linedef indices. `skip_blstart` ends true only when
+/// EVERY block list begins with a `0` entry: then that 0 is really the
+/// leading delimiter and the Boom-tier skip is structure-safe; on maps
+/// like btsx e2 map 20 a list legitimately begins with a real line
+/// index and skipping would eat a linedef. Validation is
+/// behavior-neutral: it computes the flag and reports errors. dsda runs
+/// it at EVERY complevel (no tier gate on the validator; only the
+/// `skipblstart` consumption is mbf21-shaped), and on failure only logs
+/// and keeps the loaded blockmap -- dsda's log suggests its `-blockmap`
+/// rebuild switch, which has no counterpart on this tree, so that line
+/// is not reproduced.
+#[doc(alias = "P_VerifyBlockMap")]
+fn verify_blockmap(count: c_int) -> bool
+{
+    unsafe
+    {
+        skip_blstart = true;
+
+        for y in 0..bmapheight
+        {
+            for x in 0..bmapwidth
+            {
+                let cell = y * bmapwidth + x;
+
+                // check that block offset is in bounds
+                if cell + 4 >= count
+                {
+                    eprintln!("P_VerifyBlockMap: block offset overflow");
+                    return false;
+                }
+                let offset = *blockmaplump.add((cell + 4) as usize) as c_int;
+
+                // check that list offset is in bounds
+                if offset < 4 || offset >= count
+                {
+                    eprintln!("P_VerifyBlockMap: list offset overflow");
+                    return false;
+                }
+
+                if *blockmaplump.offset(offset as isize) != 0
+                {
+                    skip_blstart = false;
+                }
+
+                // scan forward for a -1 terminator before the lump end
+                let mut t = offset;
+                loop
+                {
+                    if t >= count
+                    {
+                        eprintln!("P_VerifyBlockMap: open blocklist");
+                        return false;
+                    }
+                    if *blockmaplump.offset(t as isize) == -1
+                    {
+                        break;
+                    }
+                    t += 1;
+                }
+
+                // scan the list for out-of-range linedef indices
+                t = offset;
+                while *blockmaplump.offset(t as isize) != -1
+                {
+                    let idx = *blockmaplump.offset(t as isize) as c_int;
+                    if idx < 0 || idx >= numlines
+                    {
+                        eprintln!("P_VerifyBlockMap: index >= numlines");
+                        return false;
+                    }
+                    t += 1;
+                }
+            }
+        }
+        true
+    }
+}
+
 /// Load the BLOCKMAP lump and initialize the blockmap collision grid.
 ///
 /// The blockmap is a WAD-stored acceleration structure dividing the map into
@@ -547,6 +631,16 @@ pub extern "C" fn load_blockmap(lump: c_int)
         bmapwidth = *blockmaplump.add(2) as c_int;
         bmapheight = *blockmaplump.add(3) as c_int;
 
+        // haleyjd 03/04/10 (dsda p_setup.c:2946-2955): check for blockmap
+        // problems and compute `skip_blstart` for the mbf21 blocklist
+        // skip (T8a audit row 9). Unconditional, exactly as dsda: the
+        // pass only computes the flag and logs; it never rebuilds or
+        // rejects the lump.
+        if !verify_blockmap(count)
+        {
+            eprintln!("P_LoadBlockMap: erroneous BLOCKMAP lump may cause crashes.");
+        }
+
         let bcount = std::mem::size_of::<*mut c_void>() * bmapwidth as usize * bmapheight as usize;
         blocklinks = Z_Malloc(bcount as c_int, PU_LEVEL, ptr::null_mut()) as *mut *mut c_void;
         libc::memset(blocklinks as *mut c_void, 0, bcount);
@@ -556,7 +650,50 @@ pub extern "C" fn load_blockmap(lump: c_int)
 #[cfg(test)]
 mod tests
 {
+    use std::ffi::{c_int, c_short};
+
     use crate::doom::p_setup::dtmc::is_noncommercial_thing;
+    use crate::doom::violations::ENGINE_STATICS_TEST_LOCK;
+
+    use super::{bmapheight, bmapwidth, blockmaplump, numlines, verify_blockmap};
+
+    /// Install a hand-built blockmap lump under the engine-statics lock
+    /// and run the verifier, returning `(verdict, skip_blstart)`.
+    ///
+    /// `lump` is the raw short array INCLUDING the 4-short header
+    /// `[orgx, orgy, width, height]`; `nlines` is the linedef count the
+    /// index-range check measures against.
+    fn run_verify(lump: &[c_short], nlines: c_int) -> (bool, bool)
+    {
+        let _g = ENGINE_STATICS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        unsafe
+        {
+            let bml_before = std::ptr::addr_of!(blockmaplump).read();
+            let w_before = std::ptr::addr_of!(bmapwidth).read();
+            let h_before = std::ptr::addr_of!(bmapheight).read();
+            let nl_before = std::ptr::addr_of!(numlines).read();
+            // A stale `true` from a previous level would mask the
+            // recomputation, so the pre-state is deliberately the
+            // opposite of what each case must produce.
+            crate::doom::p_setup::skip_blstart = false;
+
+            blockmaplump = lump.as_ptr() as *mut c_short;
+            bmapwidth = lump[2] as c_int;
+            bmapheight = lump[3] as c_int;
+            numlines = nlines;
+
+            let verdict = verify_blockmap(lump.len() as c_int);
+            let skipblstart = crate::doom::p_setup::skip_blstart;
+
+            blockmaplump = bml_before;
+            bmapwidth = w_before;
+            bmapheight = h_before;
+            numlines = nl_before;
+            crate::doom::p_setup::skip_blstart = true;
+
+            (verdict, skipblstart)
+        }
+    }
 
     // -----------------------------------------------------------------------
     // Regression: P_LoadThings break-on-non-commercial-monster
@@ -760,5 +897,66 @@ mod tests
 
         set_live_complevel(Complevel::Vanilla);
         clear_boom_demo_state();
+    }
+
+    /// The `P_VerifyBlockMap` port (T8a audit row 9; dsda
+    /// `p_setup.c:2917-2984`): the accept/reject matrix and the
+    /// `skip_blstart` computation, over hand-built lumps.
+    ///
+    /// Lump layout: `[orgx, orgy, width, height]` header, then the
+    /// per-cell offset(s), then the lists. `numlines` = 2 in every case
+    /// (linedefs 0 and 1 exist).
+    #[test]
+    fn verify_blockmap_matrix()
+    {
+        // Well-formed, all lists delimiter-headed: list `[0, 1, -1]` at
+        // offset 5. Accepts; every list starts with 0 -> skip_blstart
+        // true (the mbf21 skip is structure-safe).
+        let delimited: [c_short; 8] = [0, 0, 1, 1, 5, 0, 1, -1];
+        assert_eq!(run_verify(&delimited, 2), (true, true), "the delimiter-headed map verifies");
+
+        // The btsx e2 map 20 shape: the list legitimately begins with a
+        // REAL linedef index (`[1, ...]`, no leading 0). Still ACCEPTS --
+        // the structure is valid -- but skip_blstart goes false: mbf21
+        // must iterate the leading linedef, Boom's unconditional skip
+        // would eat it.
+        let map20: [c_short; 7] = [0, 0, 1, 1, 5, 1, -1];
+        assert_eq!(
+            run_verify(&map20, 2),
+            (true, false),
+            "the map20 shape verifies but must not skip"
+        );
+
+        // Open blocklist: no -1 terminator before the lump end.
+        let open_list: [c_short; 6] = [0, 0, 1, 1, 5, 2];
+        assert_eq!(run_verify(&open_list, 2), (false, false), "an open list is rejected");
+
+        // List offset overflow: the cell offset points past the lump.
+        // (The reject fires before any list-head read, so the flag holds
+        // the validator's entry `true` -- dsda's exact entry/reset shape;
+        // the flag is only consumed after a full verify.)
+        let bad_offset: [c_short; 6] = [0, 0, 1, 1, 99, -1];
+        assert_eq!(run_verify(&bad_offset, 2), (false, true), "an OOB list offset is rejected");
+
+        // Out-of-range linedef index in a structurally sane list. (The
+        // delimiter-headed list flips skip_blstart before the index scan
+        // rejects -- the flag is only consumed after a full verify.)
+        let bad_index: [c_short; 8] = [0, 0, 1, 1, 5, 0, 7, -1];
+        assert_eq!(
+            run_verify(&bad_index, 2),
+            (false, true),
+            "a linedef index >= numlines is rejected"
+        );
+
+        // A 2x1 grid with distinct per-cell lists, one delimiter-headed
+        // and one starting with a real index: still accepts, but
+        // skip_blstart stays false (ALL lists must start with 0 for the
+        // skip).
+        let mixed: [c_short; 11] = [0, 0, 2, 1, 6, 9, 0, 1, -1, 1, -1];
+        assert_eq!(
+            run_verify(&mixed, 2),
+            (true, false),
+            "one non-delimiter list head forces skip_blstart false"
+        );
     }
 }

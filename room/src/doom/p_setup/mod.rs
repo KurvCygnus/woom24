@@ -173,8 +173,8 @@ pub use null_sector::sector_at_null_address as GetSectorAtNullAddress;
 pub use globals::{
     blocklinks, blockmap, blockmaplump, bmapheight, bmaporgx, bmaporgy, bmapwidth, deathmatch_p,
     deathmatchstarts, lines, nodes, numlines, numnodes, numsectors, numsegs, numsides,
-    numsubsectors, numvertexes, playerstarts, rejectmatrix, sectors, segs, sides, subsectors,
-    vertexes,
+    numsubsectors, numvertexes, playerstarts, rejectmatrix, sectors, segs, sides, skip_blstart,
+    subsectors, vertexes,
 };
 
 //* path-stability re-export: the data vocabulary keeps its module-root

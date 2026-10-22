@@ -266,9 +266,9 @@ pub(crate) fn monster_thing() -> &'static mut mobj_t
 }
 
 /// The walk ladder drives every kind to its mover with the reference's
-/// parameters, clears the once-trigger on success, and leaves a
-/// walk-triggered crusher untouched (the walk ladder has no crusher
-/// arm, boom p_spec.c:1122-1183).
+/// parameters, clears the once-trigger on success, and -- below mbf21 --
+/// leaves a walk-triggered crusher untouched (the Boom walk ladder has
+/// no crusher arm, boom p_spec.c:1122-1183).
 #[test]
 fn walk_ladder_dispatches_each_kind()
 {
@@ -382,9 +382,10 @@ fn walk_ladder_dispatches_each_kind()
         assert_eq!(fx.raw_special(), 0, "W1 stairs clear");
         drop(fx);
 
-        // WALK CRUSHER: the walk ladder has no crusher arm -- the
-        // special falls through to the classic dispatch and survives
-        // untouched with no thinker.
+        // WALK CRUSHER (Boom, the frozen tier behavior): the walk ladder
+        // has no crusher arm at this tier -- the special falls through
+        // to the classic dispatch and survives untouched with no
+        // thinker.
         let mut fx = GenFixture::new(7);
         let special = pack(
             Trigger::WalkOnce,
@@ -394,6 +395,99 @@ fn walk_ladder_dispatches_each_kind()
         cross_special_line(0, 0, player_thing());
         assert!(fx.busy(0).is_null(), "walk crushers do not start");
         assert_eq!(fx.raw_special(), special, "the untouched special falls through");
+    }
+
+    to_vanilla();
+}
+
+/// The mbf21 walk-crusher arm (T8a audit row 8; dsda commit 76776f72,
+/// `p_spec.c:1709-1719`, the arm gated `mbf21 &&` there): at the tier the
+/// W1 crusher dispatches through the stairs-arm gates (StairMonster for
+/// monsters, the tag-0 reject) and starts the `genCrusher` ceiling, W1
+/// clearing on success. Below the tier the identical inputs stay on the
+/// cited Boom bug -- no start, the special survives the fall-through.
+#[test]
+fn walk_crusher_fires_only_at_mbf21()
+{
+    let _g = ENGINE_STATICS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    boot_engine_once();
+
+    unsafe
+    {
+        let w1_crusher = |silent: bool| pack(
+            Trigger::WalkOnce,
+            GenKind::Crusher(CrusherSpec { monster: false, silent, speed: Speed::Slow })
+        );
+
+        // FROZEN HALF: the identical inputs at Vanilla and Boom. No
+        // thinker starts; the raw special survives (the classic dispatch
+        // matched nothing).
+        for tier in [Complevel::Vanilla, Complevel::Boom]
+        {
+            if tier == Complevel::Vanilla { to_vanilla(); } else { latch_boom(); }
+            let mut fx = GenFixture::new(7);
+            let special = w1_crusher(false);
+            let _line = fx.trigger_line(special, 7);
+            cross_special_line(0, 0, player_thing());
+            assert!(fx.busy(0).is_null(), "{tier:?}: the Boom-bug walk ladder has no crusher arm");
+            assert_eq!(fx.raw_special(), special, "{tier:?}: the special survives");
+            drop(fx);
+        }
+
+        // MBF21: the arm dispatches; the W1 special clears on success.
+        set_live_complevel(Complevel::Mbf21);
+        clear_boom_demo_state();
+        let mut fx = GenFixture::new(7);
+        let special = w1_crusher(false);
+        let _line = fx.trigger_line(special, 7);
+        cross_special_line(0, 0, player_thing());
+        let c = fx.busy(0) as *mut ceiling_t;
+        assert!(!c.is_null(), "mbf21: the walk crusher starts");
+        assert_eq!((*c).r#type, genCrusher, "mbf21: the gen-crusher ceiling");
+        assert_eq!((*c).direction, -1, "mbf21: crushers start down");
+        assert_eq!(fx.raw_special(), 0, "mbf21: W1 clears on success");
+        drop(fx);
+
+        // WR crusher: dispatches and stays armed.
+        let mut fx = GenFixture::new(7);
+        let special = pack(
+            Trigger::WalkMany,
+            GenKind::Crusher(CrusherSpec { monster: false, silent: false, speed: Speed::Slow })
+        );
+        let _line = fx.trigger_line(special, 7);
+        cross_special_line(0, 0, player_thing());
+        assert!(!fx.busy(0).is_null(), "mbf21: the retriggerable crusher starts");
+        assert_eq!(fx.raw_special(), special, "mbf21: WR stays armed");
+        drop(fx);
+
+        // MONSTER GATE (dsda :1714-1716): the StairMonster bit clear
+        // refuses monsters -- consumed (the reference returned), no
+        // mover.
+        let mut fx = GenFixture::new(7);
+        let _line = fx.trigger_line(w1_crusher(false), 7);
+        cross_special_line(0, 0, monster_thing());
+        assert!(fx.busy(0).is_null(), "mbf21: the monster-less crusher refuses monsters");
+        drop(fx);
+
+        let mut fx = GenFixture::new(7);
+        let special = pack(
+            Trigger::WalkMany,
+            GenKind::Crusher(CrusherSpec { monster: true, silent: false, speed: Speed::Slow })
+        );
+        let _line = fx.trigger_line(special, 7);
+        cross_special_line(0, 0, monster_thing());
+        assert!(!fx.busy(0).is_null(), "mbf21: the monster-enabled crusher opens to monsters");
+        drop(fx);
+
+        // TAG-0 REJECT (dsda :1717-1718): all walk generalized types
+        // require tag.
+        let mut fx = GenFixture::new(0);
+        let special = w1_crusher(false);
+        let _line = fx.trigger_line(special, 0);
+        cross_special_line(0, 0, player_thing());
+        assert!(fx.busy(0).is_null(), "mbf21: the tag-0 walk crusher is refused");
+        assert_eq!(fx.raw_special(), special);
+        drop(fx);
     }
 
     to_vanilla();

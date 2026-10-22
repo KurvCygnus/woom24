@@ -24,10 +24,13 @@
 //!   admitted only when the trigger bits say push (`p_switch.c:243-244`
 //!   and every kind arm). The GUN LIFT is the one no-tag exemption in
 //!   the walk/gun ladders: its arm has no tag test at all
-//!   (`boom p_spec.c:2034-2040`). The walk ladder has NO crusher arm --
-//!   a walk-triggered generalized crusher falls through to the classic
-//!   dispatch, where the number matches nothing (`p_spec.c:1122-1183`
-//!   ends at stairs); the use and gun ladders do have it. Generalized
+//!   (`boom p_spec.c:2034-2040`). The walk ladder has NO crusher arm
+//!   below mbf21 -- a walk-triggered generalized crusher falls through
+//!   to the classic dispatch, where the number matches nothing
+//!   (`p_spec.c:1122-1183` ends at stairs; the cited Boom bug); the use
+//!   and gun ladders do have it. mbf21 adds the walk arm (dsda commit
+//!   `76776f72`, gated `mbf21 &&` there) -- see
+//!   `compat::queries::mbf21_gen_crusher_walkover`. Generalized
 //!   lines still resolve their targets through the tag -> sector-number
 //!   mapping exactly like regular lines (`P_FindSectorFromLineTag`);
 //!   only the push classes act on the line's back sector instead.
@@ -142,10 +145,26 @@ pub unsafe fn cross_generalized(line: *mut DispatchLine, thing: *mut mobj_t) -> 
             if (*line).tag == 0 { return true; }
             do_gen_stairs
         }
-        // ! The walk ladder has NO crusher arm (boom p_spec.c:1122-1183
-        // ! ends at stairs): a walk-triggered generalized crusher falls
-        // ! through to the classic dispatch, where the number matches
-        // ! nothing. The use and gun ladders do have the arm.
+        // Below mbf21 the walk ladder has NO crusher arm (boom
+        // p_spec.c:1122-1183 ends at stairs): a walk-triggered
+        // generalized crusher falls through to the classic dispatch,
+        // where the number matches nothing. The use and gun ladders do
+        // have the arm. mbf21 adds it (T8a audit row 8; dsda commit
+        // 76776f72 "Fix gen crusher walkover in mbf21",
+        // p_spec.c:1709-1719 -- the arm exists only under `mbf21 &&`,
+        // "This was completely forgotten in BOOM, disabling all
+        // generalized walk-over crusher types!", haleyjd).
+        GenKind::Crusher(_) if crate::doom::compat::queries::mbf21_gen_crusher_walkover() =>
+        {
+            if (*thing).player.is_null() && !monsters_allowed_bit(line, genlin::STAIR_MONSTER)
+            {
+                return true; // monsters disallowed (dsda :1714-1716)
+            }
+            // All walk generalized types require tag (dsda :1717-1718,
+            // jff 2/27/98) -- the same tag rule the stairs arm rides.
+            if (*line).tag == 0 { return true; }
+            do_gen_crusher
+        }
         GenKind::Crusher(_) => return false,
     };
 

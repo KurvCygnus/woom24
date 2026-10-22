@@ -206,18 +206,26 @@ pub fn make_divline(li: &line_t) -> divline_t
 ///
 /// Returns the fixed-point parameter `t` such that `v2.origin + t * v2.dir`
 /// is the intersection point. Returns 0 when the lines are parallel
-/// (`den == 0`). Uses an 8-bit pre-shift to avoid overflow with large
-/// fixed-point coordinates. `v2` is the ray being measured; `v1` is the
-/// crossing line. Matches `P_InterceptVector` in `p_maputl.c`.
+/// (`den == 0`). Below mbf21 this uses the vanilla 8-bit pre-shift to
+/// avoid overflow with large fixed-point coordinates; at mbf21 the
+/// prboom_4-era 64-bit form replaces it (dsda `p_maputl.c:178-190`).
+/// `v2` is the ray being measured; `v1` is the crossing line. Matches
+/// `P_InterceptVector` in `p_maputl.c`.
 ///
 /// ## Technical Details
 ///
-/// The `den == 0 -> 0` pin is load-bearing: a parallel hit reports
-/// intercept fraction 0, which the traverser then treats as the nearest
-/// hit -- the pinned vanilla value, not a degenerate-case choice. The
-/// 8-bit pre-shift of one factor pair keeps the `FixedMul` products
-/// inside 32 bits; removing it changes every fraction and desyncs
-/// demos. Same formula family as `p_sight::dtmc::intercept_vector2`.
+/// The `den == 0 -> 0` pin is load-bearing in both arms: a parallel hit
+/// reports intercept fraction 0, which the traverser then treats as the
+/// nearest hit -- the pinned vanilla value, not a degenerate-case choice.
+/// The 8-bit pre-shift of one factor pair keeps the `FixedMul` products
+/// inside 32 bits; removing it changes every fraction and desyncs demos,
+/// which is why the pre-shift arm is the frozen lower-tier body. The
+/// mbf21 arm ([`crate::doom::compat::queries::mbf21_intercept_i64`]) is
+/// dsda's i64 form verbatim: the products widen to 64 bits, the
+/// denominator shifts back by 16 BEFORE the division, and the final
+/// division is C's truncating i64 `/` (Rust `i64 /` matches) with no
+/// `FixedDiv` saturation. Same formula family as
+/// `p_sight::dtmc::intercept_vector2`.
 ///
 /// ## On Calling
 ///
@@ -228,13 +236,37 @@ pub fn make_divline(li: &line_t) -> divline_t
 #[doc(alias = "P_InterceptVector")]
 pub fn intercept_vector(v2: &divline_t, v1: &divline_t) -> fixed_t
 {
-    let den = FixedMul(v1.dy >> 8, v2.dx) - FixedMul(v1.dx >> 8, v2.dy);
-    if den == 0
+    if crate::doom::compat::queries::mbf21_intercept_i64()
     {
-        return 0;
+        // mbf21 (T8a audit row 7; developer_spec.md:599-601; dsda
+        // p_maputl.c:178-190). Only the PRODUCTS widen; the coordinate
+        // differences subtract in 32-bit first, exactly as the C reads.
+        // ! The i64 product subtractions are `wrapping_*`: map-authored
+        // ! divline components reach the full i32 span, so p1 - p2 can
+        // ! exceed the i64 range by one step; gcc-release wraps, so the
+        // ! wrapping is explicit and debug-safe (WAD input must not
+        // ! panic).
+        let mut den = ((v1.dy as i64) * (v2.dx as i64))
+            .wrapping_sub((v1.dx as i64) * (v2.dy as i64));
+        den >>= 16;
+        if den == 0
+        {
+            return 0;
+        }
+        let num = ((v1.x.wrapping_sub(v2.x) as i64) * (v1.dy as i64))
+            .wrapping_sub((v1.y.wrapping_sub(v2.y) as i64) * (v1.dx as i64));
+        (num / den) as fixed_t
     }
-    let num = FixedMul((v1.x - v2.x) >> 8, v1.dy) + FixedMul((v2.y - v1.y) >> 8, v1.dx);
-    FixedDiv(num, den)
+    else
+    {
+        let den = FixedMul(v1.dy >> 8, v2.dx) - FixedMul(v1.dx >> 8, v2.dy);
+        if den == 0
+        {
+            return 0;
+        }
+        let num = FixedMul((v1.x - v2.x) >> 8, v1.dy) + FixedMul((v2.y - v1.y) >> 8, v1.dx);
+        FixedDiv(num, den)
+    }
 }
 
 /// Determine which side(s) of a linedef an axis-aligned bounding box spans.
@@ -315,5 +347,66 @@ pub fn box_on_line_side(tmbox: &[c_int], ld: &line_t) -> c_int
         {
             -1
         }
+    }
+}
+
+#[cfg(test)]
+mod tests
+{
+    use super::*;
+    use crate::doom::compat::complevel::{set_live_complevel, Complevel};
+    use crate::doom::compat::demo::clear_boom_demo_state;
+    use crate::doom::violations::ENGINE_STATICS_TEST_LOCK;
+
+    /// The mbf21 i64 precision fix (T8a audit row 7; dsda
+    /// `p_maputl.c:178-190`, the `>= prboom_4` arm): the identical
+    /// geometry yields different fractions under the two formulas.
+    ///
+    /// Geometry: `v1` crosses the origin with direction
+    /// `(2.0, 1.0000153)`, the ray `v2` leaves `(0.5, 0)` heading 45
+    /// degrees. The exact fraction is
+    /// `num/den = -2147516416 / -4294901760` in raw fixed units --
+    /// `0.5000000152`, i.e. fixed `32769.0000152`. The i64 arm
+    /// computes `den = -65535` after the `>> 16` and truncates the
+    /// division to exactly that: **32769** (the dsda-exact value,
+    /// hand-derived through the C expression). The frozen 8-bit
+    /// pre-shift arm first trashes `FixedMul(-128, 65537)` to -129
+    /// (arithmetic shift floors -128.0000152) and the denominator to
+    /// -256, landing on the coarser **33024** -- the ~0.78 % fraction
+    /// error the fix exists for.
+    #[test]
+    fn intercept_vector_i64_flips_only_at_mbf21()
+    {
+        let _g = ENGINE_STATICS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+
+        let v1 = divline_t { x: 0, y: 0, dx: 131072, dy: 65537 };
+        let v2 = divline_t { x: 32768, y: 0, dx: 65536, dy: 65536 };
+
+        // Frozen half: the 8-bit pre-shift form stands at every landed
+        // tier.
+        for tier in [Complevel::Vanilla, Complevel::Boom, Complevel::Mbf]
+        {
+            set_live_complevel(tier);
+            clear_boom_demo_state();
+            assert_eq!(
+                intercept_vector(&v2, &v1),
+                33024,
+                "{tier:?}: the pre-shift truncation pins the coarser fraction"
+            );
+        }
+
+        // The flip: at mbf21 the i64 form pins the dsda-exact value.
+        set_live_complevel(Complevel::Mbf21);
+        clear_boom_demo_state();
+        assert_eq!(intercept_vector(&v2, &v1), 32769, "mbf21: the i64 truncation is exact");
+
+        // The `den == 0 -> 0` pin holds in BOTH arms (parallel lines).
+        let p1 = divline_t { x: 0, y: 0, dx: 65536, dy: 65536 };
+        let p2 = divline_t { x: 0, y: 65536, dx: 65536, dy: 65536 };
+        assert_eq!(intercept_vector(&p2, &p1), 0, "mbf21: parallel reports 0");
+
+        set_live_complevel(Complevel::Vanilla);
+        clear_boom_demo_state();
+        assert_eq!(intercept_vector(&p2, &p1), 0, "frozen: parallel reports 0");
     }
 }

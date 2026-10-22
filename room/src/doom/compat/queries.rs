@@ -882,6 +882,56 @@ pub fn mbf21_checkreload_downstate() -> bool { is_mbf21() }
 /// byte-frozen -- the classifier sits on the LOS path of every tier.
 pub fn mbf21_divline_side_y_test() -> bool { is_mbf21() }
 
+//* --- F3-C C3-T7c-2: the T8a "fixes since mbf" engine-fix arms (audit rows 7, 8, 9) ---
+
+/// Whether `P_InterceptVector` computes the intercept fraction through the
+/// prboom_4-era 64-bit intermediate instead of the vanilla 8-bit pre-shift
+/// `FixedMul`/`FixedDiv` form (the T8a audit row 7; developer_spec.md
+/// :599-601, dsda `p_maputl.c:178-190`:
+///
+/// ```c
+/// int64_t den = (int64_t)v1->dy * v2->dx - (int64_t)v1->dx * v2->dy;
+/// den >>= 16;
+/// if (!den) return 0;
+/// return (fixed_t)(((int64_t)(v1->x - v2->x) * v1->dy
+///                   - (int64_t)(v1->y - v2->y) * v1->dx) / den);
+/// ```
+///
+/// -- only the PRODUCTS widen to 64 bits; the coordinate differences
+/// subtract in 32-bit first, and the final `/` is C's truncating i64
+/// division with no `FixedDiv` saturation). The reference gate is
+/// `compatibility_level >= prboom_4` (Boom and MBF included); this tree
+/// freezes the landed 8-bit pre-shift shape at every landed tier and arms
+/// the i64 form at mbf21 only -- the recorded gate-drift posture (the
+/// checkreload precedent, T7c-1). Below the tier the pre-shift form is
+/// byte-frozen.
+pub fn mbf21_intercept_i64() -> bool { is_mbf21() }
+
+/// Whether the WALK generalized ladder dispatches the `GenCrusher` class
+/// (the T8a audit row 8; developer_spec.md:602-604, dsda commit
+/// `76776f72` "Fix gen crusher walkover in mbf21", `p_spec.c:1709-1719`:
+/// `else if (mbf21 && (unsigned)line->special >= GenCrusherBase)` -- the
+/// `StairMonster` monster gate and the tag-0 reject mirror the stairs arm,
+/// then `EV_DoGenCrusher`). The gate IS `mbf21 &&` in dsda -- no drift:
+/// Boom simply forgot the arm ("This was completely forgotten in BOOM,
+/// disabling all generalized walk-over crusher types!", haleyjd), so the
+/// landed `return false` fall-through to the classic dispatch IS the tier
+/// behavior below and stays byte-frozen.
+pub fn mbf21_gen_crusher_walkover() -> bool { is_mbf21() }
+
+/// Whether `P_BlockLinesIterator` consults the load-time
+/// `P_VerifyBlockMap` verdict (`skip_blstart`) instead of skipping the
+/// leading blocklist `0` unconditionally (the T8a audit row 9;
+/// developer_spec.md:605-607, dsda commit `c31040e0` "Fix btsx e2 map 20",
+/// `p_maputl.c:520`: `if ((!demo_compatibility && !mbf21) || (mbf21 &&
+/// skipblstart)) list++;`). The consult reduces to dsda's predicate at
+/// every one of our tiers: Vanilla (`demo_compatibility`) never skips,
+/// Boom/Mbf skip unconditionally, and mbf21 skips only when EVERY block
+/// list starts with a `0` entry -- on maps like btsx e2 map 20 a list
+/// legitimately begins with the real linedef 0's index and the leading 0
+/// is a linedef that must be iterated, not a delimiter.
+pub fn mbf21_blockmap_skipblstart() -> bool { is_mbf21() }
+
 #[cfg(test)]
 mod tests
 {
