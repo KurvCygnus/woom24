@@ -136,16 +136,46 @@ pub unsafe extern "C" fn A_ReFire(player: *mut PlayerT, _psp: *mut PspdefT)
     }
 }
 
+/// dsda's record-side injection latch (`boom_weapon_state_injection`,
+/// dsda `p_pspr.c:665`): set when [`A_CheckReload`]'s downstate injection
+/// fires. Write-only today -- the latch feeds `G_BuildTiccmd`'s autoswitch
+/// path, which this tree does not carry (the T8a audit row 14); it lands
+/// with the injection so the future record-side consumer finds the
+/// reference state in place.
+#[allow(non_upper_case_globals)]
+pub static mut boom_weapon_state_injection: bool = false;
+
 /// Weapon action: check ammo and switch weapons if insufficient.
 ///
 /// Used by the super shotgun after firing to ensure the player still has
 /// shells before returning to the ready state.
 ///
+/// mbf21 (dsda `p_pspr.c:666-677`, the T8a audit row 5): when the
+/// `P_CheckAmmo` report is negative the weapon's down state is injected
+/// immediately (`boom_weapon_state_injection` latched alongside) -- in old
+/// Doom `P_CheckAmmo` started the lowering itself, which Boom's rewritten
+/// switching lost; the injection tells the engine the reload frames need
+/// not complete. The `P_CheckAmmo` call itself runs at every tier (its
+/// own arms are the frozen per-tier shape); below mbf21 this function
+/// adds nothing.
+///
 /// # Safety
 ///
 /// `player` must be a valid, non-null pointer to an initialised `PlayerT`.
 #[no_mangle]
-pub unsafe extern "C" fn A_CheckReload(player: *mut PlayerT, _psp: *mut PspdefT) { P_CheckAmmo(player); }
+pub unsafe extern "C" fn A_CheckReload(player: *mut PlayerT, _psp: *mut PspdefT)
+{
+    if P_CheckAmmo(player) == 0 && crate::doom::compat::queries::mbf21_checkreload_downstate()
+    {
+        boom_weapon_state_injection = true;
+        // position 0 is ps_weapon.
+        P_SetPsprite(
+            player,
+            0,
+            weaponinfo[(*player).readyweapon as usize].downstate,
+        );
+    }
+}
 
 /// Weapon action: scroll the weapon psprite down by `LOWERSPEED` each tic.
 ///
@@ -634,6 +664,93 @@ mod tests
 
         unsafe { weaponinfo[wp_pistol as usize].ammopershot = saved_aps };
 
+        set_live_complevel(Complevel::Vanilla);
+        clear_boom_demo_state();
+    }
+
+    /// The mbf21 downstate injection (T8a audit row 5; dsda
+    /// `p_pspr.c:666-677`): an ammo-dry `A_CheckReload` drops the weapon
+    /// into the ready weapon's down state at the tier and latches
+    /// `boom_weapon_state_injection`. The frozen half: at Boom/Mbf the
+    /// psprite stays put (`P_CheckAmmo` defers the switch, the codepointer
+    /// adds nothing) and the latch never sets; at Vanilla the latch never
+    /// sets either -- the same down state arrives through `P_CheckAmmo`'s
+    /// own switch-here arm, not through the injection.
+    #[test]
+    fn checkreload_injects_the_downstate_at_the_tier_only()
+    {
+        let _g = ENGINE_STATICS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+
+        let downstate_of_pistol = unsafe { weaponinfo[wp_pistol as usize].downstate };
+
+        for (tier, injected, psprite_lowered_by_injection) in
+            [
+                (Complevel::Mbf21, true, true),
+                (Complevel::Vanilla, false, false),
+                (Complevel::Boom, false, false),
+                (Complevel::Mbf, false, false),
+            ]
+        {
+            set_live_complevel(tier);
+            clear_boom_demo_state();
+            unsafe { boom_weapon_state_injection = false };
+
+            unsafe
+            {
+                let mut player = std::mem::zeroed::<PlayerT>();
+                player.readyweapon = wp_pistol;
+                player.pendingweapon = wp_nochange;
+                player.ammo[am_clip as usize] = 0;
+                assert_eq!(P_CheckAmmo(&mut player), 0, "{tier:?}: the dry gate");
+                if tier == Complevel::Vanilla
+                {
+                    // P_CheckAmmo's own switch-here arm lowers the weapon
+                    // at the vanilla tier (BoomCheckAmmoNoSwitch is off).
+                    assert!(!player.psprites[0].state.is_null(), "{tier:?}: pre-lowered");
+                }
+                else
+                {
+                    // The deferred-switch tiers keep the psprite put.
+                    assert!(player.psprites[0].state.is_null(), "{tier:?}: still put");
+                }
+
+                A_CheckReload(&mut player, std::ptr::null_mut());
+
+                let psprite_state = player.psprites[0].state as *mut info::State;
+                if psprite_lowered_by_injection
+                {
+                    assert_eq!(
+                        psprite_state,
+                        &info::states[downstate_of_pistol as usize] as *const info::State as *mut info::State,
+                        "{tier:?}: the down state was injected"
+                    );
+                }
+                else if tier == Complevel::Vanilla
+                {
+                    // Vanilla lowers through P_CheckAmmo's own arm; the
+                    // injected latch stays cold.
+                    assert_eq!(
+                        psprite_state,
+                        &info::states[downstate_of_pistol as usize] as *const info::State as *mut info::State,
+                        "vanilla: P_CheckAmmo's own switch-here arm lowered"
+                    );
+                }
+                else
+                {
+                    assert!(
+                        psprite_state.is_null(),
+                        "{tier:?}: the deferred-switch shape keeps the psprite put"
+                    );
+                }
+                let latched = boom_weapon_state_injection;
+                assert_eq!(
+                    latched, injected,
+                    "{tier:?}: the injection latch"
+                );
+            }
+        }
+
+        unsafe { boom_weapon_state_injection = false };
         set_live_complevel(Complevel::Vanilla);
         clear_boom_demo_state();
     }

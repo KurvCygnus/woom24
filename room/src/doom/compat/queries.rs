@@ -841,6 +841,42 @@ pub fn voodoo_scroller_bug() -> bool { is_mbf21() && mbf_comp(30) }
 /// deviation.
 pub fn reserved_line_flag() -> bool { is_mbf21() && mbf_comp(31) }
 
+//* --- F3-C C3-T7c: the T8a "fixes since mbf" engine-fix arms (audit rows 2, 5, 6) ---
+
+/// Whether `EV_VerticalDoor`'s repeatable-door reversal block gates on the
+/// occupying thinker's identity (the T8a audit row 2; developer_spec.md
+/// :584-586 -- the row's "T_VerticalDoor mistake" title is a misnomer, the
+/// cited fix is the `EV_VerticalDoor` reversal gate; dsda `p_doors.c:699-733`:
+/// `compatibility_level < prboom_4_compatibility || door->thinker.function ==
+/// T_VerticalDoor` wraps the whole block and the `direction` read itself is
+/// `door->thinker.function == T_VerticalDoor && door->direction == -1`). On
+/// this tree's single-`specialdata` model the mapping is: `T_VerticalDoor` ->
+/// the reversal toggle; a ceiling/crusher-class thinker -> dsda's occupied
+/// non-door `ceilingdata` (return 0, no action); a plat/floor-class thinker
+/// -> dsda's NULL `ceilingdata` (fall through to the spawner). Below the
+/// tier the vanilla aliased read/corrupt shape is byte-frozen.
+pub fn mbf21_vertical_door_identity() -> bool { is_mbf21() }
+
+/// Whether `A_CheckReload` drops the weapon to its down state when
+/// `P_CheckAmmo` reports insufficient ammo (the T8a audit row 5;
+/// developer_spec.md:593-595, dsda `p_pspr.c:666-677`: `if (!P_CheckAmmo(player)
+/// && compatibility_level >= prboom_4_compatibility) { boom_weapon_state_injection
+/// = true; P_SetPsprite(player, ps_weapon, weaponinfo[..].downstate); }`).
+/// The reference gate is `>= prboom_4` (Boom and MBF included); this tree
+/// freezes the landed Boom/Mbf no-injection shape and arms the fix at mbf21
+/// only -- the recorded gate-drift posture. The
+/// `boom_weapon_state_injection` latch lands with the arm for the future
+/// record-side consumer (the `G_BuildTiccmd` autoswitch path, audit row 14).
+pub fn mbf21_checkreload_downstate() -> bool { is_mbf21() }
+
+/// Whether the sight side-of-divline classifier's `dy == 0` on-line probe
+/// compares the point's `y` coordinate against `node.y` instead of the
+/// vanilla source typo `x` (the T8a audit row 6; developer_spec.md:596-598,
+/// dsda `p_sight.c:441-451`: `(compatibility_level < prboom_4_compatibility
+/// ? x : y) == node->y`). Below the tier the `x == node.y` quirk is
+/// byte-frozen -- the classifier sits on the LOS path of every tier.
+pub fn mbf21_divline_side_y_test() -> bool { is_mbf21() }
+
 #[cfg(test)]
 mod tests
 {

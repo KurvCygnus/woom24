@@ -20,9 +20,14 @@ use super::types::divline_t;
 /// ## Technical Details
 ///
 /// The `dy == 0` fast path contains a deliberate quirk inherited from
-/// the original Doom source: it tests `x == node.y` rather than
-/// `y == node.y`. This is intentional for demo-compatible
-/// determinism; do not correct it. The generic arm shifts both
+/// the original Doom source: below the mbf21 tier it tests `x == node.y`
+/// rather than `y == node.y`. That wrong-coordinate probe is the frozen
+/// lower-tier demo behavior; do not "fix" it there. dsda at
+/// `>= prboom_4` corrects the probe (`(compatibility_level <
+/// prboom_4_compatibility ? x : y) == node->y`) and mbf21 rides it --
+/// the tier gate is
+/// [`crate::doom::compat::queries::mbf21_divline_side_y_test`]. The
+/// generic arm shifts both
 /// cross-product factors right by `FRACBITS` (16) BEFORE multiplying --
 /// a 32-bit truncated product of unshifted fixed-point values would
 /// overflow and flip side decisions on real coordinates. On-line
@@ -56,10 +61,22 @@ pub fn divline_side(x: c_int, y: c_int, node: &divline_t) -> c_int
 
     if node.dy == 0
     {
-        // NOTE: The original C code reads `if (x==node->y)` here -- NOT
-        // `y==node->y`. This is a long-standing quirk in the Doom source
-        // that demos rely on for deterministic playback. DO NOT "fix" it.
-        if x == node.y
+        // NOTE (frozen below mbf21): the original C code reads
+        // `if (x==node->y)` here -- NOT `y==node->y`. This is a
+        // long-standing quirk in the Doom source that demos rely on for
+        // deterministic playback. DO NOT "fix" it below the tier. dsda at
+        // `>= prboom_4` corrects the on-line probe to `y`
+        // (p_sight.c:441-451), and the mbf21 arm rides that correction
+        // (`compat::queries::mbf21_divline_side_y_test`).
+        let on_line_probe = if crate::doom::compat::queries::mbf21_divline_side_y_test()
+        {
+            y
+        }
+        else
+        {
+            x
+        };
+        if on_line_probe == node.y
         {
             return 2;
         }
@@ -179,6 +196,60 @@ mod tests
         assert_eq!(divline_side(0, 10, &h), 0); // y == node.y but x != node.y: NOT on line; y <= node.y, dx > 0 -> front
         assert_eq!(divline_side(0, 4, &h), 0); // y < node.y -> front
         assert_eq!(divline_side(0, 16, &h), 1); // y > node.y -> back
+    }
+
+    /// The mbf21 y-probe fix (T8a audit row 6; dsda `p_sight.c:441-451`,
+    /// `(compatibility_level < prboom_4_compatibility ? x : y) == node->y`):
+    /// the identical input flips only at the tier. The frozen half pins
+    /// Vanilla/Boom/Mbf on the quirk probe (`x == node.y`), the mbf21 half
+    /// pins the corrected probe (`y == node.y`) -- each side's on-line
+    /// verdict and its knock-on half-space classification.
+    #[test]
+    fn divline_side_y_probe_flips_only_at_mbf21()
+    {
+        let _g = crate::doom::violations::ENGINE_STATICS_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+
+        use crate::doom::compat::complevel::{set_live_complevel, Complevel};
+        use crate::doom::compat::demo::clear_boom_demo_state;
+
+        // The horizontal partition sits at y = 10; the two probes put the
+        // point's x and y on opposite sides of `node.y`.
+        let h = divline_t
+        {
+            x: 0,
+            y: 10,
+            dx: 1 << 16,
+            dy: 0,
+        };
+
+        // Frozen half: the quirk probe stands at every tier below mbf21 --
+        // x == node.y classifies on-line even at y far off the line.
+        for tier in [Complevel::Vanilla, Complevel::Boom, Complevel::Mbf]
+        {
+            set_live_complevel(tier);
+            clear_boom_demo_state();
+            assert_eq!(divline_side(10, 999_999, &h), 2, "{tier:?}: x == node.y is on-line");
+            assert_eq!(
+                divline_side(999_999, 10, &h),
+                0,
+                "{tier:?}: y == node.y is NOT on-line (x differs); y <= node.y, dx > 0 -> front"
+            );
+        }
+
+        // The flip: at mbf21 the probe reads y.
+        set_live_complevel(Complevel::Mbf21);
+        clear_boom_demo_state();
+        assert_eq!(divline_side(999_999, 10, &h), 2, "mbf21: y == node.y is on-line");
+        assert_eq!(
+            divline_side(10, 999_999, &h),
+            1,
+            "mbf21: x == node.y is NOT on-line; y > node.y, dx > 0 -> back"
+        );
+
+        set_live_complevel(Complevel::Vanilla);
+        clear_boom_demo_state();
     }
 
     /// Generic cross-product arm (both dx and dy non-zero) and the

@@ -36,8 +36,9 @@ use crate::doom::z_zone::Z_Init;
 /// `Z_Malloc` their thinkers), the thinker list, and the sound pool (the
 /// gen door/lift spawners play their reference sounds;
 /// `I_PrecacheSounds` is a stub without a backend and the mixer stays
-/// silent).
-fn boot_engine_once()
+/// silent). `pub(crate)` for cross-module test reuse (the p_doors C3-T7c
+/// reversal drives ride the same boot).
+pub(crate) fn boot_engine_once()
 {
     static BOOT: std::sync::Once = std::sync::Once::new();
     BOOT.call_once(|| unsafe
@@ -93,8 +94,9 @@ fn floor_by24_up(trigger: Trigger, change: FloorChange, model: Model) -> i16
 /// chained behind it for the stair walk. The trigger line is
 /// `lines[0]`; `lines[1]` is two-sided front=s0/back=s1. Fresh
 /// `specialdata` per instance; the p_setup globals install on build and
-/// restore on drop.
-struct GenFixture
+/// restore on drop. `pub(crate)` for cross-module test reuse (the p_doors
+/// C3-T7c reversal drives wire their own thinkers into the map).
+pub(crate) struct GenFixture
 {
     sec_storage: Vec<c_ffi::sector_t>,
     line_storage: Vec<c_ffi::line_t>,
@@ -112,7 +114,8 @@ struct GenFixture
 
 impl GenFixture
 {
-    unsafe fn new(tag: i16) -> Self
+    /// Installs the synthetic map under the caller's engine-statics lock.
+    pub(crate) unsafe fn new(tag: i16) -> Self
     {
         // Every synthetic map is a fresh level: the stair-chain lock
         // side-car rewinds with it (the P_SpawnSpecials reset site), and
@@ -193,12 +196,23 @@ impl GenFixture
         numsides = before.5;
     }
 
-    unsafe fn trigger_line(&mut self, special: i16, tag: i16) -> *mut crate::doom::p_lights::line_t
+    pub(crate) unsafe fn trigger_line(&mut self, special: i16, tag: i16) -> *mut crate::doom::p_lights::line_t
     {
         self.line_storage[0].special = special;
         self.line_storage[0].tag = tag;
         self.line_ptrs[0] as *mut crate::doom::p_lights::line_t
     }
+
+    /// The backing `sector_t` of fixture sector `i` (cross-module test
+    /// reuse: the p_doors C3-T7c reversal drives write `specialdata` and
+    /// read the mover fields directly).
+    pub(crate) unsafe fn sector(&mut self, i: usize) -> *mut c_ffi::sector_t
+        { self.sec_storage.as_mut_ptr().add(i) }
+
+    /// The backing `side_t` of fixture sidedef `i` (the p_doors drives
+    /// point `sides[sidenum]` at the fixture sector).
+    pub(crate) unsafe fn side(&mut self, i: usize) -> *mut c_ffi::side_t
+        { self.side_storage.as_mut_ptr().add(i) }
 
     unsafe fn busy(&self, i: usize) -> *mut c_void { self.sec_storage[i].specialdata }
 
@@ -232,8 +246,9 @@ impl Drop for GenFixture
     }
 }
 
-/// A player mobj (the ladders' `thing->player` probe).
-fn player_thing() -> &'static mut mobj_t
+/// A player mobj (the ladders' `thing->player` probe). `pub(crate)` for
+/// cross-module test reuse.
+pub(crate) fn player_thing() -> &'static mut mobj_t
 {
     let mo: &'static mut mobj_t = Box::leak(Box::new(unsafe { std::mem::zeroed() }));
     let p: &'static mut PlayerT = Box::leak(Box::new(unsafe { std::mem::zeroed() }));
@@ -242,8 +257,8 @@ fn player_thing() -> &'static mut mobj_t
     mo
 }
 
-/// A monster mobj (null player).
-fn monster_thing() -> &'static mut mobj_t
+/// A monster mobj (null player). `pub(crate)` for cross-module test reuse.
+pub(crate) fn monster_thing() -> &'static mut mobj_t
 {
     let mo: &'static mut mobj_t = Box::leak(Box::new(unsafe { std::mem::zeroed() }));
     mo.player = std::ptr::null_mut();

@@ -48,7 +48,7 @@ pub mod dispatch;
 pub mod events;
 
 #[cfg(test)]
-mod conformance;
+pub(crate) mod conformance;
 
 //* upstream-name shims: the seven spawners and the key check keep their
 //* reference names reachable at the module root (no `#[export_name]`

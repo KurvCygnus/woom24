@@ -19,6 +19,7 @@ use crate::doom::c_ffi as cffi;
 use crate::doom::c_ffi::mobj_t;
 use crate::doom::d_player::PlayerT;
 use crate::doom::m_fixed::FRACUNIT;
+use crate::doom::p_ceilng::{ceiling_t, T_MoveCeiling};
 use crate::doom::p_lights::{line_t, sector_t};
 use crate::doom::p_plats::{plat_t, T_PlatRaise};
 use crate::doom::p_setup::{sectors, sides};
@@ -267,35 +268,80 @@ pub unsafe extern "C" fn EV_VerticalDoor(line: *mut line_t, thing: *mut mobj_t)
         {
             1 | 26 | 27 | 28 | 117 =>
             {
-                if(*door).direction == -1 { (*door).direction = 1; }
-                else
+                // mbf21 (developer_spec.md:584-586, the "Fix T_VerticalDoor
+                // mistake" row -- a misnomer: the fix is this reversal gate;
+                // dsda p_doors.c:699-733): the identity-gated arm. dsda's
+                // `>= prboom_4` observable mapped onto the single-
+                // `specialdata` model: a `T_VerticalDoor` thinker gets the
+                // reversal toggle ("DEMOSYNC: we only read door->direction
+                // now if it really is a door"); a ceiling/crusher-class
+                // thinker is dsda's occupied non-door `ceilingdata` --
+                // return 0, no action; a plat/floor-class thinker is dsda's
+                // NULL `ceilingdata` -- fall through to the spawner below
+                // (overwriting `specialdata`, which the vanilla
+                // non-repeatable path already does).
+                if crate::doom::compat::queries::mbf21_vertical_door_identity()
                 {
-                    if(*thing).player.is_null() { return; }
                     let t_vdoor = Some(
                         core::mem::transmute::<
                             unsafe extern "C" fn(*mut vldoor_t),
                             unsafe extern "C" fn(*mut c_void),
                         >(T_VerticalDoor)
                     );
-                    let t_plat = Some(
-                        core::mem::transmute::<
-                            unsafe extern "C" fn(*mut plat_t),
-                            unsafe extern "C" fn(*mut c_void),
-                        >(T_PlatRaise)
-                    );
-                    if(*door).thinker.function.acp1 == t_vdoor { (*door).direction = -1; }
-                    else if (*door).thinker.function.acp1 == t_plat
+                    if (*door).thinker.function.acp1 == t_vdoor
                     {
-                        let plat = door as *mut plat_t;
-                        (*plat).wait = -1;
+                        if(*door).direction == -1 { (*door).direction = 1; }
+                        else
+                        {
+                            if(*thing).player.is_null() { return; }
+                            (*door).direction = -1;
+                        }
+                        return;
                     }
+                    let t_moveceiling = Some(
+                        core::mem::transmute::<
+                            unsafe extern "C" fn(*mut ceiling_t),
+                            unsafe extern "C" fn(*mut c_void),
+                        >(T_MoveCeiling)
+                    );
+                    if (*door).thinker.function.acp1 == t_moveceiling { return; }
+                    // plat/floor-class occupant: fall through to the spawner.
+                }
+                else
+                {
+                    // Frozen vanilla shape (doomgeneric p_doors.c:406-427):
+                    // the `direction` alias is read and written before (or
+                    // without) any identity check at every tier below mbf21.
+                    if(*door).direction == -1 { (*door).direction = 1; }
                     else
                     {
-                        eprintln!("EV_VerticalDoor: Tried to close something that wasn't a door.");
-                        (*door).direction = -1;
+                        if(*thing).player.is_null() { return; }
+                        let t_vdoor = Some(
+                            core::mem::transmute::<
+                                unsafe extern "C" fn(*mut vldoor_t),
+                                unsafe extern "C" fn(*mut c_void),
+                            >(T_VerticalDoor)
+                        );
+                        let t_plat = Some(
+                            core::mem::transmute::<
+                                unsafe extern "C" fn(*mut plat_t),
+                                unsafe extern "C" fn(*mut c_void),
+                            >(T_PlatRaise)
+                        );
+                        if(*door).thinker.function.acp1 == t_vdoor { (*door).direction = -1; }
+                        else if (*door).thinker.function.acp1 == t_plat
+                        {
+                            let plat = door as *mut plat_t;
+                            (*plat).wait = -1;
+                        }
+                        else
+                        {
+                            eprintln!("EV_VerticalDoor: Tried to close something that wasn't a door.");
+                            (*door).direction = -1;
+                        }
                     }
+                    return;
                 }
-                return;
             }
             _ => {}
         }
@@ -372,4 +418,203 @@ pub unsafe extern "C" fn EV_VerticalDoor(line: *mut line_t, thing: *mut mobj_t)
     // find the top and bottom of the movement range
     (*door).topheight = P_FindLowestCeilingSurrounding(sec);
     (*door).topheight -= 4 * FRACUNIT;
+}
+
+#[cfg(test)]
+mod tests
+{
+    use super::*;
+
+    use crate::doom::compat::complevel::{set_live_complevel, Complevel};
+    use crate::doom::compat::demo::clear_boom_demo_state;
+    use crate::doom::p_genlin::conformance::
+    {
+        boot_engine_once, monster_thing, player_thing, GenFixture,
+    };
+    use crate::doom::p_plats::plat_t;
+    use crate::doom::p_tick::thinker_t;
+    use crate::doom::violations::ENGINE_STATICS_TEST_LOCK;
+
+    /// Stamps a fabricated thinker's acp1 with a typed action fn (the
+    /// spawners' transmute shape).
+    unsafe fn arm_acp1<T>(thinker: *mut thinker_t, action: unsafe extern "C" fn(*mut T))
+    {
+        (*thinker).function.acp1 = Some(
+            core::mem::transmute::<
+                unsafe extern "C" fn(*mut T),
+                unsafe extern "C" fn(*mut c_void),
+            >(action)
+        );
+    }
+
+    /// Wires the fixture's trigger line as a special-1 door line whose
+    /// back side (`sidenum[1] = 0` -- the `side ^ 1` probe) faces fixture
+    /// sector 0.
+    unsafe fn wire_door_line(f: &mut GenFixture) -> *mut line_t
+    {
+        let l = f.trigger_line(1, 0);
+        (*l).sidenum[1] = 0;
+        (*f.side(0)).sector = f.sector(0);
+        l
+    }
+
+    /// The identity-gate flip (T8a audit row 2; dsda `p_doors.c:699-733`):
+    /// a ceiling/crusher-class occupant of `specialdata` is dsda's
+    /// occupied non-door `ceilingdata` -- at mbf21 the reversal returns
+    /// with NO action (no aliased read, no corruption, no new door).
+    /// Below the tier the frozen vanilla arm reads the aliased
+    /// `vldoor_t.direction` (which lands on `ceiling_t.speed`, offset 48
+    /// in both structs) and tramples it to -1 -- the pre-fix behavior,
+    /// byte-pinned per tier.
+    #[test]
+    fn mbf21_ceiling_occupant_is_left_alone_frozen_tiers_corrupt()
+    {
+        let _g = ENGINE_STATICS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        boot_engine_once();
+
+        unsafe
+        {
+            let mut f = GenFixture::new(0);
+            let line = wire_door_line(&mut f);
+            let ceiling =
+                Box::leak(Box::new(std::mem::zeroed::<ceiling_t>())) as *mut ceiling_t;
+            arm_acp1(&mut (*ceiling).thinker, T_MoveCeiling);
+
+            // mbf21: no action -- the ceiling bytes stand, no door spawns.
+            set_live_complevel(Complevel::Mbf21);
+            clear_boom_demo_state();
+            (*f.sector(0)).specialdata = ceiling as *mut c_void;
+            EV_VerticalDoor(line, player_thing());
+            assert_eq!((*ceiling).speed, 0, "mbf21: the ceiling thinker is untouched");
+            assert_eq!(
+                (*f.sector(0)).specialdata,
+                ceiling as *mut c_void,
+                "mbf21: no new door spawns over the ceiling"
+            );
+
+            // Frozen half: the aliased corruption write at every lower tier.
+            for tier in [Complevel::Vanilla, Complevel::Boom, Complevel::Mbf]
+            {
+                set_live_complevel(tier);
+                clear_boom_demo_state();
+                (*ceiling).speed = 0;
+                (*f.sector(0)).specialdata = ceiling as *mut c_void;
+                EV_VerticalDoor(line, player_thing());
+                assert_eq!(
+                    (*ceiling).speed, -1,
+                    "{tier:?}: the aliased corruption write"
+                );
+                assert_eq!(
+                    (*f.sector(0)).specialdata,
+                    ceiling as *mut c_void,
+                    "{tier:?}: the frozen arm still spawns no door"
+                );
+            }
+        }
+
+        set_live_complevel(Complevel::Vanilla);
+        clear_boom_demo_state();
+    }
+
+    /// The plat-class mapping (the audit's structural decision (b)): a
+    /// `T_PlatRaise` occupant is dsda's NULL `ceilingdata` (the plat lives
+    /// in `floordata` there) -- at mbf21 the reversal falls through and a
+    /// fresh door spawns over `specialdata`, the plat untouched; below the
+    /// tier the frozen arm flips `plat.wait` to -1 and spawns nothing.
+    #[test]
+    fn mbf21_plat_occupant_falls_through_to_the_spawner()
+    {
+        let _g = ENGINE_STATICS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        boot_engine_once();
+
+        unsafe
+        {
+            let mut f = GenFixture::new(0);
+            let line = wire_door_line(&mut f);
+            let plat = Box::leak(Box::new(std::mem::zeroed::<plat_t>())) as *mut plat_t;
+            arm_acp1(&mut (*plat).thinker, T_PlatRaise);
+            (*plat).wait = 3;
+
+            // mbf21: the fall-through -- a fresh vldoor_t takes the slot.
+            set_live_complevel(Complevel::Mbf21);
+            clear_boom_demo_state();
+            (*f.sector(0)).specialdata = plat as *mut c_void;
+            EV_VerticalDoor(line, player_thing());
+            let new_door = (*f.sector(0)).specialdata as *mut vldoor_t;
+            assert_ne!(
+                new_door,
+                plat as *mut vldoor_t,
+                "mbf21: a fresh door spawned"
+            );
+            assert_eq!((*new_door).direction, 1, "mbf21: the fresh door opens");
+            assert_eq!((*plat).wait, 3, "mbf21: the plat is untouched");
+
+            // Vanilla pin: the frozen wait flip, no new door.
+            set_live_complevel(Complevel::Vanilla);
+            clear_boom_demo_state();
+            (*f.sector(0)).specialdata = plat as *mut c_void;
+            EV_VerticalDoor(line, player_thing());
+            assert_eq!((*plat).wait, -1, "vanilla: the plat.wait flip");
+            assert_eq!(
+                (*f.sector(0)).specialdata,
+                plat as *mut c_void,
+                "vanilla: no new door"
+            );
+        }
+
+        set_live_complevel(Complevel::Vanilla);
+        clear_boom_demo_state();
+    }
+
+    /// The identity pass-through: a real `T_VerticalDoor` occupant keeps
+    /// the reversal toggle at mbf21 exactly like the frozen arm -- a
+    /// closing door is reopened by anyone (a monster included), an
+    /// opening/waiting door is closed by a player, and a monster pressing
+    /// a moving door takes the no-action return WITHOUT the plat-class
+    /// fall-through spawning a second door. Same inputs pinned at Vanilla
+    /// through the frozen arm.
+    #[test]
+    fn mbf21_real_door_reversal_matches_the_frozen_arm()
+    {
+        let _g = ENGINE_STATICS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        boot_engine_once();
+
+        unsafe
+        {
+            for tier in [Complevel::Mbf21, Complevel::Vanilla]
+            {
+                set_live_complevel(tier);
+                clear_boom_demo_state();
+
+                let mut f = GenFixture::new(0);
+                let line = wire_door_line(&mut f);
+                let door = Box::leak(Box::new(std::mem::zeroed::<vldoor_t>())) as *mut vldoor_t;
+                arm_acp1(&mut (*door).thinker, T_VerticalDoor);
+                (*f.sector(0)).specialdata = door as *mut c_void;
+
+                // Closing door + monster: reopens.
+                (*door).direction = -1;
+                EV_VerticalDoor(line, monster_thing());
+                assert_eq!((*door).direction, 1, "{tier:?}: monster reopens");
+
+                // Moving/open door + monster: no action, no spawn.
+                (*door).direction = 1;
+                EV_VerticalDoor(line, monster_thing());
+                assert_eq!((*door).direction, 1, "{tier:?}: monster leaves it");
+                assert_eq!(
+                    (*f.sector(0)).specialdata,
+                    door as *mut c_void,
+                    "{tier:?}: no second door spawns"
+                );
+
+                // Open door + player: starts closing.
+                (*door).direction = 0;
+                EV_VerticalDoor(line, player_thing());
+                assert_eq!((*door).direction, -1, "{tier:?}: player closes");
+            }
+        }
+
+        set_live_complevel(Complevel::Vanilla);
+        clear_boom_demo_state();
+    }
 }
