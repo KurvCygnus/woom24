@@ -289,6 +289,21 @@ pub enum Feature
     /// `pr_opendoor` class -- its first consumer. Vanilla/Boom arms
     /// untouched.
     MbfDoorStuck,
+    /// The MBF-era DeHacked codepointer family (F3-C C3-T7c3): the base
+    /// `deh_bexptrs[]` rows past vanilla's `A_BrainExplode` -- killough's
+    /// `A_Detonate`/`A_Mushroom` and the 11/98 batch -- run at runtime.
+    /// dsda gates the whole family below LxDoom
+    /// (`p_enemy.c:3056-3058`, `compatibility_level <
+    /// lxdoom_1_compatibility` -> return, the
+    /// `PC_APPLY_MBF_CODEPOINTERS_TO_ANY_COMPLEVEL` force-apply runtime
+    /// option aside), and at this tree's tier set the reference enum
+    /// (`doomtype.h:120-135`) puts Vanilla (doom2_19) and Boom
+    /// (boom_202) below lxdoom_1 while MBF/MBF21 sort above it -- so the
+    /// capability rides the Mbf and Mbf21 profiles and the gate is the
+    /// reference's observable there. Resolution of the names in the deh
+    /// applier stays tier-blind (the C3 decision); this gates only the
+    /// bodies.
+    MbfDehCodepointers,
 }
 
 /// Every capability, in definition order.
@@ -327,4 +342,5 @@ pub const ALL: &[Feature] =
         Feature::MbfFriends,
         Feature::MbfEngineFixes,
         Feature::MbfDoorStuck,
+        Feature::MbfDehCodepointers,
     ];

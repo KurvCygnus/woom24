@@ -249,6 +249,9 @@ mod tests
                 Feature::MbfFriends,
                 Feature::MbfEngineFixes,
                 Feature::MbfDoorStuck,
+                // T7c3: the MBF-era deh codepointer family (dsda's
+                // lxdoom gate -- the enum puts the MBF family above it).
+                Feature::MbfDehCodepointers,
             ] as &[Feature]
         );
         //* Mbf21's arm (F3-C C1): "full boom & mbf spec, plus the
@@ -291,6 +294,9 @@ mod tests
                 Feature::MbfFriends,
                 Feature::MbfEngineFixes,
                 Feature::MbfDoorStuck,
+                // T7c3: the MBF-era deh codepointer family (dsda's
+                // lxdoom gate -- the enum puts the MBF family above it).
+                Feature::MbfDehCodepointers,
             ] as &[Feature]
         );
         // Every capability is answered by AT LEAST ONE tier: a capability

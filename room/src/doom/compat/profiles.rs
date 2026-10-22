@@ -122,6 +122,10 @@ pub fn profile(c: Complevel) -> &'static [Feature]
                 //* (mbf p_enemy.c:416-417, `MbfDoorStuck`).
                 Feature::MbfEngineFixes,
                 Feature::MbfDoorStuck,
+                //* F3-C C3-T7c3: the MBF-era deh codepointer family
+                //* (`A_Mushroom` first; dsda's lxdoom_1 gate -- the
+                //* enum puts MBF above it, Vanilla/Boom below).
+                Feature::MbfDehCodepointers,
             ],
         Complevel::Mbf21 =>
             &[
@@ -174,6 +178,10 @@ pub fn profile(c: Complevel) -> &'static [Feature]
                 Feature::MbfFriends,
                 Feature::MbfEngineFixes,
                 Feature::MbfDoorStuck,
+                //* The Mbf row's tail rides here too (the interim-arm
+                //* note above) -- the MBF-era deh codepointer family is
+                //* live at 21 (T7c3).
+                Feature::MbfDehCodepointers,
             ],
     }
 }

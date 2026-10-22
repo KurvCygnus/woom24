@@ -287,8 +287,8 @@ pub use mancubus::{
     action_fat_attack3 as A_FatAttack3, action_fat_raise as A_FatRaise,
 };
 pub use map_events::{
-    action_boss_death as A_BossDeath, action_explode as A_Explode,
-    action_keen_die as A_KeenDie,
+    action_boss_death as A_BossDeath, action_explode as A_Explode, action_keen_die as A_KeenDie,
+    action_mushroom as A_Mushroom,
 };
 pub use revenant::{
     action_skel_fist as A_SkelFist, action_skel_missile as A_SkelMissile,

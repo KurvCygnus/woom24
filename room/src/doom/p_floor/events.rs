@@ -284,6 +284,13 @@ pub unsafe extern "C" fn EV_BuildStairs(line: *mut line_t, stype: c_int) -> c_in
 
         if !(*sec).specialdata.is_null() { continue; }
 
+        // The outer cursor's own value at this stair's start -- dsda's
+        // separate index keeps this all along (`p_floor.c:849`, the
+        // FIND_SECTORS entry value), while this tree shares one `secnum`
+        // between the outer search and the inner walk. Pure local: no
+        // sim effect below the restore arm.
+        let start_secnum: c_int = secnum;
+
         rtn = 1;
         let mut floor = Z_Malloc(
             std::mem::size_of::<floormove_t>() as c_int,
@@ -395,6 +402,31 @@ pub unsafe extern "C" fn EV_BuildStairs(line: *mut line_t, stype: c_int) -> c_in
                 break;
             }
             if ok == 0 { break; }
+        }
+
+        // mbf21 (dsda `p_floor.c:933-958`): the outer tag-search cursor
+        // is comp-gated there, and the two sides split around the cursor
+        // shape this tree walks. With the bit SET (the mbf21 default
+        // row, `developer_spec.md:566`) dsda re-positions its sector
+        // list to resume ABOVE the stair tip -- the vanilla trash the
+        // inner walk already leaves this cursor in (the T7b
+        // `secnum = newsecnum` restore), so the set side is the
+        // reference shape at this tier by construction and needs no
+        // arm. With the bit CLEAR dsda leaves its untouched cursor at
+        // the builder's own entry -- Boom's fixed resume
+        // (`boom p_floor.c:803` `secnum = osecnum`, which MBF 2.03
+        // keeps for the cleared byte, `mbf p_floor.c:805-808`) -- which
+        // this arm reproduces by winding the shared cursor back to the
+        // start sector so the next `P_FindSectorFromLineTag` scans from
+        // just past it. Below mbf21 the arm is dead and the tiers keep
+        // their landed bytes: vanilla trashes forever (the doomgeneric
+        // anchor), and the MBF/Boom restore shapes (plus the
+        // :940-948 buggy-emulation corner, whose `mbf <= level <
+        // prboom_3` range selects this tree's Mbf tier) are those
+        // tiers' own ledgered business (T8a audit row 3).
+        if crate::doom::compat::queries::mbf21_stair_outer_restore()
+        {
+            secnum = start_secnum;
         }
     }
     rtn
@@ -516,6 +548,48 @@ mod tests
                 (*base.add(i)).linecount = 1;
                 (*base.add(i)).lines = line_ptrs.as_mut_ptr().add(i);
             }
+            StairFixture { sec_storage, line_storage, line_ptrs }
+        }
+
+        /// The T7c3 outer-cursor discriminator: a walked chain whose tip
+        /// is UNTAGGED, flanked by standalone tag-7 sectors BELOW the
+        /// tip (`sB`, number 1) and ABOVE it (`sHi`, number 3). The
+        /// chain builds `s0` (number 0, the trigger) -> `sTip`
+        /// (number 2) and trashes the cursor to the tip, so the cursor
+        /// shapes split on who gets their own stair afterwards:
+        /// resume-above-tip (vanilla trash == dsda's mbf21 comp-SET
+        /// "correct" re-position, `p_floor.c:949-957`) builds `sHi` and
+        /// skips `sB`; resume-from-start (dsda's comp-CLEAR untouched
+        /// cursor) builds `sB` then `sHi`; dsda's MBF-range buggy arm
+        /// (`:940-948`, `mbf <= level < prboom_3` = this tree's Mbf
+        /// tier) re-positions by the tip's LIST POSITION and kills the
+        /// search on an untagged tip -- neither gets one.
+        unsafe fn split_tagged() -> Self
+        {
+            let mut sec_storage: Vec<cffi::sector_t> =
+                (0..4).map(|_| unsafe { std::mem::zeroed() }).collect();
+            let mut line_storage: Vec<cffi::line_t> =
+                (0..1).map(|_| unsafe { std::mem::zeroed() }).collect();
+            let mut line_ptrs: Vec<*mut c_void> = Vec::with_capacity(1);
+
+            let base = sec_storage.as_mut_ptr();
+            (*base).tag = 7; // s0: the trigger
+            (*base).floorheight = 64 * FRACUNIT;
+            (*base.add(1)).tag = 7; // sB: standalone, below the tip
+            (*base.add(1)).floorheight = 16 * FRACUNIT;
+            (*base.add(2)).floorheight = 8 * FRACUNIT; // sTip: untagged chain tip
+            (*base.add(3)).tag = 7; // sHi: standalone, above the tip
+            (*base.add(3)).floorheight = 4 * FRACUNIT;
+
+            let l = line_storage.as_mut_ptr();
+            (*l).flags = LinedefFlag::TWOSIDED as i16;
+            (*l).tag = 7; // the trigger line tags s0
+            (*l).frontsector = base as *mut _;
+            (*l).backsector = base.add(2) as *mut _;
+            line_ptrs.push(l as *mut c_void);
+            (*base).linecount = 1;
+            (*base).lines = line_ptrs.as_mut_ptr();
+
             StairFixture { sec_storage, line_storage, line_ptrs }
         }
 
@@ -682,6 +756,118 @@ mod tests
         unsafe { StairFixture::restore(before); }
 
         // Restore the session defaults for the rest of the binary.
+        set_live_complevel(Complevel::Vanilla);
+        clear_boom_demo_state();
+    }
+
+    /// The mbf21 outer-cursor gate, through the real walk: comp_stairs
+    /// SET (the default row) keeps the trash cursor -- the tagged sector
+    /// below the tip is skipped and the one above it starts its own
+    /// stair, exactly dsda's "correct" re-position and provably NOT the
+    /// `:940-948` buggy shape (which would skip `sHi` too on an
+    /// untagged tip). comp_stairs CLEAR winds the cursor back to the
+    /// builder's own start (dsda's untouched outer index), so `sB` gets
+    /// its own stair. Below mbf21 the arm is dead by construction: the
+    /// landed trash shape is byte-frozen (the ledger records the
+    /// dsda-mbf deltas: comp-CLEAR restore, and the buggy arm's
+    /// kill-on-untagged-tip).
+    #[test]
+    fn mbf21_stair_outer_cursor_is_dsda_exact()
+    {
+        use crate::doom::compat::demo::{latch_mbf_demo_state, MbfDemoState, MbfKnobs};
+
+        let _g = ENGINE_STATICS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        boot_engine_once();
+
+        let mut fx = unsafe { StairFixture::split_tagged() };
+        let before = unsafe { fx.install() };
+
+        let mut run = | comp_stairs: u8, label: &str | unsafe
+        {
+            // Fresh specialdata per arm (the previous run's thinkers
+            // would busy-block everything).
+            for sec in fx.sec_storage.iter_mut() { sec.specialdata = std::ptr::null_mut(); }
+
+            set_live_complevel(Complevel::Mbf21);
+            latch_mbf_demo_state(MbfDemoState
+            {
+                knobs: MbfKnobs::default(),
+                comp:
+                {
+                    let mut comp = [0u8; 32];
+                    comp[16] = comp_stairs;
+                    comp
+                },
+            });
+
+            let rtn = EV_BuildStairs(
+                fx.line_ptrs[0] as *mut cffi::line_t as *mut _,
+                stair_build8,
+            );
+            assert_eq!(rtn, 1, "{label}: the stair starts");
+
+            // The chain always builds both steps.
+            let f0 = fx.thinker(0);
+            assert!(!f0.is_null(), "{label}: s0 thinker joined");
+            assert_eq!((*f0).floordestheight, 72 * FRACUNIT, "{label}: s0 dest");
+            let ftip = fx.thinker(2);
+            assert!(!ftip.is_null(), "{label}: the chain reached the tip");
+            // The tip is a chain STEP: the running height carried one
+            // increment past the trigger's 72 (the T7b walk semantics).
+            assert_eq!((*ftip).floordestheight, 80 * FRACUNIT, "{label}: tip dest");
+
+            (fx.thinker(1), fx.thinker(3))
+        };
+
+        // comp SET (the mbf21 default row): resume above the tip.
+        let (fb, fhi) = run(1, "comp set");
+        assert!(fb.is_null(), "comp set: the below-tip sector is skipped");
+        assert!(!fhi.is_null(), "comp set: the above-tip sector starts its own stair");
+        unsafe { assert_eq!((*fhi).floordestheight, 12 * FRACUNIT, "comp set: sHi dest"); }
+
+        // comp CLEAR: dsda's untouched cursor resumes from the start
+        // sector -- sB starts its own stair, then sHi follows.
+        let (fb, fhi) = run(0, "comp clear");
+        assert!(!fb.is_null(), "comp clear: the below-tip sector gets its own stair");
+        unsafe { assert_eq!((*fb).floordestheight, 24 * FRACUNIT, "comp clear: sB dest"); }
+        assert!(!fhi.is_null(), "comp clear: the above-tip sector starts its own stair");
+
+        // The lower-tier freeze: whatever the (unlatched) comp state,
+        // the landed trash cursor stands -- sB skipped, sHi built.
+        set_live_complevel(Complevel::Vanilla);
+        clear_boom_demo_state();
+        unsafe
+        {
+            for sec in fx.sec_storage.iter_mut() { sec.specialdata = std::ptr::null_mut(); }
+
+            let rtn = EV_BuildStairs(
+                fx.line_ptrs[0] as *mut cffi::line_t as *mut _,
+                stair_build8,
+            );
+            assert_eq!(rtn, 1, "vanilla: the stair starts");
+            assert!(fx.thinker(1).is_null(), "vanilla: the below-tip sector stays skipped");
+            assert!(!fx.thinker(3).is_null(), "vanilla: the above-tip sector still builds");
+        }
+
+        // The Mbf tier rides the same frozen shape (its own restore
+        // shapes are the audit row's ledgered business).
+        set_live_complevel(Complevel::Mbf);
+        clear_boom_demo_state();
+        unsafe
+        {
+            for sec in fx.sec_storage.iter_mut() { sec.specialdata = std::ptr::null_mut(); }
+
+            let rtn = EV_BuildStairs(
+                fx.line_ptrs[0] as *mut cffi::line_t as *mut _,
+                stair_build8,
+            );
+            assert_eq!(rtn, 1, "mbf: the stair starts");
+            assert!(fx.thinker(1).is_null(), "mbf: the below-tip sector stays skipped");
+            assert!(!fx.thinker(3).is_null(), "mbf: the above-tip sector still builds");
+        }
+
+        // Restore the session defaults for the rest of the binary.
+        unsafe { StairFixture::restore(before); }
         set_live_complevel(Complevel::Vanilla);
         clear_boom_demo_state();
     }

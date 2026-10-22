@@ -375,6 +375,11 @@ const COMP_FALLOFF: usize = 9;
 const COMP_PURSUIT: usize = 12;
 const COMP_DOORSTUCK: usize = 13;
 const COMP_STAYLIFT: usize = 14;
+/// comp_stairs (16) -- the stair walk's outer-cursor byte. The Boom
+/// gate-B query [`stairs`] models the STEP-ORDER byte at the Boom tier
+/// (gate_b/`BoomStairs`); the mbf21 outer-cursor consumer below reads
+/// the comp vector directly (`mbf21_stair_outer_restore`).
+const COMP_STAIRS: usize = 16;
 
 /// Gate-C arm: the capability is enabled at the tier AND the MBF demo's
 /// comp flag `bit` is zero -- comp=1 restores the vanilla arm of the
@@ -472,6 +477,22 @@ pub fn telefrag_bosses() -> bool { gate_c(Feature::MbfCompVector, COMP_TELEFRAG)
 /// ledge walk. The P_Move/p_map sites are F2-M4-T4.
 pub fn controlled_dropoffs() -> bool { gate_c(Feature::MbfCompVector, COMP_DROPOFF) }
 
+/// The `!dropoff` permit half of dsda's comp_dropoff clip
+/// (F3-C C3-T7c3; `p_map.c:1622-1628`): at mbf21, with the comp byte
+/// set and no ledgeblock, the `> 24` clip blocks a move only when the
+/// caller forbade dropping (`dropoff == 0`) -- at that tier the clip's
+/// third disjunct (`!PC_NO_DROPOFF && mbf_features &&
+/// compatibility_level <= prboom_2_compatibility`) is dead
+/// (`mbf21_compatibility` sorts above `prboom_3` in the reference enum,
+/// `doomtype.h:120-135`), so the permit is the whole live guard. Below
+/// mbf21 this answers false and the plain test stays the reference
+/// answer: the parameter is always 0 at Vanilla/Boom (the MBF callers
+/// do not exist there), and at Mbf the disjunct is LIVE
+/// (`mbf_compatibility <= prboom_2_compatibility` -- both in range),
+/// which is exactly what keeps dsda's clip unconditional there. The
+/// consumer is `p_map/move.rs`'s comp_dropoff branch.
+pub fn mbf21_comp_dropoff_permit() -> bool { is_mbf21() }
+
 /// Whether gravity-affected things walk off ledges in `P_ZMovement`
 /// (`mbf p_mobj.c:626-640`: `!comp[comp_falloff] && demo_version >=
 /// 203`). The site landed F3-B item 2's z half: the thinker's at-rest
@@ -500,6 +521,21 @@ pub fn monsters_stay_on_lifts() -> bool { gate_c(Feature::MbfCompVector, COMP_ST
 /// demo-latched comp or knob data. The `Mbf21*` semantic queries below
 /// wrap this so call sites never mention `Complevel`.
 fn is_mbf21() -> bool { crate::doom::compat::complevel::live_complevel() == crate::doom::compat::complevel::Complevel::Mbf21 }
+
+/// Whether the MBF-era DeHacked codepointer family runs (F3-C C3-T7c3):
+/// dsda's lxdoom gate in front of every base-table MBF pointer body
+/// (`p_enemy.c:3056-3058` -- `compatibility_level <
+/// lxdoom_1_compatibility` -> return, `A_Mushroom` and the killough
+/// 11/98 batch; `A_Detonate` carries the same guard). The reference
+/// enum (`doomtype.h:120-135`) puts Vanilla (doom2_19) and Boom
+/// (boom_202) below lxdoom_1 and MBF/MBF21 above it, so at this tree's
+/// tier set the gate is exactly the [`Feature::MbfDehCodepointers`]
+/// capability (Mbf + Mbf21 profiles). Name RESOLUTION in the deh
+/// applier stays tier-blind (the C3 decision); this gates only the
+/// bodies, and `PC_APPLY_MBF_CODEPOINTERS_TO_ANY_COMPLEVEL` (dsda's
+/// force-apply runtime option) is not modeled, like every
+/// `prboom_comp[]` static.
+pub fn mbf_deh_codepointers() -> bool { enabled(Feature::MbfDehCodepointers) }
 
 /// Whether the 28 mbf21 codepointer BODIES are live (F3-C C3): the
 /// reference's `mbf21` global -- every one of the new pointer bodies
@@ -782,6 +818,24 @@ pub fn mbf21_tag_scrollers() -> bool { is_mbf21() }
 /// comp[28] cannot arm it, exactly like the reference. The consumer
 /// is `p_map/move.rs`'s `try_move_dropoff` ledge clip.
 pub fn ledge_blocking() -> bool { is_mbf21() && mbf_comp(28) }
+
+/// comp_stairs (16) CLEAR at the mbf21 tier (F3-C C3-T7c3): dsda's
+/// outer stair cursor is left untouched (`p_floor.c:933-958` -- the
+/// `if (comp[comp_stairs])` re-positioning block is skipped), so the
+/// outer tag search resumes from the stair builder's OWN start sector
+/// -- Boom's fixed cursor (`boom p_floor.c:803` `secnum = osecnum`,
+/// which MBF 2.03 keeps for the cleared byte too, `mbf p_floor.c:805-808`)
+/// -- instead of from the stair tip. With the bit SET (the mbf21
+/// default row carries it 1, `developer_spec.md:566`) dsda re-positions
+/// to resume ABOVE the tip -- the vanilla trash this tree's cursor
+/// already carries unconditionally (the T7b `secnum = newsecnum`
+/// restore) -- so the set side needs no arm and this query is its
+/// complement. mbf21-scoped like [`ledge_blocking`]: below the tier the
+/// outer shape is byte-frozen (Vanilla trashes forever, `vendor/
+/// doomgeneric/p_floor.c:528`; the MBF/Boom restore shapes are the
+/// tiers' own ledgered business, recorded in the T8a audit row 3).
+/// The consumer is `p_floor/events.rs`'s `EV_BuildStairs` tail.
+pub fn mbf21_stair_outer_restore() -> bool { is_mbf21() && !mbf_comp(COMP_STAIRS) }
 
 /// comp_friendlyspawn (29): `A_Spawn`'s new thing inherits the
 /// source's friend flag when the comp bit is SET (`mbf_features &&
@@ -1141,6 +1195,13 @@ mod tests
                         // `mbf_gate_c_queries_follow_the_latch`).
                         | Feature::MbfEngineFixes
                         | Feature::MbfDoorStuck
+                        // F3-C C3-T7c3: the MBF-era deh codepointer
+                        // family. Its query `mbf_deh_codepointers` is
+                        // live only in the Mbf/Mbf21 columns (dsda's
+                        // lxdoom gate), exercised by the A_Mushroom
+                        // body tests rather than this Vanilla/Boom
+                        // matrix.
+                        | Feature::MbfDehCodepointers
                 ),
                 "unhandled capability {cap:?}"
             );

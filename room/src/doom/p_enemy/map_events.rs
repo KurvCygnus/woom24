@@ -3,7 +3,10 @@
 //! dispatcher (with its private pre/post-ultimate episode/map matrix
 //! `check_boss_end`), and the barrel/rocket radius blast -- bit-exact
 //! with `A_KeenDie` / `CheckBossEnd` / `A_BossDeath` / `A_Explode` of
-//! `vendor/doomgeneric/p_enemy.c`.
+//! `vendor/doomgeneric/p_enemy.c`. The MBF-era `A_Mushroom`
+//! (`action_mushroom`) rides here too -- it opens with the
+//! `A_Explode` blast -- ported from the MBF 2.03 / dsda references,
+//! not the vanilla anchor.
 
 #![allow(non_upper_case_globals, non_snake_case, non_camel_case_types)]
 
@@ -15,11 +18,15 @@ use crate::doom::c_ffi::{line_t, vertex_t};
 use crate::doom::doomstat::{gamemode, gameversion};
 use crate::doom::d_player::{players, MAXPLAYERS};
 use crate::doom::g_game::{gameepisode, gamemap, playeringame, G_ExitLevel};
-use crate::doom::info::{MT_BABY, MT_BRUISER, MT_CYBORG, MT_FATSO, MT_SPIDER};
+use crate::doom::info::{
+    MF_NOGRAVITY, MT_BABY, MT_BRUISER, MT_CYBORG, MT_FATSHOT, MT_FATSO, MT_SPIDER, MobjInfo,
+};
+use crate::doom::m_fixed::{fixed_t, FixedMul, FRACBITS, FRACUNIT};
 use crate::doom::p_doors::EV_DoDoor;
 use crate::doom::p_floor::EV_DoFloor;
 use crate::doom::p_map::P_RadiusAttack;
-use crate::doom::p_mobj::P_MobjThinker;
+use crate::doom::p_maputl::P_AproxDistance;
+use crate::doom::p_mobj::{P_MobjThinker, P_SpawnMissile};
 use crate::doom::p_telept::mobj_t;
 use crate::doom::p_tick::{thinkercap, thinker_t};
 use crate::types::Boolean;
@@ -328,6 +335,80 @@ pub unsafe extern "C" fn action_explode(thingy: *mut mobj_t)
     );
 }
 
+/// Action function for the MBF mushroom-cloud explosion (killough
+/// 10/98, "Original idea: Linguica"; dehacked-only -- no vanilla state
+/// row names it, so a BEX `[CODEPTR]` patch is the only way in).
+/// A normal [`action_explode`] blast first, then a ring of `MT_FATSHOT`
+/// fireballs launched in 8-unit horizontal steps over `[-n, n]`
+/// (`n = actor->info->damage`), each aimed `misc1` high and slowed by
+/// the `misc2` scale, with `MF_NOGRAVITY` cleared so the debris falls.
+///
+/// mbf21 baseline: MBF 2.03's shape -- "Changed in pr+, reverted for
+/// mbf21" (`developer_spec.md:615-617`, dsda commit `a330db45`): the
+/// state's `misc1`/`misc2` frame parameters with the `4*FRACUNIT` /
+/// `FRACUNIT/2` defaults (`mbf p_enemy.c:2072-2095`; dsda
+/// `p_enemy.c:3048-3082`, whose `use_misc = mbf21 || (mbf && !PC...)`
+/// is true at both of this tree's MBF-family tiers -- the
+/// `PC_DO_NOT_USE_MISC12_FRAME_PARAMETERS_IN_A_MUSHROOM` runtime option
+/// is not modeled here, like every `prboom_comp[]` static, and its
+/// default (off) is the shape both references compute). There are no
+/// fire/fortune-style arg variants in dsda: `misc1` is the height
+/// scale, `misc2` the speed scale, and `n` is always the thing's
+/// damage column. The body draws no RNG of its own (the blast and the
+/// `P_SpawnMissile` aim are deterministic; the shadow jitter only
+/// exists for `MF_SHADOW` spawners).
+///
+/// # Safety
+///
+/// `actor` must be non-null with a non-null `state` and `info`; the
+/// zone heap and thinker list must be initialised (the spawns allocate).
+#[doc(alias = "A_Mushroom")]
+#[export_name = "A_Mushroom"]
+pub unsafe extern "C" fn action_mushroom(actor: *mut mobj_t)
+{
+    // dsda's family gate (`p_enemy.c:3056-3058`): MBF-era codepointers
+    // no-op below LxDoom. At this tree's tiers that is exactly Vanilla
+    // (doom2_19) and Boom (boom_202), both sorting below lxdoom_1 in
+    // the reference enum (`doomtype.h:120-135`), while Mbf/Mbf21 sit
+    // above it -- the capability encodes that split.
+    if !crate::doom::compat::queries::mbf_deh_codepointers() { return; }
+
+    // killough's state parameters (`mbf p_enemy.c:2075-2078`): nonzero
+    // frame misc1/misc2 win, else the vanilla-equivalent defaults.
+    let state = (*actor).state as *mut crate::doom::info::State;
+    let misc1: fixed_t = if (*state).misc1 != 0 { (*state).misc1 } else { 4 * FRACUNIT };
+    let misc2: fixed_t = if (*state).misc2 != 0 { (*state).misc2 } else { FRACUNIT / 2 };
+    let n: c_int = (*((*actor).info as *mut MobjInfo)).damage;
+
+    action_explode(actor); // make normal explosion
+
+    let mut i: c_int = n.wrapping_neg();
+    while i <= n
+    {
+        let mut j: c_int = n.wrapping_neg();
+        while j <= n
+        {
+            let mut target: mobj_t = *actor;
+            // ! Deh-authored values (`info->damage` is a patchable Thing
+            // column, `misc1`/`misc2` come from the patch) are unbounded,
+            // so every arithmetic they touch wraps explicitly -- matching
+            // gcc's release-wrap (the attack-triple policy, 91c0506). The
+            // `<< FRACBITS` shifts cannot trap (16 < 32; the sign-bit
+            // spillover is the gcc `sal` shape).
+            target.x = target.x.wrapping_add(i << FRACBITS);
+            target.y = target.y.wrapping_add(j << FRACBITS);
+            target.z = target.z.wrapping_add(P_AproxDistance(i, j).wrapping_mul(misc1));
+            let mo = P_SpawnMissile(actor, &mut target, MT_FATSHOT);
+            (*mo).momx = FixedMul((*mo).momx, misc2);
+            (*mo).momy = FixedMul((*mo).momy, misc2);
+            (*mo).momz = FixedMul((*mo).momz, misc2);
+            (*mo).flags &= !MF_NOGRAVITY; // make debris fall under gravity
+            j = j.wrapping_add(8);
+        }
+        i = i.wrapping_add(8);
+    }
+}
+
 #[cfg(test)]
 mod tests
 {
@@ -579,4 +660,308 @@ mod tests
             drop(world);
         }
     }
+
+    //* --- A_Mushroom (F3-C C3-T7c3) ------------------------------------------
+
+    /// The deh name-table seam: both spellings resolve to the landed
+    /// body (the table stores the short mnemonic and strips the `A_`
+    /// prefix on lookup), and the post-pass reverse lookup spells the
+    /// reference's full form (dsda's base-table row is
+    /// `{A_Mushroom, "A_Mushroom"}`, `d_deh.c:1500`).
+    #[test]
+    fn mushroom_resolves_through_the_deh_name_table()
+    {
+        use crate::doom::info::{deh_action_by_name, deh_action_name_by_ptr};
+
+        // SAFETY: type-level transmute only -- the table's zero-arg
+        // convention vs the body's `mobj_t *` spelling, mirroring the
+        // applier's write site; the pointer is never called here.
+        let as_fn0: unsafe extern "C" fn() = unsafe
+        {
+            std::mem::transmute::<
+                unsafe extern "C" fn(*mut mobj_t),
+                unsafe extern "C" fn(),
+            >(super::action_mushroom)
+        };
+
+        for name in ["A_Mushroom", "Mushroom"]
+        {
+            let resolved = deh_action_by_name(name).unwrap_or_else(|| panic!("{name} resolves"));
+            assert!(std::ptr::fn_addr_eq(resolved, as_fn0), "{name} is the landed body");
+        }
+        assert_eq!(deh_action_name_by_ptr(as_fn0), Some("Mushroom"));
+    }
+
+    /// The mbf21 behavior shape through the real spawn engine: the
+    /// blast plus the 8-step fireball ring over `[-n, n]` (damage 8 ->
+    /// 3x3 = 9 `MT_FATSHOT` debris), each with `MF_NOGRAVITY` cleared
+    /// and targeted at the spawner. The state `misc1`/`misc2` frame
+    /// parameters are the live scales (misc2 halves the momenta at
+    /// `FRACUNIT/2`), and the zeroed-state default run reproduces the
+    /// `4*FRACUNIT` / `FRACUNIT/2` shape (`mbf p_enemy.c:2075-2078`).
+    #[test]
+    fn mushroom_launches_the_ring_per_the_state_and_default_args()
+    {
+        use crate::doom::d_player::players;
+        use crate::doom::info::{states, MF_NOGRAVITY, MT_FATSHOT, S_VILE_HEAL1};
+        use crate::doom::m_fixed::{FixedMul, FRACUNIT};
+        use crate::doom::m_random::{prndindex, rndindex};
+        use crate::doom::p_enemy::mbf21::test_support::{
+            boot_spawn_engine_once, info_of, mobj, World
+        };
+        use crate::doom::p_setup::sectors;
+        use crate::doom::s_sound::snd_channels;
+
+        // World::install() holds the engine-statics lock for the whole
+        // test (the states mutation below rides under it).
+        boot_spawn_engine_once();
+
+        let _world = World::install(); // Mbf21, comp defaults clear
+
+        // The missile spawn path plays the debris' `seesound` with the
+        // mobj as origin: give the sound mixer a fabricated listener
+        // (players[0].mo is null in the fabricated world and the
+        // attenuation pass derefs it).
+        let listener: Box<mobj_t> = Box::new(unsafe { std::mem::zeroed() });
+        let listener: *mut mobj_t = Box::into_raw(listener);
+        let old_listener_mo = unsafe { players[0].mo };
+        // snd_channels 0 keeps the channel walk (and the mixer's
+        // uninitialized channel table) out of the test entirely.
+        let old_snd_channels = unsafe { snd_channels };
+        unsafe { snd_channels = 0; }
+        // An open span on the fabricated sector: the debris' half-step
+        // probe (P_CheckMissileSpawn's P_TryMove) reads the destination
+        // sector's floor/ceiling, and a zeroed ceiling explodes every
+        // fresh missile in place.
+        unsafe
+        {
+            (*sectors).floorheight = 0;
+            (*sectors).ceilingheight = 256 * FRACUNIT;
+        }
+        unsafe
+        {
+            players[0].mo = listener as *mut crate::doom::d_player::player::mobj_t;
+            (*listener).x = 192 * FRACUNIT;
+            (*listener).y = 192 * FRACUNIT;
+        }
+
+        // The ring draws (the spawn tic jitter): snapshot the cursors
+        // so the sibling tests keep their chains.
+        let prnd_before = unsafe { prndindex };
+        let rnd_before = unsafe { rndindex };
+
+        unsafe
+        {
+            // The state slot's frame parameters: save, drive, restore
+            // (states is engine-global under the same lock).
+            let slot = S_VILE_HEAL1 as usize;
+            let (old_misc1, old_misc2) = (states[slot].misc1, states[slot].misc2);
+
+            // One spawner helper: damage `n`, state misc pair, run the
+            // pointer, collect the fresh debris in the spawner's block
+            // cell (the 4x4 fabricated blockmap puts (192,192) in cell
+            // (1,1) -- link slot 5).
+            macro_rules! run_mushroom
+            {
+                ($n:expr, $misc1:expr, $misc2:expr) => {{
+                    let actor = mobj();
+                    (*actor).x = 192 * FRACUNIT;
+                    (*actor).y = 192 * FRACUNIT;
+                    (*info_of(actor)).damage = $n;
+                    (*actor).state =
+                        std::ptr::addr_of!(states[slot]) as *mut crate::doom::p_telept::state_t;
+                    states[slot].misc1 = $misc1;
+                    states[slot].misc2 = $misc2;
+
+                    // Each run collects only ITS debris: the thinglist
+                    // head before the call is the walk's terminator (new
+                    // links prepend).
+                    let marker = (*sectors).thinglist as *mut mobj_t;
+
+                    super::action_mushroom(actor);
+
+                    // MT_FATSHOT carries vanilla's NOBLOCKMAP flag (the
+                    // doomgeneric info.c row), so the debris threads the
+                    // SECTOR thinglist, never the blockmap links.
+                    let mut fatshots: Vec<*mut mobj_t> = Vec::new();
+                    let mut mo = (*sectors).thinglist as *mut mobj_t;
+                    while mo != marker
+                    {
+                        if (*mo).mobjtype == MT_FATSHOT { fatshots.push(mo); }
+                        mo = (*mo).snext;
+                    }
+                    (actor, fatshots)
+                }};
+            }
+
+            // Run A: the state params live at full scale (misc2 =
+            // FRACUNIT keeps the momenta geometric).
+            let (_, ring_a) = run_mushroom!(8, FRACUNIT, FRACUNIT);
+            assert_eq!(ring_a.len(), 9, "3x3 ring over [-8, 8] step 8");
+            let momz_a = (*ring_a[0]).momz;
+            for &mo in &ring_a
+            {
+                assert_eq!((*mo).flags & MF_NOGRAVITY, 0, "debris falls under gravity");
+                assert!(!(*mo).target.is_null(), "P_SpawnMissile targets the spawner");
+                assert_eq!((*mo).target, (*ring_a[0]).target, "uniform spawner wiring");
+            }
+            assert_ne!(momz_a, 0, "the misc1 aim lifts the ring");
+
+            // Run B: misc2 = the half speed scale halves every momentum
+            // against run A's geometry.
+            let (_, ring_b) = run_mushroom!(8, FRACUNIT, FRACUNIT / 2);
+            assert_eq!(ring_b.len(), 9);
+            assert_eq!(
+                (*ring_b[0]).momz,
+                FixedMul(momz_a, FRACUNIT / 2),
+                "misc2 scales the debris speed"
+            );
+
+            // Run C: zeroed frame params ride the vanilla-equivalent
+            // defaults -- misc1 = 4*FRACUNIT quadruples the aim (and so
+            // the z momentum) against run A at the same half scale.
+            let (_, ring_c) = run_mushroom!(8, 0, 0);
+            assert_eq!(ring_c.len(), 9);
+            assert_eq!(
+                (*ring_c[0]).momz,
+                FixedMul(momz_a * 4, FRACUNIT / 2),
+                "the defaults are misc1 4*FRACUNIT / misc2 FRACUNIT/2"
+            );
+
+            states[slot].misc1 = old_misc1;
+            states[slot].misc2 = old_misc2;
+        }
+
+        unsafe
+        {
+            players[0].mo = old_listener_mo;
+            snd_channels = old_snd_channels;
+        }
+        // SAFETY: the fabricated listener came from Box::into_raw above.
+        unsafe { drop(Box::from_raw(listener)); }
+
+        unsafe
+        {
+            prndindex = prnd_before;
+            rndindex = rnd_before;
+        }
+    }
+
+    /// The family gate: below LxDoom the pointer no-ops (Vanilla here;
+    /// Boom rides the same capability bit), and the MBF tier runs the
+    /// same MBF-shape body (`use_misc` is true at both of the tree's
+    /// MBF-family tiers -- the revert mandate).
+    #[test]
+    fn mushroom_is_inert_below_the_mbf_family_and_live_at_mbf()
+    {
+        use crate::doom::compat::complevel::{set_live_complevel, Complevel};
+        use crate::doom::d_player::players;
+        use crate::doom::info::{states, MT_FATSHOT, S_VILE_HEAL1};
+        use crate::doom::m_fixed::FRACUNIT;
+        use crate::doom::m_random::{prndindex, rndindex};
+        use crate::doom::p_enemy::mbf21::test_support::{
+            boot_spawn_engine_once, info_of, mobj, World
+        };
+        use crate::doom::p_setup::sectors;
+        use crate::doom::s_sound::snd_channels;
+
+        // World::install() holds the engine-statics lock for the whole
+        // test (the states mutation below rides under it).
+        boot_spawn_engine_once();
+
+        let _world = World::install();
+        let prnd_before = unsafe { prndindex };
+        let rnd_before = unsafe { rndindex };
+
+        // The Mbf arm spawns sounding debris: fabricated listener for
+        // the mixer (see the launches test).
+        let listener: Box<mobj_t> = Box::new(unsafe { std::mem::zeroed() });
+        let listener: *mut mobj_t = Box::into_raw(listener);
+        let old_listener_mo = unsafe { players[0].mo };
+        // snd_channels 0 keeps the channel walk (and the mixer's
+        // uninitialized channel table) out of the test entirely.
+        let old_snd_channels = unsafe { snd_channels };
+        unsafe { snd_channels = 0; }
+        // An open span on the fabricated sector: the debris' half-step
+        // probe (P_CheckMissileSpawn's P_TryMove) reads the destination
+        // sector's floor/ceiling, and a zeroed ceiling explodes every
+        // fresh missile in place.
+        unsafe
+        {
+            (*sectors).floorheight = 0;
+            (*sectors).ceilingheight = 256 * FRACUNIT;
+        }
+        unsafe
+        {
+            players[0].mo = listener as *mut crate::doom::d_player::player::mobj_t;
+            (*listener).x = 192 * FRACUNIT;
+            (*listener).y = 192 * FRACUNIT;
+        }
+
+        unsafe
+        {
+            let slot = S_VILE_HEAL1 as usize;
+            let (old_misc1, old_misc2) = (states[slot].misc1, states[slot].misc2);
+            states[slot].misc1 = 0;
+            states[slot].misc2 = 0;
+
+            // The closures ride the test body's unsafe context (they are
+            // defined and invoked inside it).
+            let make_actor = | |
+            {
+                let actor = mobj();
+                (*actor).x = 192 * FRACUNIT;
+                (*actor).y = 192 * FRACUNIT;
+                (*info_of(actor)).damage = 8;
+                (*actor).state =
+                    std::ptr::addr_of!(states[slot]) as *mut crate::doom::p_telept::state_t;
+                actor
+            };
+            let count_fatshots = | |
+            {
+                // NOBLOCKMAP debris: the sector thinglist is the thread.
+                let mut count = 0usize;
+                let mut mo = (*sectors).thinglist as *mut mobj_t;
+                while !mo.is_null()
+                {
+                    if (*mo).mobjtype == MT_FATSHOT { count += 1; }
+                    mo = (*mo).snext;
+                }
+                count
+            };
+
+            // Vanilla: the lxdoom gate refuses the whole body.
+            set_live_complevel(Complevel::Vanilla);
+            super::action_mushroom(make_actor());
+            assert_eq!(count_fatshots(), 0, "below the family the pointer is inert");
+
+            // Mbf: the MBF 2.03 body runs (the same shape the mbf21
+            // baseline restores).
+            set_live_complevel(Complevel::Mbf);
+            super::action_mushroom(make_actor());
+            assert_eq!(count_fatshots(), 9, "the MBF tier runs the mushroom ring");
+
+            states[slot].misc1 = old_misc1;
+            states[slot].misc2 = old_misc2;
+        }
+
+        unsafe
+        {
+            players[0].mo = old_listener_mo;
+            snd_channels = old_snd_channels;
+        }
+        // SAFETY: the fabricated listener came from Box::into_raw above.
+        unsafe { drop(Box::from_raw(listener)); }
+
+        // World's Drop restores Vanilla; leave the comp tier pinned
+        // explicitly for the sibling tests either way.
+        set_live_complevel(Complevel::Vanilla);
+        unsafe
+        {
+            prndindex = prnd_before;
+            rndindex = rnd_before;
+        }
+    }
 }
+
+

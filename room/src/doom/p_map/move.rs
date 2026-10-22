@@ -765,22 +765,39 @@ pub(crate) unsafe fn try_move_dropoff(
             {
                 // dsda's first branch with its leading disjunct true
                 // (`p_map.c:1622-1631`: `(ledgeblock || !dropoff ||
-                // <dead prboom arm>) && tmfloorz - tmdropoffz > 24` -- the
-                // third disjunct is dead on our tiers: `mbf_features`
-                // implies 203+, prboom_2 < mbf). The clip is dropoff-
-                // INDEPENDENT (a dog's dropoff=2 jump fails too), and the
-                // branch has no `else`: `felldown` stays false for a small
-                // step, exactly like the reference.
+                // <e6y prboom arm>) && tmfloorz - tmdropoffz > 24` -- the
+                // third disjunct is dominated by `ledgeblock` here, so
+                // the clip is dropoff-INDEPENDENT in this branch (a
+                // dog's dropoff=2 jump fails too), and the branch has no
+                // `else`: `felldown` stays false for a small step,
+                // exactly like the reference. The disjunct's own tier
+                // reach, for the comp branch below: LIVE at Mbf
+                // (`mbf_compatibility <= prboom_2_compatibility` -- both
+                // in the reference enum's range) and dead at mbf21
+                // (`mbf21 > prboom_3 > prboom_2`).
                 if tmfloorz - tmdropoffz > 24 * FRACUNIT { return 0; }
             }
             else if !crate::doom::compat::queries::controlled_dropoffs()
             {
                 // The vanilla/Boom clip and the MBF comp_dropoff arm are
                 // the same test (mbf p_map.c:735-738: comp_dropoff set =
-                // the old behavior). Kept byte-identical to the landed MBF
-                // shape (dsda's refactoring wraps a `!dropoff` disjunct
-                // around it -- the ledgered deviation below).
-                if tmfloorz - tmdropoffz > 24 * FRACUNIT { return 0; }
+                // the old behavior) -- and at Mbf the reference's live
+                // e6y disjunct (see above) keeps its comp arm
+                // unconditional too, so the plain test IS dsda's answer
+                // below mbf21. At mbf21 that disjunct is dead and the
+                // fix's `!dropoff` permit governs (`p_map.c:1622-1628`):
+                // with the comp byte set and no ledgeblock, the clip
+                // blocks only a move whose caller FORBADE dropping --
+                // the T7c3 closeout of the audit's row-10 gap (a
+                // scrolling thing at the default row, or any mover at a
+                // comp_ledgeblock=0 recording, kept moving over a >24
+                // drop here where the reference blocks/permits by the
+                // parameter).
+                if (dropoff == 0 || !crate::doom::compat::queries::mbf21_comp_dropoff_permit())
+                    && tmfloorz - tmdropoffz > 24 * FRACUNIT
+                {
+                    return 0;
+                }
             }
             else
             {
@@ -2333,12 +2350,11 @@ mod mbf21_t5_tests
     /// a small step (< 24) still proceeds. Drives `try_move_dropoff` over
     /// the falloff fixture's ledge (one vertical line, support floor 0
     /// west, pit floor -64 east): a destination straddling the lip reads
-    /// `tmfloorz - tmdropoffz = 64`. The landed MBF comp_dropoff arm keeps
-    /// its byte-frozen shape (the dsda refactoring wraps a `!dropoff`
-    /// disjunct around it -- the ledgered deviation: dsda with
-    /// comp_dropoff=1 + dropoff=1 would proceed, MBF 2.03 and this tree
-    /// block; the nondefault mbf21 combination comp_dropoff=1 +
-    /// comp_ledgeblock=0 rides the frozen arm too).
+    /// `tmfloorz - tmdropoffz = 64`. The comp_dropoff arm carries the
+    /// T7c3 `!dropoff` permit at mbf21 (dsda `p_map.c:1622-1628`: with
+    /// the comp byte set and no ledgeblock, the clip takes only a move
+    /// whose caller forbade dropping), while the MBF tier keeps the
+    /// unconditional clip (the reference's e6y disjunct is live there).
     #[test]
     fn mbf21_ledge_block_blocks_ground_enemies_until_scrolled()
     {
@@ -2514,6 +2530,36 @@ mod mbf21_t5_tests
             off.comp[28] = 0;
             latch_mbf_demo_state(off);
             assert_eq!(drive(straddle, 1), 1, "comp_ledgeblock = 0 restores the MBF arm");
+
+            // T7c3, the `!dropoff` permit half of the comp_dropoff arm
+            // (`p_map.c:1622-1628`): with comp_dropoff SET and the
+            // ledgeblock byte clear, an mbf21 move whose caller ALLOWS
+            // dropping proceeds over the >24 lip where the
+            // unconditional clip blocked it, and the forbidding call
+            // still clips. The Mbf tier keeps the unconditional clip
+            // (the reference's e6y prboom_2 disjunct is live there --
+            // `mbf <= prboom_2` in the reference enum).
+            let mut permit = MbfDemoState::default();
+            permit.comp[1] = 1; // comp_dropoff set: the mbf21 default row's byte
+            permit.comp[28] = 0; // ledgeblock clear: the comp branch stands bare
+            latch_mbf_demo_state(permit);
+            set_live_complevel(Complevel::Mbf21);
+            assert_eq!(
+                drive(straddle, 1),
+                1,
+                "mbf21 comp_dropoff=1: a caller-permitted mover proceeds"
+            );
+            assert_eq!(
+                drive(straddle, 0),
+                0,
+                "mbf21 comp_dropoff=1: a dropoff-forbidding move still clips"
+            );
+            set_live_complevel(Complevel::Mbf);
+            assert_eq!(
+                drive(straddle, 1),
+                0,
+                "mbf: the comp clip stays dropoff-independent (frozen)"
+            );
 
             // Restore (leave no trace).
             lines = lines_before;

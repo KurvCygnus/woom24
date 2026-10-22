@@ -1123,6 +1123,12 @@ extern "C" {
     fn A_SpawnFly();
     /// Romero head explosion debris.
     fn A_BrainExplode();
+    /// MBF mushroom-cloud explosion (killough 10/98; dehacked-only --
+    /// no vanilla state row names it). MBF 2.03 shape, the mbf21
+    /// baseline ("changed in pr+, reverted for mbf21"). The body runs
+    /// only at the MBF-family tiers (the lxdoom gate); below them a
+    /// `[CODEPTR]`-installed pointer no-ops, exactly like dsda.
+    fn A_Mushroom();
 }
 
 // ---------------------------------------------------------------------------
@@ -1209,7 +1215,14 @@ const DEH_ACTION_TABLE: &[(&str, unsafe extern "C" fn())] =
     ("BrainSpit", A_BrainSpit),
     ("SpawnSound", A_SpawnSound),
     ("SpawnFly", A_SpawnFly),
-    ("BrainExplode", A_BrainExplode)
+    ("BrainExplode", A_BrainExplode),
+    // The MBF-era base-table tail (`d_deh.c:1513-`, past vanilla's
+    // `A_BrainExplode`; dsda spells the row `A_Mushroom` at
+    // `d_deh.c:1500`). Resolution is tier-blind (the C3 decision) -- the
+    // BODIES carry the lxdoom gate (`compat::queries::
+    // mbf_deh_codepointers`), so a lower-tier patch resolves the name
+    // and runs a no-op, exactly like the reference.
+    ("Mushroom", A_Mushroom)
 ];
 
 /// Resolves a BEX `[CODEPTR]` mnemonic to its action function.
