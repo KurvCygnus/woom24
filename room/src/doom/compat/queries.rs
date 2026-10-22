@@ -816,8 +816,9 @@ pub fn friendly_spawn() -> bool { is_mbf21() && mbf_comp(29) }
 /// prohibited. The whole arm is provably unreachable here; when the
 /// voodoo-doll surface ever lands, the gate rides this query.
 /// Documented desync window + soak-curation note: an mbf21 demo with
-/// a voodoo doll resting on a slow scroller (comp byte 30 = 0) would
-/// replay the doll stopped here; no such mapset may enter the soak
+/// a voodoo doll resting on a slow scroller (comp byte 30 = 1 after
+/// the old-demo backfill, dsda options.c:457-464) would replay the
+/// doll stopped here; no such mapset may enter the soak
 /// manifest until the doll surface exists.
 pub fn voodoo_scroller_bug() -> bool { is_mbf21() && mbf_comp(30) }
 
@@ -832,7 +833,12 @@ pub fn voodoo_scroller_bug() -> bool { is_mbf21() && mbf_comp(30) }
 /// non-mbf21 arm (`flags &= ML_BOOM` unconditionally, 0x0400+ always
 /// stripped) has no consumers for those bits below mbf21 on this
 /// tree, so keeping the lower-tier loader verbatim is observably
-/// identical through the engine; the mbf21 arm is exact.
+/// identical through the engine; the mbf21 arm is exact. Deviation
+/// record: dsda's mbf21 filter masks unconditionally and its else-side
+/// is `ML_MBF21 = 0x3fff` (`doomdata.h:182`), so lines without 0x0800
+/// carrying bits >= 0x4000 are stripped by dsda but kept verbatim here
+/// -- observably identical today (zero consumers), recorded as the
+/// deviation.
 pub fn reserved_line_flag() -> bool { is_mbf21() && mbf_comp(31) }
 
 #[cfg(test)]

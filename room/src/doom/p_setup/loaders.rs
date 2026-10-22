@@ -680,7 +680,7 @@ mod tests
                 data.extend_from_slice(&(-1i16).to_le_bytes());
             };
             push_line(&mut lump_data, 0x0801); // RESERVED | BLOCKING
-            push_line(&mut lump_data, 0x2801); // RESERVED | BLOCKLANDMONSTERS | BLOCKING
+            push_line(&mut lump_data, 0x2801); // RESERVED | BLOCKPLAYERS | BLOCKING
 
             // A two-vertex store for the v1/v2 resolves.
             let mut vertex_box: Box<[crate::doom::c_ffi::vertex_t; 2]> =

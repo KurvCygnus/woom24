@@ -355,7 +355,16 @@ pub unsafe extern "C" fn EV_BuildStairs(line: *mut line_t, stype: c_int) -> c_in
                 }
 
                 sec = tsec as *mut cffi::sector_t;
-                let _secnum_new = newsecnum;
+                // ! The tip tracking used to be discarded here (`let
+                // _secnum_new = newsecnum;`): the walked sector number
+                // never reached the cursor, so the do-while's
+                // `secnum != newsecnum` guard stopped matching after the
+                // first step and every multi-step chain died at step
+                // one. Restored vanilla cursor semantics
+                // (vendor/doomgeneric/p_floor.c EV_BuildStairs :528,
+                // `secnum = newsecnum;`) -- all-tier base correctness,
+                // no compat gate.
+                secnum = newsecnum;
                 floor = Z_Malloc(
                     std::mem::size_of::<floormove_t>() as c_int,
                     PU_LEVSPEC,
@@ -470,6 +479,46 @@ mod tests
             StairFixture { sec_storage, line_storage, line_ptrs }
         }
 
+        /// Linear `len`-sector stair chain: `s0` (tag 7, the trigger)
+        /// carries one two-sided line onto `s1`, `s1` one onto `s2`, ...
+        /// every link's front sector is the walked-from sector, all
+        /// floors share `floorpic` 0, nobody is busy. This is the shape
+        /// that separates a tip-tracking walk from a dead-after-step-one
+        /// one: each walked-to sector carries its own outgoing line, so
+        /// the do-while only keeps walking while the `secnum` cursor
+        /// advances with the tip (vanilla p_floor.c:528).
+        unsafe fn chain(len: usize) -> Self
+        {
+            assert!(len >= 2, "a chain needs a trigger and at least one tip");
+            let mut sec_storage: Vec<cffi::sector_t> =
+                (0..len).map(|_| unsafe { std::mem::zeroed() }).collect();
+            let mut line_storage: Vec<cffi::line_t> =
+                (0..len - 1).map(|_| unsafe { std::mem::zeroed() }).collect();
+            let mut line_ptrs: Vec<*mut c_void> = Vec::with_capacity(len - 1);
+
+            let base = sec_storage.as_mut_ptr();
+            (*base).tag = 7;
+            (*base).floorheight = 64 * FRACUNIT;
+            // Distinct per-sector floors so a thinker landing on the
+            // wrong sector cannot masquerade as the right one.
+            for i in 1..len
+            {
+                (*base.add(i)).floorheight = (16 * i as fixed_t) * FRACUNIT;
+            }
+            for i in 0..len - 1
+            {
+                let l = &mut line_storage[i] as *mut cffi::line_t;
+                (*l).flags = LinedefFlag::TWOSIDED as i16;
+                if i == 0 { (*l).tag = 7; } // the trigger line tags s0
+                (*l).frontsector = base.add(i) as *mut c_void;
+                (*l).backsector = base.add(i + 1) as *mut c_void;
+                line_ptrs.push(l as *mut c_void);
+                (*base.add(i)).linecount = 1;
+                (*base.add(i)).lines = line_ptrs.as_mut_ptr().add(i);
+            }
+            StairFixture { sec_storage, line_storage, line_ptrs }
+        }
+
         unsafe fn install(&mut self) -> (*mut cffi::sector_t, c_int)
         {
             assert_eq!(self.line_storage.len(), self.line_ptrs.len(), "fixture wiring");
@@ -578,6 +627,59 @@ mod tests
                 unsafe { StairFixture::restore(before); }
             }
         }
+
+        // Restore the session defaults for the rest of the binary.
+        set_live_complevel(Complevel::Vanilla);
+        clear_boom_demo_state();
+    }
+
+    /// The T7b tip-tracking restore, through the real `EV_BuildStairs`
+    /// walk: a 4-sector chain (s0 trigger -> s1 -> s2 -> s3) must build
+    /// ALL steps with per-step heights. Discriminator: the pre-fix walk
+    /// bound the walked sector number to a discarded local, so the
+    /// do-while's `secnum != newsecnum` guard (vanilla p_floor.c:513)
+    /// never matched past the first hop -- s2 and s3 got no thinker at
+    /// all and their asserts fail on the pre-fix shape (the chain died
+    /// after step one). All-tier base correctness, validated at the
+    /// Vanilla tier: the cursor is not compat-gated anywhere.
+    #[test]
+    fn vanilla_stair_walk_tracks_the_tip_and_builds_every_step_of_the_chain()
+    {
+        let _g = ENGINE_STATICS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        boot_engine_once();
+        set_live_complevel(Complevel::Vanilla);
+        clear_boom_demo_state();
+
+        const SECTORS: usize = 4;
+        let mut fx = unsafe { StairFixture::chain(SECTORS) };
+        let before = unsafe { fx.install() };
+
+        let rtn = unsafe
+        {
+            EV_BuildStairs(fx.line_ptrs[0] as *mut cffi::line_t as *mut _, stair_build8)
+        };
+        assert_eq!(rtn, 1, "the stair starts");
+
+        unsafe
+        {
+            for i in 0..SECTORS
+            {
+                let f = fx.thinker(i);
+                assert!(!f.is_null(), "s{i}: step {i} of the chain built");
+                // Per-step heights: s0 dest = 64 + 8, each walked step
+                // carries one more stairsize (the vanilla running
+                // `height`, p_floor.c:494/:522).
+                assert_eq!(
+                    (*f).floordestheight,
+                    (64 + 8 * (i as fixed_t + 1)) * FRACUNIT,
+                    "s{i}: per-step floordestheight"
+                );
+                assert_eq!((*f).speed, FLOORSPEED / 4, "s{i}: build8 speed");
+                assert_eq!((*f).direction, 1, "s{i}: raising");
+            }
+        }
+
+        unsafe { StairFixture::restore(before); }
 
         // Restore the session defaults for the rest of the binary.
         set_live_complevel(Complevel::Vanilla);
