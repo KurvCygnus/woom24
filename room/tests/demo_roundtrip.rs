@@ -15,6 +15,21 @@
 //! friction/pushers/insurance trio, the translated comp row, and the
 //! always-5-byte tics with the record-side shorttics quantization
 //! (`-complevel mbf21 -record`, dsda's own parm value).
+//! F3-C C3 (T8b-2): the MBF21 roundtrip's recorded session loads a
+//! synthetic `-deh` patch (`rtripn.deh`, same argv in BOTH children) so
+//! the replayed hash comparison covers a representative slice of the
+//! C3 behavior machinery end to end: `A_SpawnObject` on the zombieman's
+//! spawn state (things spawned at map setup), `A_JumpIfHealthBelow` on
+//! a chase state (the state-jump arm fires once a zombieman is wounded
+//! below its threshold), `A_WeaponBulletAttack` + `A_ConsumeAmmo` on the
+//! pistol's fire chain (the pr_mbf21 draws + the ammopershot column in
+//! live consumption), an `MBF21 Bits` flag on the fought monster, and
+//! one infighting group shared by two species. The patch changes NO
+//! demo bytes beyond the tic payloads it causes: deh patches never
+//! touch the 221 header (the writer has no deh input), and the file
+//! length is tic-count-shaped, so every pre-existing byte pin keeps
+//! holding; only the drive's fire windows (new button payloads) extend
+//! the per-tic file asserts.
 //!
 //! Mechanism (the plan's preferred shape, disclosed): **cross-process**, the
 //! F9 `scenario_harness` self-exec pattern. One engine per process -- the
@@ -117,6 +132,92 @@ const MBF21_VERSION: u8 = 221;
 /// gameplay (the compatibility byte is DROPPED at 221) + the 46-byte
 /// options block + 4 playeringame + 28 pad (dsda g_game.c:3384-3424).
 const MBF21_HEADER_LEN: usize = 90;
+
+/// Name of the synthetic MBF21 exercise patch the T8b-2 session loads
+/// (`-deh rtripn.deh`, same argv in both children; the parent writes the
+/// file into the shared temp dir before spawning either).
+const MBF21_PATCH_NAME: &str = "rtripn.deh";
+
+/// The T8b-2 patch body. Dehacked frame/thing/weapon numbers are the
+/// engine-table indexes (things/weapons 1-based, frames 0-based raw
+/// `states` indexes -- the C2/C3 applier convention, pinned by its unit
+/// tests). The exercised slice, per mechanism:
+///
+/// - `Thing 2` = mobjinfo[1] = the zombieman (the monster this session
+///   fights: the gunfire wakes it and it hunts the player). `MBF21 Bits
+///   = LOGRAV` writes flags2 row 0 -- the eighth-gravity fall the
+///   `P_ZMovement` arm consults whenever the chaser is airborne on
+///   E1M1's steps. `Infighting group = 0` (engine group `IG_END` = 1)
+///   is shared with `Thing 12` (mobjinfo[11], the imp) -- one group,
+///   two species.
+/// - `Weapon 1` = weaponinfo[1] = the pistol: `Ammo per shot = 2`
+///   raises `WIF_ENABLEAPS`, and the column is live-consumed by the
+///   patched fire chain below.
+/// - `Frame 174` (`S_POSS_STND`, action `A_Look` -> `A_SpawnObject`):
+///   Args1 = 47 = the armor bonus (mobjinfo[46], `doomednum` 2015,
+///   `S_BON2`) in the deh numbering -- every zombieman spawns one inert
+///   pickup at its own position at map setup (offset/velocity args
+///   stay unset/zero, the dsda defaults). Inert on purpose: a monster
+///   type here would re-enter the patched spawn state and recurse.
+/// - `Frame 177` (`S_POSS_RUN2`, action `A_Chase` ->
+///   `A_JumpIfHealthBelow`): Args1 = 187 = `S_POSS_PAIN` (the jump
+///   target, raw state index), Args2 = 10 (jump while health < 10 --
+///   strictly below, spec.md:335). At the zombieman's 20 start HP the
+///   comparison arm runs on every chase cycle and the jump arm starts
+///   firing once the player's bullets wound one low enough.
+/// - `Frame 14` (`S_PISTOL2`, action `A_FirePistol` ->
+///   `A_WeaponBulletAttack`): args stay UNSET so the post-parse pass
+///   fills the dsda default row (1 bullet, 5d3 damage -- the vanilla
+///   pistol shot shape) and every shot draws five `pr_mbf21` values.
+/// - `Frame 15` (`S_PISTOL3`, action `None` -> `A_ConsumeAmmo`): the
+///   zero arg reads the weapon's `ammopershot` (2), so the clip drain
+///   is the live aps proof.
+///
+/// No I_Error paths: no excess args (every block stays inside its
+/// row's `argcount`), no `BFG Cells/Shot` line (the post-pass mismatch
+/// check stays quiet), both `Infighting group` values >= 0.
+const MBF21_PATCH_TEXT: &str = "\
+Thing 2 (Former Human)
+MBF21 Bits = LOGRAV
+Infighting group = 0
+
+Thing 12 (Imp)
+Infighting group = 0
+
+Weapon 1
+Ammo per shot = 2
+
+Frame 174
+Args1 = 47
+
+Frame 177
+Args1 = 187
+Args2 = 10
+
+[CODEPTR]
+FRAME 174 = A_SpawnObject
+FRAME 177 = A_JumpIfHealthBelow
+FRAME 14 = A_WeaponBulletAttack
+FRAME 15 = A_ConsumeAmmo
+";
+
+/// The extended drive's fire windows (1-based tic numbers, inclusive):
+/// two bursts in the post-turn window. The record child presses
+/// `KEY_FIRE` at each window's first tic and releases it at the tic
+/// past the window (one queue event per tic, the hold pattern of the
+/// `key_right` script), so the recorded tics `start..=end` carry
+/// `BT_ATTACK` and nothing else; the file assert checks exactly that.
+const MBF21_FIRE_BURSTS: [(usize, usize); 2] = [(130, 160), (200, 240)];
+
+/// `BT_ATTACK` (g_game/consts.rs:109): the ticcmd button bit the fire
+/// key builds, and the whole button byte those tics carry.
+const BT_ATTACK: u8 = 1;
+
+/// True when `tic` (1-based) sits inside a fire window.
+fn in_fire_window(tic: usize) -> bool
+{
+    MBF21_FIRE_BURSTS.iter().any(|&(start, end)| tic >= start && tic <= end)
+}
 
 /// The MBF signature bytes a recording writes after the version byte
 /// (`G_BeginRecording`, mbf g_game.c:2256-2261).
@@ -843,19 +944,114 @@ fn expected_mbf21_state() -> room::doom::compat::demo::MbfDemoState
     }
 }
 
+/// The patch-landed behavior tables (T8b-2): the side-table columns the
+/// exercised bodies read, verified post-boot in EACH child -- the argv
+/// mirror means both sessions must have built identical tables from
+/// `rtripn.deh` before tic 1 (a patch that reached only one child would
+/// desync here, long before the hash comparison could attribute it).
+fn assert_mbf21_patch_tables(role: &str)
+{
+    use room::doom::deh::mbf21::{IG_END, MF2_LOGRAV, MOBJ_EXT, STATE_EXT};
+    use room::doom::d_items::{weaponinfo, WIF_ENABLEAPS};
+    use room::doom::info::{MT_POSSESSED, MT_TROOP};
+    use room::doom::statenum::{S_POSS_PAIN, S_POSS_RUN2, S_POSS_STND};
+
+    //* The statics are read by value through `addr_of!` (the extern
+    //* static discipline used throughout this file).
+    let w = unsafe { std::ptr::addr_of!(weaponinfo[1]).read() };
+    assert_eq!(w.ammopershot, 2, "{role}: Weapon 1 (pistol) Ammo per shot must land");
+    assert_eq!(
+        w.intflags & WIF_ENABLEAPS,
+        WIF_ENABLEAPS,
+        "{role}: the deh key must raise the WIF_ENABLEAPS marker"
+    );
+
+    let poss = unsafe { std::ptr::addr_of!(MOBJ_EXT[MT_POSSESSED as usize]).read() };
+    assert_eq!(poss.flags2, MF2_LOGRAV, "{role}: the zombieman's MBF21 Bits must land in flags2");
+    assert_eq!(
+        poss.infighting_group,
+        IG_END,
+        "{role}: Infighting group 0 must decode to the engine group past the vanilla range"
+    );
+    let troop = unsafe { std::ptr::addr_of!(MOBJ_EXT[MT_TROOP as usize]).read() };
+    assert_eq!(
+        troop.infighting_group,
+        IG_END,
+        "{role}: the imp must share the zombieman's infighting group"
+    );
+
+    let stnd = unsafe { std::ptr::addr_of!(STATE_EXT[S_POSS_STND as usize]).read() };
+    assert_eq!(
+        stnd.args[0], 47,
+        "{role}: A_SpawnObject's Args1 must carry the armor bonus deh number (mobjinfo[46] + 1)"
+    );
+    let run2 = unsafe { std::ptr::addr_of!(STATE_EXT[S_POSS_RUN2 as usize]).read() };
+    assert_eq!(
+        run2.args[0],
+        i64::from(S_POSS_PAIN),
+        "{role}: A_JumpIfHealthBelow's jump target must be S_POSS_PAIN"
+    );
+    assert_eq!(run2.args[1], 10, "{role}: A_JumpIfHealthBelow's health threshold must be 10");
+}
+
+/// The T8b-2 pointer resolutions (record child): the four patched states
+/// must carry the bodies of the MBF21 rows their `[CODEPTR]` lines
+/// named, resolved tier-blind at apply time (the C3 resolution contract,
+/// pinned here boot-side in the live session). Function pointers compare
+/// by address (`fn_addr_eq` discipline); the row ABI columns transmute
+/// to a common signature only for the comparison.
+fn assert_mbf21_pointer_resolutions()
+{
+    use room::doom::deh::mbf21::MBF21_BEXPTRS;
+    use room::doom::info::states;
+    use room::doom::statenum::{S_PISTOL2, S_PISTOL3, S_POSS_RUN2, S_POSS_STND};
+
+    //* (state, MBF21_BEXPTRS row, weapon-half ABI?)
+    for (frame, row, weapon_half, name) in
+        [
+            (S_POSS_STND, 0usize, false, "A_SpawnObject"),
+            (S_POSS_RUN2, 10, false, "A_JumpIfHealthBelow"),
+            (S_PISTOL2, 19, true, "A_WeaponBulletAttack"),
+            (S_PISTOL3, 24, true, "A_ConsumeAmmo"),
+        ]
+    {
+        let landed = unsafe { std::ptr::addr_of!(states[frame as usize]).read().action };
+        let landed = landed.map(|f| f as usize);
+        // The two ABI columns are distinct fn-pointer types; the address
+        // (usize) is the comparison target, so narrow each branch here.
+        let expected: Option<usize> = if weapon_half
+        {
+            MBF21_BEXPTRS[row].weapon_action.map(|f| f as usize)
+        }
+        else
+        {
+            MBF21_BEXPTRS[row].action.map(|f| f as usize)
+        };
+        assert!(
+            landed.is_some() && landed == expected,
+            "{name} must be resolved onto state {frame} (landed {landed:?}, row {expected:?})"
+        );
+    }
+}
+
+
 /// Record `rtripn.lmp` in the MBF21 format: `-complevel mbf21` (dsda's
 /// own parm value, `dsda/settings.c:71-73`) arms BOTH the writer and
 /// the session tier before boot's `G_InitNew` (the M3/M4 arming shape),
-/// `-record` starts the recording. Same drive script as the other
-/// children: 100 held `key_right` tics then neutral, flush through the
-/// engine's own `G_CheckDemoStatus` (writes the file, then the
-/// recording arm's `I_Error` exits -- no exit-status contract; the file
-/// plus the hash stream are the proof). The session assertions pin the
-/// arming invariants before tic 1: the forced friction/pushers/
+/// `-record` starts the recording. The T8b-2 drive: 100 held
+/// `key_right` tics then neutral, plus two `KEY_FIRE` bursts
+/// ([`MBF21_FIRE_BURSTS`]) that run the patched pistol chain; flush
+/// through the engine's own `G_CheckDemoStatus` (writes the file, then
+/// the recording arm's `I_Error` exits -- no exit-status contract; the
+/// file plus the hash stream are the proof). The session assertions pin
+/// the arming invariants before tic 1: the forced friction/pushers/
 /// insurance trio (dsda options.c:415-417), the engine seed, and the
-/// `default_latest_options` state. No `-longtics` parm: the record-side
-/// `shorttics` quantization is ON (dsda g_game.c:3387), the byte pin
-/// the file assert checks.
+/// `default_latest_options` state -- then the T8b-2 patch tables and
+/// pointer resolutions (`-deh` applies at boot, strictly before
+/// `-record` arms and `G_InitNew` runs, so the recorded session's map
+/// setup already spawns/aims through the patched tables). No
+/// `-longtics` parm: the record-side `shorttics` quantization is ON
+/// (dsda g_game.c:3387), the byte pin the file assert checks.
 #[test]
 fn demo_roundtrip_mbf21_record_child()
 {
@@ -868,7 +1064,10 @@ fn demo_roundtrip_mbf21_record_child()
     // the first cmd build.
     push_key(true, key_right);
 
-    boot_engine(iwad.to_str().expect("IWAD path UTF-8"), &["-complevel", "mbf21", "-record", MBF21_DEMO_STEM]);
+    boot_engine(
+        iwad.to_str().expect("IWAD path UTF-8"),
+        &["-deh", MBF21_PATCH_NAME, "-complevel", "mbf21", "-record", MBF21_DEMO_STEM],
+    );
 
     //* By-value reads (see the longtics record child's note).
     let (recording, lt) = unsafe { (std::ptr::addr_of!(demorecording).read(), std::ptr::addr_of!(longtics).read()) };
@@ -894,15 +1093,26 @@ fn demo_roundtrip_mbf21_record_child()
         Some(expected_mbf21_state()),
         "mbf21 record child: the session state must be latched with the default_latest_options row"
     );
+    assert_mbf21_patch_tables("mbf21 record child");
+    assert_mbf21_pointer_resolutions();
 
     // Tic 1 ran inside the boot; `G_DoLoadLevel` cleared the input latches
     // during its action drain, so re-push the hold for tic 2 onward.
     push_key(true, key_right);
     println!("{HASH_TAG} 1 {:016x}", room::doom::harness_hash::state_hash());
 
+    let key_fire = room::doom::doomkeys::KEY_FIRE;
     for tic in 2..=TOTAL_TICS
     {
         if tic == KEY_HOLD_TICS + 1 { push_key(false, key_right); }
+        // The T8b-2 fire windows: press at each burst's first tic,
+        // release at the tic past it -- one queue event per tic, the
+        // same cadence the hold/release script uses.
+        for (start, end) in MBF21_FIRE_BURSTS
+        {
+            if tic == start { push_key(true, key_fire); }
+            if tic == end + 1 { push_key(false, key_fire); }
+        }
         tick_and_hash(tic);
     }
 
@@ -915,9 +1125,16 @@ fn demo_roundtrip_mbf21_record_child()
 /// honest detection route -- the 221 header byte alone must route the
 /// MBF21 codec, force `longtics`, latch the Mbf21 tier and reconstruct
 /// the recorded state (the forced trio + the translated comp row). The
-/// child hashes every tic, then exits cleanly WITHOUT driving the
-/// marker tic (the 300-tic equality contract; the demo-END
-/// drive-through lives in the longtics playback child).
+/// T8b-2 mirror: this child loads the SAME `-deh` patch as the record
+/// child (the patch tables are re-asserted here, so a patch that reached
+/// only one boot fails before the hashes could be compared), and after
+/// the 300 hashed tics it pins the machinery RAN in this process:
+/// `A_FirePistol` is gone from the fire state, so the only clip consumer
+/// in the patched chain is `A_ConsumeAmmo` reading the weapon's
+/// `ammopershot` -- a drained clip proves the fire trigger ran the
+/// patched psprite chain end to end. The child then exits cleanly
+/// WITHOUT driving the marker tic (the 300-tic equality contract; the
+/// demo-END drive-through lives in the longtics playback child).
 #[test]
 fn demo_roundtrip_mbf21_playback_child()
 {
@@ -925,7 +1142,10 @@ fn demo_roundtrip_mbf21_playback_child()
     let iwad = find_wad();
     assert!(iwad.exists(), "mbf21 playback child: IWAD missing at {}", iwad.display());
 
-    boot_engine(iwad.to_str().expect("IWAD path UTF-8"), &["-playdemo", MBF21_DEMO_STEM]);
+    boot_engine(
+        iwad.to_str().expect("IWAD path UTF-8"),
+        &["-deh", MBF21_PATCH_NAME, "-playdemo", MBF21_DEMO_STEM],
+    );
 
     //* By-value reads (see the longtics record child's note).
     let (playing, lt) = unsafe { (std::ptr::addr_of!(demoplayback).read(), std::ptr::addr_of!(longtics).read()) };
@@ -951,12 +1171,25 @@ fn demo_roundtrip_mbf21_playback_child()
         Some(expected_mbf21_state()),
         "mbf21 playback child: the header's translated comp row must reconstruct the session state"
     );
+    assert_mbf21_patch_tables("mbf21 playback child");
 
     println!("{HASH_TAG} 1 {:016x}", room::doom::harness_hash::state_hash());
     for tic in 2..=TOTAL_TICS
     {
         tick_and_hash(tic);
     }
+
+    // The T8b-2 machinery pin (see this child's doc): the clip started
+    // at 50 and the ONLY consumer in the patched chain is A_ConsumeAmmo
+    // (zero arg -> the weapon's ammopershot = 2), so a lower clip proves
+    // the patched fire chain ran in THIS process.
+    let clip = unsafe { std::ptr::addr_of!(room::doom::d_player::players[0].ammo).read() };
+    assert!(
+        clip[0] < 50,
+        "mbf21 playback child: the patched pistol chain must have consumed clip ammo \
+         (got {clip:?}, am_clip slot 0)"
+    );
+    eprintln!("[roundtrip] playback clip after the drive: {} (started 50, aps 2/shot)", clip[0]);
 
     // Stop before the DEMOMARKER tic (see the longtics playback child).
     println!("{PLAYBACK_END_TAG}");
@@ -1488,7 +1721,11 @@ fn demo_roundtrip_mbf_cfg()
 /// the record-side shorttics quantization (dsda g_game.c:3387) rounds
 /// the built turn to 256-BAM multiples inside the 5-byte envelope, so
 /// the low byte is structurally 0 where a `-longtics` 221 recording
-/// would carry 16-bit payload.
+/// would carry 16-bit payload. T8b-2: the recorded session loads
+/// `rtripn.deh`, which changes NO header byte (the 221 writer has no
+/// deh input -- the version/signature/gameplay/options pins below all
+/// keep holding verbatim) and no file length (tic-count-shaped); the
+/// drive's fire bursts extend only the per-tic button-byte pins.
 fn assert_mbf21_recorded_file(dir: &Path)
 {
     let path = dir.join(format!("{MBF21_DEMO_STEM}.lmp"));
@@ -1561,9 +1798,15 @@ fn assert_mbf21_recorded_file(dir: &Path)
         }
         else
         {
+            // T8b-2: the drive's fire bursts are the one sanctioned
+            // non-zero payload outside the turn window -- exactly the
+            // BT_ATTACK bit, never anything else, and only inside the
+            // scripted windows.
+            let expected_buttons = if in_fire_window(t + 1) { BT_ATTACK } else { 0 };
+            assert_eq!(buttons, expected_buttons, "tic {} button byte", t + 1);
             assert!(
-                forward == 0 && side == 0 && lo == 0 && hi == 0 && buttons == 0,
-                "neutral tic {} must be all-zero",
+                forward == 0 && side == 0 && lo == 0 && hi == 0,
+                "neutral tic {} must carry no movement payload",
                 t + 1
             );
         }
@@ -1576,11 +1819,15 @@ fn assert_mbf21_recorded_file(dir: &Path)
 }
 
 /// The MBF21-tier parent (F3-C C1): record in one fresh engine process
-/// (`-complevel mbf21 -record`), replay in another (`-playdemo`,
-/// header-driven detection through the 221 route), compare. No MBF21
-/// LMP oracle exists in-tree (spec R3): this self-recorded roundtrip IS
-/// the tier's golden. A hash divergence here is a FINDING (bisect it),
-/// never something to paper over.
+/// (`-deh rtripn.deh -complevel mbf21 -record`), replay in another
+/// (`-deh rtripn.deh -playdemo`, header-driven detection through the
+/// 221 route), compare. No MBF21 LMP oracle exists in-tree (spec R3):
+/// this self-recorded roundtrip IS the tier's golden. A hash divergence
+/// here is a FINDING (bisect it), never something to paper over.
+/// T8b-2: the parent writes the synthetic exercise patch into the temp
+/// dir before either child boots -- the children resolve `-deh
+/// rtripn.deh` against their shared CWD, so the SAME file bytes feed
+/// both boots (the argv-mirror contract).
 #[test]
 fn demo_roundtrip_mbf21()
 {
@@ -1596,6 +1843,8 @@ fn demo_roundtrip_mbf21()
     let dir = std::env::temp_dir().join(format!("woom24-demo-roundtrip-mbf21-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("create the mbf21 roundtrip temp dir");
+    std::fs::write(dir.join(MBF21_PATCH_NAME), MBF21_PATCH_TEXT).
+        expect("write the mbf21 roundtrip exercise patch");
 
     let record = run_child("demo_roundtrip_mbf21_record_child", &dir);
     assert!(!record.hashes.is_empty(), "mbf21 record child produced no hash lines");
