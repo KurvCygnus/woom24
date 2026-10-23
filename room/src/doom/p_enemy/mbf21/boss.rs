@@ -15,32 +15,22 @@
 //!   (`:2644`) in place of the vanilla Mancubus/Arachnotron types;
 //! - the doom episode/map gate keys `MF2_E?M?BOSS` per level
 //!   (`:2662-2706`). The reference keys its two shapes on
-//!   `comp[comp_666] && gameepisode < 4`; this tree keeps the landed
-//!   `check_boss_end` gameversion matrix (the same semantic split:
-//!   pre-ultimate map-8 shape, ultimate per-episode shape) with the
-//!   type terms swapped for the flags -- byte-identical on every
-//!   (episode, map) both keyings agree on, which is all of them for
-//!   un-patched tables.
-//!   - LEDGER (C3-T5 fix round 1, MINOR 3): at mbf21 dsda FORCES
-//!     `comp[comp_666] = 0` (`g_game.c:2721`), so the tier itself has
-//!     no version split -- dsda at 221 always runs the per-episode
-//!     switch. This tree honors the v1.9 map-8 pass-through for
-//!     unflagged deaths on pre-ultimate gameversions, so a residual
-//!     divergence window remains against dsda-at-221 for deaths with
-//!     authored rows (or unflagged `[CODEPTR]`-routed boss deaths)
-//!     landing on pre-ultimate gameversions: our pre-ultimate arm can
-//!     pass a death dsda's per-episode arm would refuse (and vice
-//!     versa for E1M8's episode guard). Recorded, not reconciled: the
-//!     comp-vector write is a tier-boot surface this task does not
-//!     own;
+//!   `comp[comp_666] && gameepisode < 4`; at this tier the shape is
+//!   ALWAYS the per-episode switch: dsda forces `comp[comp_666] = 0`
+//!   at mbf21 (`g_game.c:2721`) and comp_666 is not demo-carriable
+//!   (the 25-entry `mbf21_comp_translation` does not carry it,
+//!   `dsda/options.c:335-363`), so no mbf21 session can re-arm the
+//!   vanilla pre-ultimate pass-through. The tier therefore has NO
+//!   version split: this module's episode gate runs the per-episode
+//!   matrix for every `gameversion`, while the freeze-zone
+//!   `check_boss_end` keeps the landed gameversion matrix for the
+//!   lower tiers;
 //! - the multi-boss count scan (`P_CheckBossDeath`, `:2600-2624`)
 //!   stays TYPE-keyed in dsda too -- same type, other instance, alive
 //!   -- and the freeze-zone inline scan is already exactly that;
 //! - the exit dispatch keys `MF2_MAP07BOSS1/2` for the 666/667 tags
 //!   (`:2731-2744`); the doom1 episode dispatch has no type terms in
 //!   either tree.
-
-use std::os::raw::c_int;
 
 use crate::doom::compat::queries::mbf21_boss_death_flags;
 
@@ -53,9 +43,7 @@ use crate::doom::g_game::{gameepisode, gamemap};
 
 use crate::types::Boolean;
 
-use super::super::consts::{exe_ultimate, mobjtype_t};
-
-use crate::doom::doomstat::gameversion;
+use super::super::consts::mobjtype_t;
 
 /// The commercial (Doom II map 7) boss gate at the tier: the dying
 /// thing's `flags2` must carry one of the two MAP07 rows. The vanilla
@@ -67,11 +55,12 @@ pub fn map07_boss_gate(flags2: u64) -> bool
     flags2 & (MF2_MAP07BOSS1 | MF2_MAP07BOSS2) != 0
 }
 
-/// The doom1 episode/map boss gate at the tier: the landed
-/// `check_boss_end` gameversion matrix with the type terms replaced by
-/// the five `E?M?BOSS` flag rows (dsda `p_enemy.c:2659-2706`; see the
-/// module doc for the comp_666 keying note). Returns the caller's
-/// early-return verdict.
+/// The doom1 episode/map boss gate at the tier: the per-episode
+/// matrix with the five `E?M?BOSS` flag rows as terms (dsda
+/// `p_enemy.c:2659-2706`). The tier has NO version split: comp_666 is
+/// forced 0 at mbf21 and never demo-carried, so the reference always
+/// runs this switch regardless of `gameversion` (see the module doc).
+/// Returns the caller's early-return verdict.
 ///
 /// # Safety
 ///
@@ -79,27 +68,15 @@ pub fn map07_boss_gate(flags2: u64) -> bool
 /// `gameversion`/`gameepisode`/`gamemap` must be initialised.
 pub unsafe fn episode_boss_gate(flags2: u64) -> Boolean
 {
-    if (gameversion as c_int) < exe_ultimate
+    match gameepisode
     {
-        // The e6y pre-ultimate shape (`:2659-2668`): map 8 only, and
-        // the baron row ignores the death outside episode 1.
-        if gamemap != 8 { return Boolean::FALSE; }
-        if flags2 & MF2_E1M8BOSS != 0 && gameepisode != 1 { return Boolean::FALSE; }
-        Boolean::TRUE
-    }
-    else
-    {
-        match gameepisode
-        {
-            1 => Boolean::from(gamemap == 8 && flags2 & MF2_E1M8BOSS != 0),
-            2 => Boolean::from(gamemap == 8 && flags2 & MF2_E2M8BOSS != 0),
-            3 => Boolean::from(gamemap == 8 && flags2 & MF2_E3M8BOSS != 0),
-            4 => Boolean::from(
-                gamemap == 6 && flags2 & MF2_E4M6BOSS != 0
-                    || gamemap == 8 && flags2 & MF2_E4M8BOSS != 0,
-            ),
-            _ => Boolean::from(gamemap == 8),
-        }
+        1 => Boolean::from(gamemap == 8 && flags2 & MF2_E1M8BOSS != 0),
+        2 => Boolean::from(gamemap == 8 && flags2 & MF2_E2M8BOSS != 0),
+        3 => Boolean::from(gamemap == 8 && flags2 & MF2_E3M8BOSS != 0),
+        4 => Boolean::from(
+            gamemap == 6 && flags2 & MF2_E4M6BOSS != 0 || gamemap == 8 && flags2 & MF2_E4M8BOSS != 0,
+        ),
+        _ => Boolean::from(gamemap == 8),
     }
 }
 
@@ -137,6 +114,8 @@ mod tests
 
     use super::*;
 
+    use crate::doom::d_mode;
+
     use crate::doom::doomstat::gameversion;
 
     use crate::doom::info::{MT_BABY, MT_BRUISER, MT_CYBORG, MT_FATSO, MT_SPIDER};
@@ -159,16 +138,15 @@ mod tests
         }
     }
 
-    /// The trigger matrix over (version, episode, map, boss type): the
-    /// seeded flags decide exactly where the vanilla type matrix
-    /// decides (the generalization's parity proof), and a flag-less
-    /// thing dies silently at every boss level (the deh-gate arm).
-    /// Sweeps both gameversion arms x episodes 0..=5 x maps 1/6/7/8/9
-    /// x the five boss types, cross-checking
-    /// `episode_boss_gate(seeded_flags2)` against the landed
-    /// `check_boss_end(type)` and asserting the unseeded input never
-    /// triggers (except the pre-ultimate map-8 pass-through, whose
-    /// vanilla shape is type-blind for non-barons -- mirrored).
+    /// The trigger matrix over (episode, map, boss type) at the tier:
+    /// the seeded flags decide exactly where the vanilla type matrix
+    /// decides at `exe_ultimate` (the generalization's parity proof
+    /// against the landed per-episode arms), and the verdict is
+    /// version-independent -- `exe_doom_1_9` and `exe_ultimate` must
+    /// produce identical verdicts because comp_666 is forced 0 at
+    /// mbf21 and is not demo-carriable. A flag-less thing triggers
+    /// only on map 8 in the default arm (episode 0 or >4) and never
+    /// in episodes 1-4.
     #[test]
     fn boss_flag_matrix_matches_the_type_matrix_for_seeded_rows()
     {
@@ -182,7 +160,7 @@ mod tests
         {
             let saved = (gameversion, gameepisode, gamemap);
 
-            for &version in &[4 as c_int, 6] // exe_doom_1_9, exe_ultimate
+            for &version in &[d_mode::exe_doom_1_9, d_mode::exe_ultimate]
             {
                 gameversion = version;
 
@@ -195,34 +173,74 @@ mod tests
 
                         for &mo_type in types.iter()
                         {
-                            let seeded = episode_boss_gate(seeded_flags2(mo_type)).is_truthy();
-                            let typed =
-                                crate::doom::p_enemy::map_events::check_boss_end(mo_type)
-                                    .is_truthy();
-
-                            assert_eq!(
-                                seeded, typed,
-                                "seeded row diverges: v={version} e{episode}m{map} t={mo_type}"
-                            );
-
-                            // The deh gate: no rows -> no trigger,
-                            // except the two type-blind vanilla arms
-                            // the flag shape reproduces (the
-                            // pre-ultimate map-8 pass-through and the
-                            // post-episode default arm -- episode 0
-                            // and episode >4 both ride it).
-                            let bare = episode_boss_gate(0).is_truthy();
-                            if version < exe_ultimate
+                            // The per-episode matrix, stated exactly:
+                            // each type's verdict follows from its own
+                            // seeded rows (CYBORG = E2M8|E4M6 never
+                            // admits e4m8; SPIDER = E3M8|E4M8 does).
+                            let want = match episode
                             {
-                                assert_eq!(bare, map == 8, "bare flags pre-ultimate: e{episode}m{map}");
+                                1 => map == 8 && mo_type == MT_BRUISER,
+                                2 => map == 8 && mo_type == MT_CYBORG,
+                                3 => map == 8 && mo_type == MT_SPIDER,
+                                4 =>
+                                {
+                                    map == 6 && mo_type == MT_CYBORG || map == 8 && mo_type == MT_SPIDER
+                                },
+                                _ => map == 8,
+                            };
+
+                            let got =
+                                episode_boss_gate(seeded_flags2(mo_type)).is_truthy();
+                            assert_eq!(got, want, "matrix: e{episode}m{map} t={mo_type}");
+
+                            // Version independence: the same verdict at
+                            // both versions (the tier has no version
+                            // split).
+                            let other = if version == d_mode::exe_doom_1_9
+                            {
+                                d_mode::exe_ultimate
                             }
-                            else if episode == 0 || episode > 4
+                            else
+                            {
+                                d_mode::exe_doom_1_9
+                            };
+                            gameversion = other;
+                            let got_other =
+                                episode_boss_gate(seeded_flags2(mo_type)).is_truthy();
+                            assert_eq!(
+                                got_other, want,
+                                "version split: v={other} e{episode}m{map} t={mo_type}"
+                            );
+                            gameversion = version;
+
+                            // The deh gate: no rows -> trigger only via
+                            // the default arm's map-8 pass-through
+                            // (episode 0 and episode >4); episodes 1-4
+                            // always demand a row.
+                            let bare = episode_boss_gate(0).is_truthy();
+                            if episode == 0 || episode > 4
                             {
                                 assert_eq!(bare, map == 8, "bare flags default arm: e{episode}m{map}");
                             }
                             else
                             {
                                 assert!(!bare, "bare flags never trigger per-episode arms");
+                            }
+
+                            // The parity anchor: at exe_ultimate the
+                            // flag matrix agrees with the landed
+                            // freeze-zone type matrix (the seeded rows
+                            // are dsda's translations of those types).
+                            if version == d_mode::exe_ultimate
+                            {
+                                let typed = crate::doom::p_enemy::map_events::check_boss_end(
+                                    mo_type,
+                                )
+                                .is_truthy();
+                                assert_eq!(
+                                    got, typed,
+                                    "flag vs type matrix: e{episode}m{map} t={mo_type}"
+                                );
                             }
                         }
                     }
