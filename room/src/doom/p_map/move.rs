@@ -789,10 +789,12 @@ pub(crate) unsafe fn try_move_dropoff(
                 // with the comp byte set and no ledgeblock, the clip
                 // blocks only a move whose caller FORBADE dropping --
                 // the T7c3 closeout of the audit's row-10 gap (a
-                // scrolling thing at the default row, or any mover at a
-                // comp_ledgeblock=0 recording, kept moving over a >24
-                // drop here where the reference blocks/permits by the
-                // parameter).
+                // scrolling thing, like any mover, at a
+                // comp_ledgeblock=0 + comp_dropoff=1 recording, kept
+                // moving over a >24 drop here where the reference
+                // blocks/permits by the parameter; the default row
+                // carries comp_dropoff 0 -- `dsda/options.c:119` -- so
+                // a default-row mover never enters this branch).
                 if (dropoff == 0 || !crate::doom::compat::queries::mbf21_comp_dropoff_permit())
                     && tmfloorz - tmdropoffz > 24 * FRACUNIT
                 {
@@ -2540,7 +2542,7 @@ mod mbf21_t5_tests
             // (the reference's e6y prboom_2 disjunct is live there --
             // `mbf <= prboom_2` in the reference enum).
             let mut permit = MbfDemoState::default();
-            permit.comp[1] = 1; // comp_dropoff set: the mbf21 default row's byte
+            permit.comp[1] = 1; // comp_dropoff = 1: an explicit override of the default-0 byte
             permit.comp[28] = 0; // ledgeblock clear: the comp branch stands bare
             latch_mbf_demo_state(permit);
             set_live_complevel(Complevel::Mbf21);

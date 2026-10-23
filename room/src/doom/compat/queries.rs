@@ -825,8 +825,10 @@ pub fn ledge_blocking() -> bool { is_mbf21() && mbf_comp(28) }
 /// outer tag search resumes from the stair builder's OWN start sector
 /// -- Boom's fixed cursor (`boom p_floor.c:803` `secnum = osecnum`,
 /// which MBF 2.03 keeps for the cleared byte too, `mbf p_floor.c:805-808`)
-/// -- instead of from the stair tip. With the bit SET (the mbf21
-/// default row carries it 1, `developer_spec.md:566`) dsda re-positions
+/// -- instead of from the stair tip. With the bit SET (an explicit
+/// override of the default-0 byte; the mbf21 default row carries it 0
+/// -- dsda `default_latest_options` seeds `.comp_stairs = 0`,
+/// `dsda/options.c:134`) dsda re-positions
 /// to resume ABOVE the tip -- the vanilla trash this tree's cursor
 /// already carries unconditionally (the T7b `secnum = newsecnum`
 /// restore) -- so the set side needs no arm and this query is its

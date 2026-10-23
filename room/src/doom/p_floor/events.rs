@@ -406,19 +406,23 @@ pub unsafe extern "C" fn EV_BuildStairs(line: *mut line_t, stype: c_int) -> c_in
 
         // mbf21 (dsda `p_floor.c:933-958`): the outer tag-search cursor
         // is comp-gated there, and the two sides split around the cursor
-        // shape this tree walks. With the bit SET (the mbf21 default
-        // row, `developer_spec.md:566`) dsda re-positions its sector
-        // list to resume ABOVE the stair tip -- the vanilla trash the
-        // inner walk already leaves this cursor in (the T7b
+        // shape this tree walks. With the bit CLEAR -- the mbf21 DEFAULT
+        // row (dsda `default_latest_options` seeds `.comp_stairs = 0`,
+        // `dsda/options.c:134`, and `dsda_MBFOptions` selects that row
+        // for every mbf-family level above mbf, `:305-315`) -- dsda
+        // leaves its untouched cursor at the builder's own entry --
+        // Boom's fixed resume (`boom p_floor.c:803` `secnum = osecnum`,
+        // which MBF 2.03 keeps for the cleared byte,
+        // `mbf p_floor.c:805-808`) -- so this arm IS the default-row
+        // path at the tier: it winds the shared cursor back to the
+        // start sector so the next `P_FindSectorFromLineTag` scans from
+        // just past it. With the bit SET (an explicit override of the
+        // default-0 byte) dsda re-positions its sector list to resume
+        // ABOVE the stair tip (:949-957) -- the vanilla trash the inner
+        // walk already leaves this cursor in (the T7b
         // `secnum = newsecnum` restore), so the set side is the
         // reference shape at this tier by construction and needs no
-        // arm. With the bit CLEAR dsda leaves its untouched cursor at
-        // the builder's own entry -- Boom's fixed resume
-        // (`boom p_floor.c:803` `secnum = osecnum`, which MBF 2.03
-        // keeps for the cleared byte, `mbf p_floor.c:805-808`) -- which
-        // this arm reproduces by winding the shared cursor back to the
-        // start sector so the next `P_FindSectorFromLineTag` scans from
-        // just past it. Below mbf21 the arm is dead and the tiers keep
+        // arm. Below mbf21 the arm is dead and the tiers keep
         // their landed bytes: vanilla trashes forever (the doomgeneric
         // anchor), and the MBF/Boom restore shapes (plus the
         // :940-948 buggy-emulation corner, whose `mbf <= level <
@@ -761,11 +765,13 @@ mod tests
     }
 
     /// The mbf21 outer-cursor gate, through the real walk: comp_stairs
-    /// SET (the default row) keeps the trash cursor -- the tagged sector
+    /// SET (an explicit override; the default row carries 0,
+    /// `dsda/options.c:134`) keeps the trash cursor -- the tagged sector
     /// below the tip is skipped and the one above it starts its own
     /// stair, exactly dsda's "correct" re-position and provably NOT the
     /// `:940-948` buggy shape (which would skip `sHi` too on an
-    /// untagged tip). comp_stairs CLEAR winds the cursor back to the
+    /// untagged tip). comp_stairs CLEAR (the default-row path) winds the
+    /// cursor back to the
     /// builder's own start (dsda's untouched outer index), so `sB` gets
     /// its own stair. Below mbf21 the arm is dead by construction: the
     /// landed trash shape is byte-frozen (the ledger records the
@@ -819,7 +825,8 @@ mod tests
             (fx.thinker(1), fx.thinker(3))
         };
 
-        // comp SET (the mbf21 default row): resume above the tip.
+        // comp SET (an explicit override of the default-0 byte): resume
+        // above the tip.
         let (fb, fhi) = run(1, "comp set");
         assert!(fb.is_null(), "comp set: the below-tip sector is skipped");
         assert!(!fhi.is_null(), "comp set: the above-tip sector starts its own stair");
