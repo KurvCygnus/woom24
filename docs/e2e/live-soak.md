@@ -217,6 +217,31 @@ Caveats worth knowing before curating:
   fixture provenance (licenses, checksums) is additionally recorded in
   `docs/e2e/fixtures.md`.
 
+## MBF21 candidates (curation posture, F3-C C3)
+
+No mbf21 entries are curated yet: the `kind` enum carries only `boom` /
+`mbf` (additive later by schema version bump, per the parser rules). When
+the first mbf21 candidate is curated, three standing rules apply — the
+surfaced windows are documented desync windows, never silent ones:
+
+- **OPTIONS-carrying mapsets are excluded** until the
+  OPTIONS-lump-at-map-load work lands. Real mbf21 mapsets ship an OPTIONS
+  lump this tree does not read yet, so a live demo on such a mapset
+  desyncs regardless of how faithfully the demo format itself is
+  replayed. Screen candidates by mapset, not just by demo.
+- **The voodooscroller and friendly_spawn windows defer their demos.**
+  The comp[30] / comp[29] consumer arms landed inert (this tree has no
+  voodoo dolls, and the MBF-era `A_Spawn` codepointer body does not
+  exist — a patch assigning it already desyncs at the DeHacked layer).
+  A candidate whose mapset rests a voodoo doll on a slow scroller, or
+  whose deh patch assigns `A_Spawn`, is excluded until those surfaces
+  land.
+- **The dsda differential is the acceptance authority.** Before an mbf21
+  entry enters the manifest, the same demo + IWAD must replay
+  observably-identically under dsda-doom side by side (the
+  differential-testing pattern) — header detection alone (the 221
+  signature) proves the format, not the behavior.
+
 ## CI
 
 `.github/workflows/ci.yml` carries a separate `live-soak` job:

@@ -119,8 +119,10 @@ pub(super) unsafe fn p_give_ammo(player: &mut PlayerT, ammo: c_int, mut num: c_i
 /// the `WIF_ENABLEAPS` marker gates only the deh-key write), and the
 /// `P_AutoSwitchWeapon` config gate (`p_inter.c:117-125`,
 /// `switch_weapon_on_pickup`) has no counterpart in this tree -- the
-/// queue is unconditional, the vanilla side-effect shape.
-unsafe fn p_give_ammo_auto_switch(player: &mut PlayerT, ammo: c_int, oldammo: c_int)
+/// queue is unconditional, the vanilla side-effect shape. `pub(crate)`
+/// only so the F3-C C3 coverage census can name the fn; no production
+/// caller outside this module exists.
+pub(crate) unsafe fn p_give_ammo_auto_switch(player: &mut PlayerT, ammo: c_int, oldammo: c_int)
 {
     let ready = player.readyweapon as usize;
 

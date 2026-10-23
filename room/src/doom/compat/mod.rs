@@ -141,6 +141,9 @@ pub use demo::DemoFormat;
 pub use queries::enabled;
 
 #[cfg(test)]
+mod census;
+
+#[cfg(test)]
 mod tests
 {
     use super::complevel::Complevel;

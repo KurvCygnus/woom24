@@ -597,7 +597,9 @@ fn apply_bex_codepointers(m: &DehBexCodepointers)
 /// Resolves a `[CODEPTR]` mnemonic against the mbf21 row table (dsda's
 /// lookup builds `A_` + mnemonic and compares case-insensitively against
 /// the full spellings, `d_deh.c:1583-1606`): returns the row index.
-fn pending_bexptr_row(name: &str) -> Option<usize>
+/// `pub(crate)` only so the F3-C C3 coverage census can drive the real
+/// resolution path; no production caller outside this module exists.
+pub(crate) fn pending_bexptr_row(name: &str) -> Option<usize>
 {
     let stripped = name.strip_prefix("A_").unwrap_or(name);
     MBF21_BEXPTRS.iter().position(
