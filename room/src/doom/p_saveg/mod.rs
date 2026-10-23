@@ -32,6 +32,12 @@
 //! the tail). That break is a deliberate pre-release decision -- no
 //! migration path exists and none will be added.
 //!
+//! Each mobj record grows by 8 bytes relative to the C layout, so the
+//! unchanged vanilla `SAVEGAMESIZE` cap (`0x2c000`, enforced at
+//! `room/src/doom/g_game/savegentry.rs:182` when `vanilla_savegame_limit`
+//! is on) is reached with fewer things. The earlier ceiling is the
+//! deliberate cost of the faithful tail; the cap itself stays vanilla.
+//!
 //! ## Submodule Responsibility
 //!
 //! - `dtmc.rs` -- extracted demo-synchronization surface (the alignment
@@ -103,7 +109,9 @@
 //!   F9 scenario flow-5 `save_load_roundtrip` (frozen state digests,
 //!   not on the divergence allowlist); the demo goldens and flow-5 are
 //!   the graduation gate for this module. The in-module tests are
-//!   byte-level, not record-level.
+//!   record-level too: `records::mobj_record_roundtrips_the_flags2_tail`
+//!   roundtrips the cross-platform `flags2` tail through a real temp
+//!   file (byte-level assertions live inside it).
 //!
 //! ## Original Fn Name Mapping
 //!
@@ -154,8 +162,8 @@
 //! | `saveg_write_mapthing_t` | `records::write_mapthing` | glue | doc alias |
 //! | `saveg_read_thinker_t` | `records::read_thinker_header` | glue | doc alias; the 0 -> None fn-pointer UB guard |
 //! | `saveg_write_thinker_t` | `records::write_thinker_header` | glue | doc alias |
-//! | `saveg_read_mobj_t` | `records::read_mobj_record` | glue | doc alias; `c_ffi::mobj_t` FFI record layout |
-//! | `saveg_write_mobj_t` | `records::write_mobj_record` | glue | doc alias |
+//! | `saveg_read_mobj_t` | `records::read_mobj_record` | glue | doc alias; `c_ffi::mobj_t` prefix (224 B) + the 8-byte runtime `p_telept::mobj_t` `flags2` tail |
+//! | `saveg_write_mobj_t` | `records::write_mobj_record` | glue | doc alias; same record shape (the tail is appended after the prefix) |
 //! | `saveg_read_ticcmd_t` | `records::read_ticcmd` | glue | doc alias; 6 canonical fields only |
 //! | `saveg_write_ticcmd_t` | `records::write_ticcmd` | glue | doc alias |
 //! | `saveg_read_pspdef_t` | `records::read_pspdef` | glue | doc alias; 0 -> NULL state (unlike mobj) |

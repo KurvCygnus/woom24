@@ -609,8 +609,8 @@ pub fn mbf21_chase_flee_melee() -> bool { is_mbf21() }
 
 /// Whether the SHARED player-aim spots aim through the friend-masked
 /// cone ladders (F3-C C3 T4b-ii + T8c I2). Both spots gate on this
-/// query and call the shared [`crate::doom::p_map::player_aim_masked`]
-/// (`dsda_PlayerAim`, `dsda/aim.c:52-87`):
+/// query, through DIFFERENT helpers -- the shapes below are NOT the
+/// same ladder:
 ///
 /// - `P_BulletSlope` (`p_pspr.c:1019-1026`) calls
 ///   `dsda_PlayerAimBad(mo, mo->angle, &aim, mbf_features ? MF_FRIEND :
@@ -619,13 +619,17 @@ pub fn mbf21_chase_flee_melee() -> bool { is_mbf21() }
 ///   retry is `while (target_mask && (target_mask = 0, !linetarget))`,
 ///   the `dsda_PlayerAimBad` do-while, `dsda/aim.c:102-121` -- a helper
 ///   with NO reset arm, which is why dsda's own commit `962cf9719`
-///   moved `P_BulletSlope` onto it.
+///   moved `P_BulletSlope` onto it. In this tree the spot routes
+///   through `p_pspr::mbf21::attacks::bullet_slope_masked_mbf21`, the
+///   reset-arm-free `dsda_PlayerAimBad` shape.
 /// - `P_SpawnPlayerMissile` (`p_mobj.c:2945`) calls
 ///   `dsda_PlayerAim(source, source->angle, &aim, mbf_features ?
 ///   MF_FRIEND : 0)` -- the masked ladder WITH the reset arm and the
 ///   killough 8/2/98 mask-free second pass (`dsda/aim.c:85`), which the
 ///   tree's spawn primitive now runs instead of its inline unmasked
-///   3-arg `P_AimLineAttack` ladder.
+///   3-arg `P_AimLineAttack` ladder -- through the shared
+///   [`crate::doom::p_map::player_aim_masked`] (`dsda_PlayerAim`,
+///   `dsda/aim.c:52-87`); this is the only spot on that helper.
 ///
 /// Note: dsda gates both masks at `mbf_features` (MBF's own killough
 /// arm); this tree adopts them at mbf21 -- the landed lower tiers stay

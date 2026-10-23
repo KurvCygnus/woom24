@@ -790,9 +790,12 @@ mod tests
             savegamelength = 0;
 
             // One runtime mobj with a seeded per-thing word; the record
-            // length must not depend on the value carried.
+            // length must not depend on the value carried. The seed
+            // carries a bit above 2^32 (1 << 40) so a 32-bit-truncating
+            // writer or reader fails the width assertions below.
             let mut mo = std::mem::MaybeUninit::<mobj_t>::zeroed().assume_init();
             let mo = &mut mo as *mut mobj_t;
+            let seed = MF2_E1M8BOSS | (1u64 << 40);
 
             super::write_mobj_record(mo as *const _ as *const std::ffi::c_void);
             let len_first = savegamelength;
@@ -802,7 +805,7 @@ mod tests
             savegamelength = 0;
             libc::fseek(fp, 0, libc::SEEK_SET);
 
-            (*mo).flags2 = MF2_E1M8BOSS;
+            (*mo).flags2 = seed;
             super::write_mobj_record(mo as *const _ as *const std::ffi::c_void);
             let len_seeded = savegamelength;
             assert_eq!(len_first, len_seeded, "record length is value-independent");
@@ -814,15 +817,22 @@ mod tests
             libc::fread(tail.as_mut_ptr() as *mut libc::c_void, 1, 8, fp);
             assert_eq!(
                 u64::from_le_bytes(tail),
-                MF2_E1M8BOSS,
+                seed,
                 "the record tail is the little-endian flags2 word"
             );
 
-            // Read back: the tail lands in the runtime field.
+            // Read back: the tail lands in the runtime field, and the
+            // stream cursor sits exactly at the record boundary -- a
+            // reader consuming a 4-byte tail would leave a 4-byte gap.
             (*mo).flags2 = 0;
             libc::fseek(fp, 0, libc::SEEK_SET);
             super::read_mobj_record(mo as *mut _ as *mut std::ffi::c_void);
-            assert_eq!((*mo).flags2, MF2_E1M8BOSS, "seeded word survives the roundtrip");
+            assert_eq!((*mo).flags2, seed, "seeded word survives the roundtrip");
+            assert_eq!(
+                libc::ftell(fp),
+                len_seeded as libc::c_long,
+                "reader consumes exactly one record"
+            );
             let err = savegame_error;
             assert_eq!(err, 0, "clean stream the whole way");
 

@@ -65,7 +65,7 @@ pub fn map07_boss_gate(flags2: u64) -> bool
 /// # Safety
 ///
 /// `flags2` must be the dying boss's per-thing word;
-/// `gameversion`/`gameepisode`/`gamemap` must be initialised.
+/// `gameepisode`/`gamemap` must be initialised.
 pub unsafe fn episode_boss_gate(flags2: u64) -> Boolean
 {
     match gameepisode
