@@ -1,6 +1,7 @@
 //! A_WeaponProjectile: the parameterized player missile spawn --
-//! the masked `dsda_PlayerAim` ladder, the returning
-//! `P_SpawnPlayerMissile` twin with dsda's bool-check-missile-spawn
+//! the masked `dsda_PlayerAim` ladder (the shared
+//! `p_map::attack::player_aim_masked`, called with `MF_FRIEND`), the
+//! returning `P_SpawnPlayerMissile` twin with dsda's bool-check-missile-spawn
 //! tail, and the re-aim/pitch/offset body -- split out of the mbf21
 //! weapon campaign module (F10 per-mechanism anatomy).
 
@@ -16,11 +17,11 @@ use crate::doom::d_player::{PlayerT, PspdefT};
 
 use crate::doom::info::{MF_FRIEND, MobjInfo, NUMMOBJTYPES};
 
-use crate::doom::m_fixed::{fixed_t, FixedMul, FRACUNIT};
+use crate::doom::m_fixed::{FixedMul, FRACUNIT};
 
 use crate::doom::m_random::{P_Random_class, PrClass};
 
-use crate::doom::p_map::{aim_line_attack_masked, linetarget, P_TryMove};
+use crate::doom::p_map::{linetarget, player_aim_masked, P_TryMove};
 
 use crate::doom::p_mobj::dtmc::tics_jitter_clamp;
 
@@ -36,79 +37,19 @@ use crate::doom::tables::{finecosine, finesine, ANG90, ANGLETOFINESHIFT};
 
 use super::{state_args, weapon_pointer_context_ok};
 
-/// The mbf21 player-projectile spawn range (dsda `dsda/aim.c:76`, the
-/// ladder both aims run): `16 * 64 * FRACUNIT`, the vanilla
-/// `P_BulletSlope` reach.
-const PLAYER_MISSILE_RANGE: fixed_t = 16 * 64 * FRACUNIT;
-
-/// `dsda_PlayerAim` (dsda `dsda/aim.c:52-87`), free-aim off / raven
-/// off -- the doom-format core: the vanilla three-cone ladder run with
-/// the target mask, then (killough 8/2/98's
-/// `while (target_mask && (target_mask = 0, !linetarget))`) a SECOND,
-/// mask-free ladder when the masked pass still found nothing. Leaves
-/// `linetarget` holding the final pass's aim (what
-/// `A_WeaponProjectile`'s tracer arm reads) and returns
-/// `(aim->angle, aim->slope)`. `aim->z_offset` is 0 (the raven arm is
-/// dead here), so the spawn z stays the vanilla
-/// `source->z + 4*8*FRACUNIT`.
-///
-/// # Safety
-///
-/// `source` must be a valid non-null player `mobj_t`; map data must be
-/// initialised (the ladder runs the full traversal).
-unsafe fn player_aim_mbf21(source: *mut mobj_t) -> (u32, fixed_t)
-{
-    let start_angle = (*source).angle;
-    let mut angle = start_angle;
-    let mut mask = MF_FRIEND;
-    let mut slope: fixed_t;
-
-    loop
-    {
-        // One full vanilla cone ladder under the current mask
-        // (`aim.c:69-83`).
-        slope = aim_line_attack_masked(source as *mut CffiMobj, angle, PLAYER_MISSILE_RANGE, mask);
-
-        if linetarget.is_null()
-        {
-            angle = angle.wrapping_add(1 << 26);
-            slope = aim_line_attack_masked(source as *mut CffiMobj, angle, PLAYER_MISSILE_RANGE, mask);
-        }
-
-        if linetarget.is_null()
-        {
-            angle = angle.wrapping_sub(2 << 26);
-            slope = aim_line_attack_masked(source as *mut CffiMobj, angle, PLAYER_MISSILE_RANGE, mask);
-        }
-
-        if linetarget.is_null()
-        {
-            angle = start_angle;
-            slope = 0;
-        }
-
-        // killough 8/2/98 (`aim.c:85`): repeat once, mask-free, when
-        // the masked pass still found nothing.
-        if mask == 0 || !linetarget.is_null() { break; }
-
-        mask = 0;
-    }
-
-    (angle, slope)
-}
-
 /// `P_SpawnPlayerMissile` (dsda `p_mobj.c:2938-3016`), doom-format
 /// core, as a RETURNING twin: this tree's vanilla
 /// `P_SpawnPlayerMissile` (`p_mobj/spawn.rs`) runs the same spawn
 /// ladder but no mask and no `mobj_t *` return, and its pinned C
 /// export ABI must not move. The twin ports dsda's shape exactly: the
-/// masked [`player_aim_mbf21`] ladder, the vanilla spawn z, the
-/// seesound, `target`/angle/momentum, then dsda's bool-returning
-/// `P_CheckMissileSpawn` tail (`p_mobj.c:2805-2826`: the tics jitter
-/// draw, the half-step, killough 8/12/98's non-missile early TRUE --
-/// the MBF grenade arm this tree's void-returning vanilla primitive
-/// lacks -- and the `P_TryMove` explode arm whose FALSE produces the
-/// NULL return `A_WeaponProjectile` refuses on).
+/// vanilla spawn z, the seesound, `target`/angle/momentum, then
+/// dsda's bool-returning `P_CheckMissileSpawn` tail
+/// (`p_mobj.c:2805-2826`: the tics jitter draw, the half-step,
+/// killough 8/12/98's non-missile early TRUE -- the MBF grenade arm
+/// this tree's void-returning vanilla primitive lacks -- and the
+/// `P_TryMove` explode arm whose FALSE produces the NULL return
+/// `A_WeaponProjectile` refuses on). The aim is the shared
+/// [`player_aim_masked`] ladder called with `MF_FRIEND`.
 ///
 /// # Safety
 ///
@@ -116,7 +57,7 @@ unsafe fn player_aim_mbf21(source: *mut mobj_t) -> (u32, fixed_t)
 /// `mobjtype_t` index; the zone heap and map data must be initialised.
 unsafe fn spawn_player_missile_mbf21(source: *mut mobj_t, type_: c_int) -> *mut mobj_t
 {
-    let (angle, slope) = player_aim_mbf21(source);
+    let (angle, slope) = player_aim_masked(source as *mut CffiMobj, (*source).angle, MF_FRIEND);
 
     let x = (*source).x;
     let y = (*source).y;
@@ -265,6 +206,8 @@ mod tests
 
     use crate::doom::m_fixed::FRACUNIT as FU;
 
+    use crate::doom::p_map::aim_line_attack_masked;
+
     use crate::doom::tables::{finecosine, finesine, ANG45, ANG90, ANGLETOFINESHIFT as A2FS};
 
     /// Finds the freshest spawned rocket owned by `owner` (the
@@ -368,8 +311,15 @@ mod tests
             // The aim-slope expectation runs the ladder's exact winning
             // probe (masked, angle 0) BEFORE the body -- draw-free, and
             // against the identical world state (the spawned rocket
-            // would otherwise sit in the swept path).
-            let aim_slope = aim_line_attack_masked(mo as *mut CffiMobj, 0, PLAYER_MISSILE_RANGE, MF_FRIEND);
+            // would otherwise sit in the swept path). The range is the
+            // shared ladder's const (`p_map/attack.rs`, dsda
+            // `dsda/aim.c:76`).
+            let aim_slope = aim_line_attack_masked(
+                mo as *mut CffiMobj,
+                0,
+                16 * 64 * crate::doom::m_fixed::FRACUNIT,
+                MF_FRIEND,
+            );
 
             // The spawned rocket's info IS the live mobjinfo row
             // (sfx_rlaunc seesound); the harness has no sound listener

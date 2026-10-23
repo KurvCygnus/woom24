@@ -1,9 +1,9 @@
 //! Hitscan attacks and auto-aim: the attack-state statics, the aim and
 //! shoot traversal callbacks, the wall-puff spawn that decodes the C
-//! `goto hitline`, and the `aim_line_attack` / `line_attack` entries --
-//! bit-exact with the line-attack half of
-//! `vendor/doomgeneric/p_map.c`. Aim narrows p_sight's
-//! `topslope`/`bottomslope` (the dual-writer LOS protocol).
+//! `goto hitline`, the `aim_line_attack` / `line_attack` entries, and
+//! the shared `dsda_PlayerAim` masked ladder -- bit-exact with the
+//! line-attack half of `vendor/doomgeneric/p_map.c`. Aim narrows
+//! p_sight's `topslope`/`bottomslope` (the dual-writer LOS protocol).
 
 use std::ffi::{c_int, c_uint};
 use std::ptr;
@@ -416,6 +416,71 @@ pub unsafe extern "C" fn aim_line_attack_masked(
     let slope = aim_line_attack(t1, angle, distance);
     AIM_FLAGS_MASK = 0;
     slope
+}
+
+/// The reach of [`player_aim_masked`] (dsda `dsda/aim.c:76`, the
+/// ladder every shared player aim runs): `16 * 64 * FRACUNIT`, the
+/// vanilla `P_BulletSlope` reach.
+const PLAYER_MISSILE_RANGE: fixed_t = 16 * 64 * FRACUNIT;
+
+/// `dsda_PlayerAim` (dsda `dsda/aim.c:52-87`), free-aim off / raven
+/// off -- the doom-format core shared by every masked player aim: the
+/// vanilla three-cone ladder run with `target_mask`, then (killough
+/// 8/2/98's `while (target_mask && (target_mask = 0, !linetarget))`) a
+/// SECOND, mask-free ladder when the masked pass still found nothing.
+/// Leaves `linetarget` holding the final pass's aim and returns
+/// `(aim->angle, aim->slope)`. `aim->z_offset` is 0 (the free-aim/raven
+/// arms are dead here), so callers keep the vanilla spawn z
+/// `source->z + 4*8*FRACUNIT`. `target_mask == 0` runs exactly one
+/// unmasked pass -- the vanilla `P_SpawnPlayerMissile` ladder.
+///
+/// # Safety
+///
+/// `source` must be a valid non-null player `mobj_t`; map data must be
+/// initialised (the ladder runs the full traversal). Single-threaded
+/// sim only (the mask static behind [`aim_line_attack_masked`]).
+pub unsafe fn player_aim_masked(
+    source: *mut mobj_t,
+    start_angle: c_uint,
+    target_mask: c_int,
+) -> (c_uint, fixed_t)
+{
+    let mut angle = start_angle;
+    let mut mask = target_mask;
+    let mut slope: fixed_t;
+
+    loop
+    {
+        // One full vanilla cone ladder under the current mask
+        // (`aim.c:69-83`).
+        slope = aim_line_attack_masked(source, angle, PLAYER_MISSILE_RANGE, mask);
+
+        if linetarget.is_null()
+        {
+            angle = angle.wrapping_add(1 << 26);
+            slope = aim_line_attack_masked(source, angle, PLAYER_MISSILE_RANGE, mask);
+        }
+
+        if linetarget.is_null()
+        {
+            angle = angle.wrapping_sub(2 << 26);
+            slope = aim_line_attack_masked(source, angle, PLAYER_MISSILE_RANGE, mask);
+        }
+
+        if linetarget.is_null()
+        {
+            angle = start_angle;
+            slope = 0;
+        }
+
+        // killough 8/2/98 (`aim.c:85`): repeat once, mask-free, when
+        // the masked pass still found nothing.
+        if mask == 0 || !linetarget.is_null() { break; }
+
+        mask = 0;
+    }
+
+    (angle, slope)
 }
 
 /// Fire a hitscan attack from `t1` with the given `angle`, `distance`,

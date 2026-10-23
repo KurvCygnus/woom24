@@ -99,6 +99,7 @@
 //! | (`goto hitline` decode; Rust helper `goto_hitline`) | `attack::spawn_wall_puff` | dtmc (whole-body) | private, never a C symbol: sky-hack suppression chain; `#[doc(alias = "goto_hitline")]` only |
 //! | `P_AimLineAttack` | `attack::aim_line_attack` | dtmc (whole-body) | ray endpoint math (finecosine/finesine index), scratchpad setup, LOS-window init; shim + pin; upstream `p_map.c:1067` |
 //! | `P_AimLineAttack` (MBF 4-param form, dsda `p_map.c:2538`) | `attack::aim_line_attack_masked` | additive sibling (C3-T4a) | the vanilla traversal with the killough `aim_flags_mask` threaded through (`attack::AIM_FLAGS_MASK`, set/reset around the call); `ptr_aim_traverse` grew the `p_map.c:2282` friend-skip arm, dead for mask 0; not a C symbol (no legacy declarer) |
+//! | `dsda_PlayerAim` (dsda `dsda/aim.c:52-87`) | `attack::player_aim_masked` | additive sibling (C3-T8c I2) | the shared masked player-aim ladder: the 3-cone vanilla cones under `target_mask`, then killough 8/2/98's mask-free second pass; reach const `16 * 64 * FRACUNIT` moved here from the mbf21 weapon twin; consumers `P_BulletSlope`/`P_SpawnPlayerMissile` gate the mask via `compat::queries::mbf21_masked_fire_aim`; not a C symbol |
 //! | `P_LineAttack` | `attack::line_attack` | dtmc (whole-body) | same scratchpad setup; `damage == 0` is the trace-only variant; shim + pin; upstream `p_map.c:1109` |
 //! | `PTR_UseTraverse` | `use_lines::ptr_use_traverse` | dtmc (whole-body) | Noway sound vs `P_UseSpecialLine` side computation; shim + pin; upstream `p_map.c:1142` |
 //! | `P_UseLines` | `use_lines::use_lines` | dtmc (whole-body) | USERANGE ray; the `p_lights::line_t` cast (freeze-zone quirk) carried verbatim; shim + pin; upstream `p_map.c:1177` |
@@ -170,7 +171,7 @@ pub mod use_lines;
 //* freeze zone.
 pub use attack::{
     aim_line_attack as P_AimLineAttack, aim_line_attack_masked, line_attack as P_LineAttack,
-    ptr_aim_traverse as PTR_AimTraverse, ptr_shoot_traverse as PTR_ShootTraverse,
+    player_aim_masked, ptr_aim_traverse as PTR_AimTraverse, ptr_shoot_traverse as PTR_ShootTraverse,
 };
 pub use move_::{
     apply_torque as P_ApplyTorque, check_position as P_CheckPosition, pit_check_line as PIT_CheckLine,

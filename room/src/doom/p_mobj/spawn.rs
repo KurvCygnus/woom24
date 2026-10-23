@@ -15,7 +15,7 @@ use crate::doom::info::{self, *};
 use crate::doom::m_fixed::{FixedMul, FRACUNIT};
 use crate::doom::m_random::{P_Random_class, PrClass};
 use crate::doom::p_enemy::friends;
-use crate::doom::p_map::{attackrange, linetarget, P_AimLineAttack, P_TryMove};
+use crate::doom::p_map::{attackrange, player_aim_masked, P_TryMove};
 use crate::doom::p_maputl::{P_AproxDistance, P_SetThingPosition};
 use crate::doom::p_tick::{thinker_t, P_AddThinker};
 use crate::doom::p_telept::mobj_t;
@@ -360,11 +360,14 @@ pub unsafe extern "C" fn spawn_missile(
 ///
 /// ## Technical Details
 ///
-/// The three-cone aim ladder is the demo surface (no RNG here):
-/// straight aim first, then `+ 1 << 26`, then `- 2 << 26`, falling
-/// back to the player's own angle with zero slope. Each
-/// `P_AimLineAttack` probe (reading p_map's `linetarget` scratch
-/// static) runs the blockmap traversal whose side effects are
+/// The aim is the shared masked ladder [`player_aim_masked`]
+/// (`dsda_PlayerAim`, `dsda/aim.c:52-87`) with the mask picked by
+/// `compat::queries::mbf21_masked_fire_aim` (`MF_FRIEND` at mbf21, 0
+/// otherwise -- one unmasked pass, the vanilla shape). The three-cone
+/// aim order is the demo surface (no RNG here): straight aim first,
+/// then `+ 1 << 26`, then `- 2 << 26`, falling back to the player's
+/// own angle with zero slope. Each probe (reading p_map's `linetarget`
+/// scratch static) runs the blockmap traversal whose side effects are
 /// position-pinned. The spawn itself and the [`check_missile_spawn`]
 /// probe follow.
 ///
@@ -383,24 +386,23 @@ pub unsafe extern "C" fn spawn_missile(
 pub unsafe extern "C" fn spawn_player_missile(source: *mut mobj_t, type_: c_int)
 {
     let source = &mut *source;
-    let mut an = source.angle;
-    let mut slope = P_AimLineAttack(source as *mut _ as *mut CffiMobj, an, 16 * 64 * FRACUNIT);
-
-    if linetarget.is_null()
-    {
-        an = an.wrapping_add(1 << 26);
-        slope = P_AimLineAttack(source as *mut _ as *mut CffiMobj, an, 16 * 64 * FRACUNIT);
-        if linetarget.is_null()
+    // The vanilla unmasked ladder: `dsda_PlayerAim` with mask 0 runs
+    // exactly one pass (the mask-free second pass never arms), so the
+    // masked helper reproduces the vanilla byte shape while staying
+    // ready for the mbf21 `MF_FRIEND` mask (`p_mobj.c:2945`,
+    // `dsda/aim.c:52-87`).
+    let (an, slope) = player_aim_masked(
+        source as *mut _ as *mut CffiMobj,
+        source.angle,
+        if crate::doom::compat::queries::mbf21_masked_fire_aim()
         {
-            an = an.wrapping_sub(2 << 26);
-            slope = P_AimLineAttack(source as *mut _ as *mut CffiMobj, an, 16 * 64 * FRACUNIT);
-            if linetarget.is_null()
-            {
-                an = source.angle;
-                slope = 0;
-            }
+            MF_FRIEND
         }
-    }
+        else
+        {
+            0
+        },
+    );
 
     let x = source.x;
     let y = source.y;
