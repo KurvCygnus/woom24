@@ -238,9 +238,12 @@ pub struct mobj_t
     /// (`p_mobj/spawn.rs`, from `deh::mbf21::MOBJ_EXT[type].flags2` --
     /// the applier-written info-level column, mirroring dsda's
     /// `info->flags2`); mutated per thing by the mbf21 flag mutators;
-    /// NOT serialized -- dsda's save format has no flags2 field either
-    /// (`p_saveg.c` never touches it), so a save/load resets the word
-    /// to zero on both sides.  The vile-raise and teleport paths reuse
+    /// serialized as the save record's 8-byte little-endian tail
+    /// (`p_saveg/records.rs`), matching dsda's whole-struct archive --
+    /// `mobj_t` carries `uint64_t flags2` (`p_mobj.h:394`) and
+    /// `P_ArchiveThinkers` marshals the full struct
+    /// (`p_saveg.c:1075-1076`), so the word survives save/load.  The
+    /// vile-raise and teleport paths reuse
     /// the same mobj, so mutations persist through them exactly like
     /// the reference (no reset site exists there).  Below the mbf21
     /// tier the word stays at its spawn default forever.

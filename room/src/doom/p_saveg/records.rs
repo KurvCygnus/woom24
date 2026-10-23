@@ -19,8 +19,8 @@ use crate::doom::p_lights::{glow_t, lightflash_t, strobe_t, T_Glow, T_LightFlash
 use crate::doom::p_plats::{plat_t, T_PlatRaise};
 use crate::doom::p_tick::{actionf_t, thinker_t};
 
-use super::stream::{read_byte, read_enum32, read_le16, read_le32, write_byte, write_enum32,
-                    write_le16, write_le32};
+use super::stream::{read_byte, read_enum32, read_le16, read_le32, read_le64, write_byte,
+                    write_enum32, write_le16, write_le32, write_le64};
 use super::swizzle::{
     read_player_index, read_state_index, write_player_index, write_state_index,
 };
@@ -163,8 +163,9 @@ pub(super) unsafe fn write_thinker_header(th: *const thinker_t)
 
 /// Reads a full `mobj_t` record from the save stream into the memory at `mobj`.
 ///
-/// The `mobj` pointer must point to a valid `mobj_t`-sized allocation.
-/// After reading:
+/// The `mobj` pointer must point to the runtime `p_telept::mobj_t`
+/// allocation (232 bytes: the 224-byte serialized prefix plus the
+/// `flags2` tail). After reading:
 /// - `prev`/`next` in the embedded thinker are raw addresses (stale from the
 ///   saving session) and will be rebuilt by `P_AddThinker`.
 /// - `snext`, `sprev`, `bnext`, `bprev`, `subsector`, `target`, `tracer` are
@@ -174,12 +175,20 @@ pub(super) unsafe fn write_thinker_header(th: *const thinker_t)
 ///   `player->mo` is updated in place.
 /// - `info` is a raw saved pointer (will be overwritten by caller with
 ///   `&mobjinfo[type]`).
+/// - the record's 8-byte tail lands in the runtime struct's `flags2`
+///   word, read directly through a `p_telept::mobj_t` cast -- the
+///   prefix is touched through the `c_ffi::mobj_t` mirror only.
 ///
-/// C origin: `saveg_read_mobj_t`.
+/// C origin: `saveg_read_mobj_t` (prefix; the `flags2` tail matches
+/// dsda's whole-struct archive, `p_saveg.c:1614-1622`).
 #[doc(alias = "saveg_read_mobj_t")]
 pub(super) unsafe fn read_mobj_record(mobj: *mut c_void)
 {
     let mo: *mut crate::doom::c_ffi::mobj_t = mobj as *mut crate::doom::c_ffi::mobj_t;
+    // The runtime struct's tail word; the record stops at `tracer`, so
+    // reading `flags2` through the runtime type touches nothing the
+    // 224-byte prefix view cannot see.
+    let mo2: *mut crate::doom::p_telept::mobj_t = mobj as *mut crate::doom::p_telept::mobj_t;
 
     // thinker_t
     {
@@ -283,6 +292,12 @@ pub(super) unsafe fn read_mobj_record(mobj: *mut c_void)
 
     // tracer (raw pointer)
     (*mo).tracer = read_le32() as *mut c_void;
+
+    // flags2 (mbf21 per-thing tail): the record's 8-byte tail, landed
+    // straight into the runtime struct's word. dsda archives the whole
+    // `mobj_t` (`p_saveg.c:1614-1622`), so the word rides the record
+    // at every tier.
+    (*mo2).flags2 = read_le64();
 }
 
 /// Writes a full `mobj_t` record to the save stream from `mobj`.
@@ -290,12 +305,18 @@ pub(super) unsafe fn read_mobj_record(mobj: *mut c_void)
 /// Pointers (snext, sprev, bnext, bprev, subsector, target, tracer, info) are
 /// written as raw 32-bit addresses; they are not portable across sessions but
 /// are reconstructed on load. `state` is written as an index into `states`.
-/// `player` is written as a 1-based player index (0 for NULL).
-/// C origin: `saveg_write_mobj_t`.
+/// `player` is written as a 1-based player index (0 for NULL). The record
+/// ends with the runtime `p_telept::mobj_t` `flags2` word as an 8-byte
+/// little-endian tail (the `mobj` pointer must point to the runtime 232-byte
+/// allocation).
+/// C origin: `saveg_write_mobj_t` (prefix; the `flags2` tail matches
+/// dsda's whole-struct archive, `p_saveg.c:1075-1076`).
 #[doc(alias = "saveg_write_mobj_t")]
 pub(super) unsafe fn write_mobj_record(mobj: *const c_void)
 {
     let mo: *const crate::doom::c_ffi::mobj_t = mobj as *const crate::doom::c_ffi::mobj_t;
+    let mo2: *const crate::doom::p_telept::mobj_t =
+        mobj as *const crate::doom::p_telept::mobj_t;
 
     // thinker_t
     {
@@ -390,6 +411,11 @@ pub(super) unsafe fn write_mobj_record(mobj: *const c_void)
 
     // tracer
     write_le32((*mo).tracer as u32);
+
+    // flags2 (mbf21 per-thing tail): the record's 8-byte tail,
+    // little-endian, written unconditionally at every tier (dsda
+    // archives the whole `mobj_t`).
+    write_le64((*mo2).flags2);
 }
 
 //
@@ -697,15 +723,17 @@ mod tests
     }
 
     // glibc `fmemopen` (see `with_mem_stream`) is unavailable on Windows.
+    // The stream target is the runtime `p_telept::mobj_t` allocation: the
+    // record now carries the 8-byte `flags2` tail past `tracer`, so a
+    // 224-byte `c_ffi::mobj_t` would overflow by 8 bytes.
     #[cfg(unix)]
     #[test]
     fn read_mobj_record_zero_fn_ptr_becomes_none()
     {
-        use crate::doom::c_ffi::mobj_t;
+        use crate::doom::p_telept::mobj_t;
         let _g = LOCK.lock().unwrap();
-        // mobj_t is large; we need enough bytes for the full struct read.
-        // The thinker (prev+next+fn) is the first 12 bytes.
-        // read_mobj_record reads many fields — pad to 256 zeros.
+        // The full record read: prefix fields plus the 8-byte tail — pad
+        // generously past the runtime struct's own size.
         let mut data = [0u8; 256];
         unsafe
         {
@@ -713,11 +741,106 @@ mod tests
             with_mem_stream(&mut data, || {
                 super::read_mobj_record(&raw mut mo as *mut mobj_t as *mut libc::c_void);
             });
-            let thinker_ptr = std::ptr::addr_of!(mo.thinker_prev) as *const thinker_t;
+            let thinker_ptr = std::ptr::addr_of!(mo.thinker.prev) as *const thinker_t;
             assert!(
                 (*thinker_ptr).function.acp1.is_none(),
                 "zero function pointer in mobj thinker must deserialize as None, not Some(NULL)"
             );
+        }
+    }
+
+    // Cross-platform (Windows included): the stream source here is a real
+    // temp `FILE *` opened with `libc::fopen`, so the record-level
+    // roundtrip is exercised where the fmemopen tests never run.
+    #[test]
+    fn mobj_record_roundtrips_the_flags2_tail()
+    {
+        use crate::doom::deh::mbf21::{MF2_E1M8BOSS, MF2_E2M8BOSS};
+        use crate::doom::p_saveg::stream::{save_stream, savegamelength, savegame_error};
+        use crate::doom::p_telept::mobj_t;
+        use std::sync::Mutex;
+
+        static LOCK: Mutex<()> = Mutex::new(());
+
+        let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+
+        // Unique temp path per run; cleaned up on both exits.
+        let path = std::env::temp_dir().join(format!(
+            "woom24_saveg_records_{}_{}.tmp",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let path_c = std::ffi::CString::new(path.to_str().unwrap()).unwrap();
+
+        unsafe
+        {
+            let old_stream = save_stream;
+            let old_error = savegame_error;
+            let old_len = savegamelength;
+
+            let mode = c"wb+".as_ptr();
+            let fp = libc::fopen(path_c.as_ptr(), mode);
+            assert!(!fp.is_null(), "temp save stream failed to open");
+
+            save_stream = fp;
+            savegame_error = 0;
+            savegamelength = 0;
+
+            // One runtime mobj with a seeded per-thing word; the record
+            // length must not depend on the value carried.
+            let mut mo = std::mem::MaybeUninit::<mobj_t>::zeroed().assume_init();
+            let mo = &mut mo as *mut mobj_t;
+
+            super::write_mobj_record(mo as *const _ as *const std::ffi::c_void);
+            let len_first = savegamelength;
+
+            // The record length is value-independent: same count of bytes
+            // for a different word.
+            savegamelength = 0;
+            libc::fseek(fp, 0, libc::SEEK_SET);
+
+            (*mo).flags2 = MF2_E1M8BOSS;
+            super::write_mobj_record(mo as *const _ as *const std::ffi::c_void);
+            let len_seeded = savegamelength;
+            assert_eq!(len_first, len_seeded, "record length is value-independent");
+
+            // The last 8 bytes of the seeded record are the word itself,
+            // little-endian.
+            let mut tail = [0u8; 8];
+            libc::fseek(fp, -8, libc::SEEK_END);
+            libc::fread(tail.as_mut_ptr() as *mut libc::c_void, 1, 8, fp);
+            assert_eq!(
+                u64::from_le_bytes(tail),
+                MF2_E1M8BOSS,
+                "the record tail is the little-endian flags2 word"
+            );
+
+            // Read back: the tail lands in the runtime field.
+            (*mo).flags2 = 0;
+            libc::fseek(fp, 0, libc::SEEK_SET);
+            super::read_mobj_record(mo as *mut _ as *mut std::ffi::c_void);
+            assert_eq!((*mo).flags2, MF2_E1M8BOSS, "seeded word survives the roundtrip");
+            let err = savegame_error;
+            assert_eq!(err, 0, "clean stream the whole way");
+
+            // A different MF2_* bit roundtrips too (the mutated case).
+            libc::fseek(fp, 0, libc::SEEK_SET);
+            savegamelength = 0;
+            (*mo).flags2 = MF2_E2M8BOSS;
+            super::write_mobj_record(mo as *const _ as *const std::ffi::c_void);
+            (*mo).flags2 = 0;
+            libc::fseek(fp, 0, libc::SEEK_SET);
+            super::read_mobj_record(mo as *mut _ as *mut std::ffi::c_void);
+            assert_eq!((*mo).flags2, MF2_E2M8BOSS, "mutated word survives the roundtrip");
+
+            save_stream = old_stream;
+            savegame_error = old_error;
+            savegamelength = old_len;
+            libc::fclose(fp);
+            let _ = std::fs::remove_file(&path);
         }
     }
 }

@@ -13,6 +13,25 @@
 //! must be re-established on load - this port guards against transmuting zero
 //! to a function pointer (which is UB) by mapping `0` to `None`.
 //!
+//! ## Record format: the mobj `flags2` tail
+//!
+//! Every `mobj_t` record (`records::read_mobj_record` /
+//! `records::write_mobj_record`) ends with an 8-byte little-endian tail
+//! carrying the runtime `p_telept::mobj_t` `flags2` word, appended
+//! unconditionally at every compat tier. This matches dsda's
+//! whole-struct archive: dsda's `mobj_t` carries `uint64_t flags2`
+//! (`reference/dsda-doom/prboom2/src/p_mobj.h:394`) and
+//! `P_ArchiveThinkers` marshals the entire struct
+//! (`p_saveg.c:1075-1076`), so the per-thing mbf21 word rides its
+//! saves too.
+//!
+//! The save header carries only the vanilla version string, so the
+//! format has no cross-build version field and none is invented here:
+//! appending the tail makes saves written before this change unreadable
+//! by this build (the reader would consume the next record's bytes as
+//! the tail). That break is a deliberate pre-release decision -- no
+//! migration path exists and none will be added.
+//!
 //! ## Submodule Responsibility
 //!
 //! - `dtmc.rs` -- extracted demo-synchronization surface (the alignment

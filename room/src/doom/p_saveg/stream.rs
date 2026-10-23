@@ -109,6 +109,41 @@ pub(super) unsafe fn write_le32(value: u32)
     write_byte(((value >> 24) & 0xff) as u8);
 }
 
+/// Reads a little-endian 64-bit unsigned integer from `save_stream`.
+///
+/// Extension of the C helper family for the mbf21 `mobj_t::flags2` tail
+/// (`u64`); the C `p_saveg.c` has no 64-bit reader, so there is no C
+/// origin to alias -- the byte order matches the rest of the stream
+/// (little-endian).
+pub(super) unsafe fn read_le64() -> u64
+{
+    let a = read_byte() as u64;
+    let b = read_byte() as u64;
+    let c = read_byte() as u64;
+    let d = read_byte() as u64;
+    let e = read_byte() as u64;
+    let f = read_byte() as u64;
+    let g = read_byte() as u64;
+    let h = read_byte() as u64;
+    a | (b << 8) | (c << 16) | (d << 24) | (e << 32) | (f << 40) | (g << 48) | (h << 56)
+}
+
+/// Writes a little-endian 64-bit unsigned integer to `save_stream`.
+///
+/// Companion of [`read_le64`] for the mbf21 `mobj_t::flags2` tail; no C
+/// origin to alias (the C `p_saveg.c` never writes 64-bit words).
+pub(super) unsafe fn write_le64(value: u64)
+{
+    write_byte((value & 0xff) as u8);
+    write_byte(((value >> 8) & 0xff) as u8);
+    write_byte(((value >> 16) & 0xff) as u8);
+    write_byte(((value >> 24) & 0xff) as u8);
+    write_byte(((value >> 32) & 0xff) as u8);
+    write_byte(((value >> 40) & 0xff) as u8);
+    write_byte(((value >> 48) & 0xff) as u8);
+    write_byte(((value >> 56) & 0xff) as u8);
+}
+
 /// Reads and discards padding bytes to align the stream to the next 4-byte
 /// boundary.
 ///
@@ -179,5 +214,29 @@ mod tests
         assert_eq!(buf[1], 0x56);
         assert_eq!(buf[2], 0x34);
         assert_eq!(buf[3], 0x12);
+    }
+
+    #[test]
+    fn endian_write_read_64()
+    {
+        let val: u64 = 0x1234_5678_9abc_def0;
+        let buf = [
+            (val & 0xff) as u8,
+            ((val >> 8) & 0xff) as u8,
+            ((val >> 16) & 0xff) as u8,
+            ((val >> 24) & 0xff) as u8,
+            ((val >> 32) & 0xff) as u8,
+            ((val >> 40) & 0xff) as u8,
+            ((val >> 48) & 0xff) as u8,
+            ((val >> 56) & 0xff) as u8,
+        ];
+        assert_eq!(buf[0], 0xf0);
+        assert_eq!(buf[1], 0xde);
+        assert_eq!(buf[2], 0xbc);
+        assert_eq!(buf[3], 0x9a);
+        assert_eq!(buf[4], 0x78);
+        assert_eq!(buf[5], 0x56);
+        assert_eq!(buf[6], 0x34);
+        assert_eq!(buf[7], 0x12);
     }
 }
