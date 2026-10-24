@@ -1,10 +1,8 @@
 //! The ceiling thinker: `T_MoveCeiling`, the per-tic updater that
 //! drives a `ceiling_t` through `T_MovePlane`, plays the movement
-//! sound on the shared cadence (silent for `silentCrushAndRaise`),
-//! and reacts to arrival/crush results -- bit-exact with the
-//! `T_MoveCeiling` half of `vendor/doomgeneric/p_ceilng.c`, including
-//! the PRE-EXISTING port divergences documented below (never
-//! normalize them here).
+//! sound on the shared cadence (silent for `silentCrushAndRaise` and
+//! the generalized silent crusher), and reacts to arrival/crush
+//! results with C's direction-gated matrix.
 
 #![allow(non_snake_case)]
 
@@ -13,8 +11,8 @@ use std::ffi::{c_int, c_void};
 use super::events::P_RemoveActiveCeiling;
 use super::state::{
     ceiling_t, crushAndRaise, fastCrushAndRaise, genCeiling, genCeilingChg, genCeilingChg0,
-    genCeilingChgT, genCrusher, genSilentCrusher, lowerAndCrush, raiseToHighest, CEILSPEED,
-    result_crushed, result_pastdest, silentCrushAndRaise,
+    genCeilingChgT, genCrusher, genSilentCrusher, lowerAndCrush, lowerToFloor, raiseToHighest,
+    CEILSPEED, result_crushed, result_pastdest, silentCrushAndRaise,
 };
 use crate::doom::p_floor::T_MovePlane;
 use crate::doom::p_tick::leveltime;
@@ -23,40 +21,26 @@ use crate::doom::sounds::Sfx;
 
 /// Per-tic update for a moving ceiling thinker.
 ///
-/// Calls `T_MovePlane` with the appropriate target height (determined by
-/// `ceiling->direction`), then reacts to the result:
+/// Calls `T_MovePlane` with the target height selected by
+/// `ceiling->direction`, then reacts to the result:
 ///
-/// - **`result_pastdest`**: the ceiling reached its target height.
-///   - `raiseToHighest`: remove and free the thinker.
-///   - `silentCrushAndRaise` (downward): play the stop sound, then reverse
-///     direction upward.
-///   - `fastCrushAndRaise` / `crushAndRaise` (downward): reverse direction.
-///   - `lowerAndCrush` / `lowerToFloor` (downward): remove and free the
-///     thinker.
-/// - **`result_crushed`**: the ceiling hit something while moving down.
-///   - `silentCrushAndRaise` / `crushAndRaise` / `lowerAndCrush`: reduce
-///     speed to `CEILSPEED / 8` to avoid shaking the victim rapidly.
+/// - **`direction == 0`**: stasis, no movement and no result handling.
+/// - **`direction == 1`** (up): target `topheight`, never crushing.
+/// - **`direction == -1`** (down): target `bottomheight` with the crusher
+///   flag; obstacle handling and the `CEILSPEED / 8` slowdown apply only to
+///   this stroke.
+///
+/// Arrival handling follows C's per-direction fall-through matrix: plain
+/// movers are removed, `genCeilingChg*` applies its texture/special change
+/// before removal, and the crushers reverse direction (with the
+/// `silentCrushAndRaise` stop sound and speed restore where C has it).
 ///
 /// Every 8 tics, a movement sound (`sfx_stnmov`) is played at the sector's
-/// sound origin, except for `silentCrushAndRaise` which suppresses it.
+/// sound origin, except for `silentCrushAndRaise` and `genSilentCrusher`,
+/// which suppress it.
 ///
-/// # FIXME
-/// The C original uses a `switch(direction)` with explicit `case 0` (stasis,
-/// no-op), `case 1` (up), and `case -1` (down) branches.  The direction
-/// controls which target height is passed to `T_MovePlane` and which
-/// `pastdest` actions apply.  This Rust port passes `direction` to
-/// `T_MovePlane` but does not gate the `pastdest`/`crushed` handling on the
-/// current direction, so those match arms may fire for `direction == 0`
-/// (stasis) or the wrong direction — a minor behavioral divergence from C.
-///
-/// # FIXME
-/// The C `case silentCrushAndRaise` (downward) falls through to
-/// `crushAndRaise`/`fastCrushAndRaise`, which restores speed to `CEILSPEED`
-/// and reverses direction.  This Rust port handles `silentCrushAndRaise`
-/// separately and only plays the stop sound; it does not restore speed or
-/// reverse direction for that variant.
-///
-/// Corresponds to `T_MoveCeiling` in `p_ceilng.c`.
+/// Corresponds to `T_MoveCeiling` in `p_ceilng.c` and the generalized
+/// crusher arms in Boom's `p_ceilng.c`.
 ///
 /// # Safety
 ///
@@ -65,15 +49,36 @@ use crate::doom::sounds::Sfx;
 #[no_mangle]
 pub unsafe extern "C" fn T_MoveCeiling(ceiling: *mut ceiling_t)
 {
-    let res = T_MovePlane(
-        (*ceiling).sector,
-        (*ceiling).speed,
-        if (*ceiling).direction == 1 { (*ceiling).topheight }
-        else { (*ceiling).bottomheight },
-        (*ceiling).crush,
-        1,
-        (*ceiling).direction,
-    );
+    let direction = (*ceiling).direction;
+
+    // C's switch(direction): any value other than the two live
+    // directions leaves the ceiling parked in stasis.
+    if direction != 1 && direction != -1 { return; }
+
+    // The up stroke never crushes (C passes false); only the down
+    // stroke carries the crusher flag into T_MovePlane.
+    let res = if direction == 1
+    {
+        T_MovePlane(
+            (*ceiling).sector,
+            (*ceiling).speed,
+            (*ceiling).topheight,
+            0,
+            1,
+            direction,
+        )
+    }
+    else
+    {
+        T_MovePlane(
+            (*ceiling).sector,
+            (*ceiling).speed,
+            (*ceiling).bottomheight,
+            (*ceiling).crush,
+            1,
+            direction,
+        )
+    };
 
     if(leveltime & 7) == 0
     {
@@ -92,68 +97,103 @@ pub unsafe extern "C" fn T_MoveCeiling(ceiling: *mut ceiling_t)
 
     if res == result_pastdest
     {
-        match (*ceiling).r#type
+        if direction == 1
         {
-            x if x == raiseToHighest => { P_RemoveActiveCeiling(ceiling); }
-            x if x == silentCrushAndRaise =>
+            // C's case 1 (up): arrival handlers.
+            match (*ceiling).r#type
             {
-                S_StartSound(
-                    &(*(*ceiling).sector).soundorg as *const [u8; 40] as *mut c_void,
-                    Sfx::Pstop as c_int,
-                );
-            }
-            x if x == fastCrushAndRaise || x == crushAndRaise => { (*ceiling).direction = -1; }
-            //* Generalized arms (boom p_ceilng.c:96-131 up, :160-202 down) --
-            //* direction-gated where the C's switch(direction) gates them.
-            x if x == genCeiling && (*ceiling).direction == 1 =>
-            {
-                P_RemoveActiveCeiling(ceiling);
-            }
-            x if x == genCeiling && (*ceiling).direction == -1 =>
-            {
-                P_RemoveActiveCeiling(ceiling);
-            }
-            x if x == genCeilingChgT || x == genCeilingChg0 =>
-            {
-                // The C's `sec->oldspecial = ceiling->oldspecial`
-                // transfer (:112/:189) is a dead store in this tree --
-                // its reader is Boom's generalized SECTOR-type decoder
-                // (boomref §6), not ported; the `ceiling_t.oldspecial`
-                // field is not modeled for the same reason.
-                (*(*ceiling).sector).special = (*ceiling).newspecial as i16;
-                (*(*ceiling).sector).ceilingpic = (*ceiling).texture;
-                P_RemoveActiveCeiling(ceiling);
-            }
-            x if x == genCeilingChg =>
-            {
-                (*(*ceiling).sector).ceilingpic = (*ceiling).texture;
-                P_RemoveActiveCeiling(ceiling);
-            }
-            x if x == genCrusher || x == genSilentCrusher =>
-            {
-                if (*ceiling).direction == 1
+                x if x == raiseToHighest || x == genCeiling =>
                 {
-                    // top of stroke: reverse (silent at top --
-                    // boom p_ceilng.c:118-126, no pstop for the gen
-                    // crushers; only silentCrushAndRaise plays it).
+                    P_RemoveActiveCeiling(ceiling);
+                }
+                x if x == genCeilingChgT || x == genCeilingChg0 =>
+                {
+                    // The C's `sec->oldspecial = ceiling->oldspecial`
+                    // transfer is a dead store in this tree -- its reader
+                    // is Boom's generalized SECTOR-type decoder, not
+                    // ported; the field is not modeled for that reason.
+                    (*(*ceiling).sector).special = (*ceiling).newspecial as i16;
+                    (*(*ceiling).sector).ceilingpic = (*ceiling).texture;
+                    P_RemoveActiveCeiling(ceiling);
+                }
+                x if x == genCeilingChg =>
+                {
+                    (*(*ceiling).sector).ceilingpic = (*ceiling).texture;
+                    P_RemoveActiveCeiling(ceiling);
+                }
+                x if x == silentCrushAndRaise =>
+                {
+                    // C falls through to the crusher reversal below.
+                    S_StartSound(
+                        &(*(*ceiling).sector).soundorg as *const [u8; 40] as *mut c_void,
+                        Sfx::Pstop as c_int,
+                    );
                     (*ceiling).direction = -1;
                 }
-                else
+                x if x == genSilentCrusher || x == genCrusher || x == fastCrushAndRaise || x == crushAndRaise =>
                 {
-                    // bottom of stroke: restore the spawner speed and go
+                    (*ceiling).direction = -1;
+                }
+                _ => {}
+            }
+        }
+        else
+        {
+            // C's case -1 (down): arrival handlers.
+            match (*ceiling).r#type
+            {
+                x if x == genSilentCrusher || x == genCrusher =>
+                {
+                    // Bottom of stroke: restore the spawner speed and go
                     // back up (boom p_ceilng.c:164-170).
                     if (*ceiling).oldspeed < CEILSPEED * 3 { (*ceiling).speed = (*ceiling).oldspeed; }
                     (*ceiling).direction = 1;
                 }
+                x if x == silentCrushAndRaise =>
+                {
+                    // C: pstop, then speed = CEILSPEED, then direction = 1.
+                    S_StartSound(
+                        &(*(*ceiling).sector).soundorg as *const [u8; 40] as *mut c_void,
+                        Sfx::Pstop as c_int,
+                    );
+                    (*ceiling).speed = CEILSPEED;
+                    (*ceiling).direction = 1;
+                }
+                x if x == crushAndRaise =>
+                {
+                    (*ceiling).speed = CEILSPEED;
+                    (*ceiling).direction = 1;
+                }
+                x if x == fastCrushAndRaise => { (*ceiling).direction = 1; }
+                x if x == genCeilingChgT || x == genCeilingChg0 =>
+                {
+                    (*(*ceiling).sector).special = (*ceiling).newspecial as i16;
+                    (*(*ceiling).sector).ceilingpic = (*ceiling).texture;
+                    P_RemoveActiveCeiling(ceiling);
+                }
+                x if x == genCeilingChg =>
+                {
+                    (*(*ceiling).sector).ceilingpic = (*ceiling).texture;
+                    P_RemoveActiveCeiling(ceiling);
+                }
+                x if x == lowerAndCrush || x == lowerToFloor || x == genCeiling =>
+                {
+                    P_RemoveActiveCeiling(ceiling);
+                }
+                _ => {}
             }
-            _ => {}
         }
     }
     else if res == result_crushed
     {
+        // C only handles obstacles on the down stroke.
+        if direction != -1 { return; }
         match (*ceiling).r#type
         {
-            x if x == silentCrushAndRaise || x == crushAndRaise || x == lowerAndCrush => { (*ceiling).speed = CEILSPEED / 8; }
+            x if x == silentCrushAndRaise || x == crushAndRaise || x == lowerAndCrush =>
+            {
+                (*ceiling).speed = CEILSPEED / 8;
+            }
             // The generalized crushers' slow-down is gated on the
             // spawner speed (boom p_ceilng.c:213-219).
             x if (x == genCrusher || x == genSilentCrusher) && (*ceiling).oldspeed < CEILSPEED * 3 =>

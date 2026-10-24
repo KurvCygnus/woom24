@@ -1,11 +1,9 @@
 //! Linedef-triggered ceiling events and the active-ceiling table
-//! maintenance: `EV_DoCeiling` (the per-type spawner, carrying the
-//! PRE-EXISTING `silentCrushAndRaise`/`crushAndRaise` missing
-//! fall-through configuration divergence, documented below -- never
-//! normalize it here), `EV_CeilingCrushStop`, and the
-//! `P_AddActiveCeiling` / `P_RemoveActiveCeiling` /
+//! maintenance: `EV_DoCeiling` (the per-type spawner), `EV_CeilingCrushStop`,
+//! and the `P_AddActiveCeiling` / `P_RemoveActiveCeiling` /
 //! `P_ActivateInStasisCeiling` table operations -- bit-exact with the
-//! event half of `vendor/doomgeneric/p_ceilng.c`.
+//! event half of `p_ceilng.c`, including C's crusher fall-through
+//! configuration.
 
 #![allow(non_upper_case_globals, non_snake_case)]
 
@@ -33,9 +31,10 @@ use crate::doom::z_zone::{Z_Malloc, PU_LEVSPEC};
 /// For each eligible sector (no existing special data):
 /// 1. Allocates and links a new `ceiling_t` thinker.
 /// 2. Sets its parameters based on `ceilingtype` (height targets, speed,
-///    crush flag, direction).  `silentCrushAndRaise` and `crushAndRaise` only
-///    initialise `crush` and `topheight`; `bottomheight` and `direction` keep
-///    their zero-initialised defaults and are set dynamically by `T_MoveCeiling`.
+///    crush flag, direction).  The `silentCrushAndRaise`/`crushAndRaise`
+///    arm follows C's fall-through into the lower-and-crush configuration:
+///    `bottomheight = floorheight + 8 * FRACUNIT`, `direction = -1`, and
+///    `speed = CEILSPEED`.
 /// 3. Registers it in [`activeceilings`].
 ///
 /// Returns `1` if at least one ceiling was activated, `0` otherwise.
@@ -83,44 +82,65 @@ pub unsafe extern "C" fn EV_DoCeiling(line: *mut line_t, ceilingtype: c_int) -> 
             >(T_MoveCeiling)
         );
         (*ceiling).sector = sec as *mut sector_t;
-        (*ceiling).crush = 0;
-
-        match ceilingtype
-        {
-            x if x == fastCrushAndRaise =>
-            {
-                (*ceiling).crush = 1;
-                (*ceiling).topheight = (*sec).ceilingheight;
-                (*ceiling).bottomheight = (*sec).floorheight + (8 * FRACUNIT);
-                (*ceiling).direction = -1;
-                (*ceiling).speed = CEILSPEED * 2;
-            }
-            x if x == silentCrushAndRaise || x == crushAndRaise =>
-            {
-                (*ceiling).crush = 1;
-                (*ceiling).topheight = (*sec).ceilingheight;
-            }
-            x if x == lowerAndCrush || x == lowerToFloor =>
-            {
-                (*ceiling).bottomheight = (*sec).floorheight;
-                if ceilingtype != lowerToFloor { (*ceiling).bottomheight += 8 * FRACUNIT; }
-                (*ceiling).direction = -1;
-                (*ceiling).speed = CEILSPEED;
-            }
-            x if x == raiseToHighest =>
-            {
-                (*ceiling).topheight = P_FindHighestCeilingSurrounding(sec);
-                (*ceiling).direction = 1;
-                (*ceiling).speed = CEILSPEED;
-            }
-            _ => {}
-        }
+        configure_ceiling(ceiling, sec, ceilingtype);
 
         (*ceiling).tag = (*sec).tag as c_int;
         (*ceiling).r#type = ceilingtype;
         P_AddActiveCeiling(ceiling);
     }
     rtn
+}
+
+/// Applies the per-type initial height/speed/direction configuration to a
+/// freshly allocated ceiling thinker.
+///
+/// The `silentCrushAndRaise`/`crushAndRaise` arm follows C's fall-through
+/// into the lower-and-crush configuration (`p_ceilng.c:199-214`); leaving
+/// `direction` at the `Z_Malloc` zero would park the thinker in
+/// `T_MoveCeiling`'s stasis case forever.
+///
+/// # Safety
+///
+/// `ceiling` and `sec` must be valid, non-null pointers.
+unsafe fn configure_ceiling(ceiling: *mut ceiling_t, sec: *mut cffi::sector_t, ceilingtype: c_int)
+{
+    //* C resets `crush` before the per-type switch; keep the reset explicit
+    //* so the helper does not depend on Z_Malloc's zeroing.
+    (*ceiling).crush = 0;
+
+    match ceilingtype
+    {
+        x if x == fastCrushAndRaise =>
+        {
+            (*ceiling).crush = 1;
+            (*ceiling).topheight = (*sec).ceilingheight;
+            (*ceiling).bottomheight = (*sec).floorheight + (8 * FRACUNIT);
+            (*ceiling).direction = -1;
+            (*ceiling).speed = CEILSPEED * 2;
+        }
+        x if x == silentCrushAndRaise || x == crushAndRaise =>
+        {
+            (*ceiling).crush = 1;
+            (*ceiling).topheight = (*sec).ceilingheight;
+            (*ceiling).bottomheight = (*sec).floorheight + (8 * FRACUNIT);
+            (*ceiling).direction = -1;
+            (*ceiling).speed = CEILSPEED;
+        }
+        x if x == lowerAndCrush || x == lowerToFloor =>
+        {
+            (*ceiling).bottomheight = (*sec).floorheight;
+            if ceilingtype != lowerToFloor { (*ceiling).bottomheight += 8 * FRACUNIT; }
+            (*ceiling).direction = -1;
+            (*ceiling).speed = CEILSPEED;
+        }
+        x if x == raiseToHighest =>
+        {
+            (*ceiling).topheight = P_FindHighestCeilingSurrounding(sec);
+            (*ceiling).direction = 1;
+            (*ceiling).speed = CEILSPEED;
+        }
+        _ => {}
+    }
 }
 
 /// Register `c` in the first available slot of [`activeceilings`].
@@ -248,5 +268,44 @@ pub extern "C" fn EV_CeilingCrushStop(line: *mut line_t) -> c_int
                 }
         }
         rtn
+    }
+}
+
+#[cfg(test)]
+mod tests
+{
+    use super::*;
+    use std::mem::MaybeUninit;
+
+    fn zeroed_ceiling() -> ceiling_t
+    {
+        unsafe { MaybeUninit::zeroed().assume_init() }
+    }
+
+    /// The crusher spawner must reproduce C's fall-through into the
+    /// lower-and-crush configuration. A zero `direction` would park the
+    /// thinker in `T_MoveCeiling`'s stasis case.
+    #[test]
+    fn crusher_initialization_follows_c_fallthrough()
+    {
+        let mut sec: cffi::sector_t = unsafe { MaybeUninit::zeroed().assume_init() };
+        sec.floorheight = 100 << 16;
+        sec.ceilingheight = 300 << 16;
+
+        for (ceilingtype, expected_speed) in [
+            (crushAndRaise, CEILSPEED),
+            (silentCrushAndRaise, CEILSPEED),
+            (fastCrushAndRaise, CEILSPEED * 2),
+        ]
+        {
+            let mut ceiling = zeroed_ceiling();
+            unsafe { configure_ceiling(&mut ceiling, &mut sec, ceilingtype) };
+
+            assert_eq!(ceiling.crush, 1);
+            assert_eq!(ceiling.direction, -1);
+            assert_eq!(ceiling.topheight, sec.ceilingheight);
+            assert_eq!(ceiling.bottomheight, sec.floorheight + 8 * FRACUNIT);
+            assert_eq!(ceiling.speed, expected_speed);
+        }
     }
 }

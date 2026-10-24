@@ -33,8 +33,8 @@
 //!
 //! | Original (C) | New location | Surface | Notes |
 //! |--------------|--------------|---------|-------|
-//! | `T_MoveCeiling` | `thinker::T_MoveCeiling` | dtmc (whole-body; nothing extracts) | per-tic ceiling heights/speed/direction via `T_MovePlane`; pointer-taken AND address-compared (`p_saveg.rs:1871`) -- no rename, signature pinned; carries two PRE-EXISTING divergences, intentionally NOT fixed and FIXME-carried verbatim: (1) the `pastdest`/`crushed` handling is not gated on `direction` (FIXME, `p_ceilng.rs:137-151`; C gates via `switch(ceiling->direction)` with a `case 0` stasis no-op, `p_ceilng.c:49-145`), and (2) the single crusher `pastdest` arm sets `direction = -1` where C's down-phase sets `direction = 1` (`p_ceilng.rs:197-199` vs `p_ceilng.c:113-127`); upstream `p_ceilng.c:45` |
-//! | `EV_DoCeiling` | `events::EV_DoCeiling` | dtmc (whole-body; nothing extracts) | spawner in the demo surface: tag-scan order + initial state; carries a PRE-EXISTING divergence, intentionally NOT fixed: the `silentCrushAndRaise`/`crushAndRaise` arm sets only `crush` + `topheight` (`p_ceilng.rs:280-283`) where C falls through into the `lowerAndCrush`/`lowerToFloor` config (`bottomheight` = floor(+8), `direction = -1`, `speed = CEILSPEED`, `p_ceilng.c:199-214`) -- deterministic here only because the port's `Z_Malloc` zeroes (`z_zone.rs:189`); upstream `p_ceilng.c:161` |
+//! | `T_MoveCeiling` | `thinker::T_MoveCeiling` | dtmc (whole-body; nothing extracts) | per-tic ceiling heights/speed/direction via `T_MovePlane`; pointer-taken AND address-compared (`p_saveg.rs:1871`) -- no rename, signature pinned; direction-gated per C's `switch` (case 0 stasis, up, down), with the crusher fall-throughs and the down-stroke `CEILSPEED / 8` slow-down; upstream `p_ceilng.c:45` |
+//! | `EV_DoCeiling` | `events::EV_DoCeiling` | dtmc (whole-body; nothing extracts) | spawner in the demo surface: tag-scan order + initial state; the `silentCrushAndRaise`/`crushAndRaise` arm initializes `bottomheight` = floor + 8, `direction = -1`, and `speed = CEILSPEED` per C's fall-through (`p_ceilng.c:199-214`); upstream `p_ceilng.c:161` |
 //! | `P_AddActiveCeiling` | `events::P_AddActiveCeiling` | dtmc (whole-body; nothing extracts) | `activeceilings` slot write; the silent overflow discard is sim-observable and C-faithful (`p_ceilng.rs:309-311`); upstream `p_ceilng.c:240` |
 //! | `P_RemoveActiveCeiling` | `events::P_RemoveActiveCeiling` | dtmc (whole-body; nothing extracts) | clears `specialdata` + removes the thinker; upstream `p_ceilng.c:259` |
 //! | `P_ActivateInStasisCeiling` | `events::P_ActivateInStasisCeiling` | dtmc (whole-body; nothing extracts) | restores `direction` + reinstates `acp1` -- tick-order observable; upstream `p_ceilng.c:280` |
@@ -65,15 +65,12 @@
 //! itself demo-visible, so each stays whole in its responsibility
 //! file and the module carries no `dtmc.rs`. `T_MoveCeiling`'s
 //! `leveltime & 7` movement-sound cadence (suppressed for
-//! `silentCrushAndRaise`) rides the sim's own cadence. The three
-//! PRE-EXISTING divergences recorded in the mapping table
-//! (direction-gating, the crusher down-phase `direction = -1`, and
-//! the `silentCrushAndRaise`/`crushAndRaise` missing fall-through
-//! configuration) are held bit-exact, never "fixed" during
-//! graduation; the F9 state hash does not cover sector heights
-//! (harness_hash pins gametic/RNG cursors/mobj position only), so the
-//! golden demo tests are the only net under those arms. Adjacent but
-//! out-of-module: `p_saveg.rs:1970` allocates the restored
+//! `silentCrushAndRaise` and `genSilentCrusher`) rides the sim's own cadence.
+//! The direction-gated crusher behavior is covered by the external
+//! KDiKDiZD/Chocolate 3,342-tic full-state comparison; the F9 state hash
+//! itself does not cover sector heights (`harness_hash` pins
+//! gametic/RNG cursors/mobj position only). Adjacent but out-of-module:
+//! `p_saveg.rs:1970` allocates the restored
 //! `ceiling_t` with `PU_LEVSPEC` where C uses `PU_LEVEL` -- a
 //! documented zone-flag divergence observed, NOT normalized here.
 
