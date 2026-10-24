@@ -92,7 +92,10 @@ pub(super) const wp_plasma: c_int = 5;
 /// `wp_bfg` weapon index (slot 7).
 pub(super) const wp_bfg: c_int = 6;
 /// `wp_nochange` sentinel - pending weapon means "keep current".
-pub(super) const wp_nochange: c_int = 9;
+///
+/// The C enum places it AFTER `NUMWEAPONS` (doomdef.h), so its value is
+/// `NUMWEAPONS + 1` (10), not `NUMWEAPONS` (9).
+pub(super) const wp_nochange: c_int = 10;
 
 // ---------------------------------------------------------------------------
 // Power types (from doomdef.h)
@@ -158,6 +161,15 @@ pub(super) const DEH_INITIAL_BULLETS: c_int = 50;
 mod tests
 {
     use super::*;
+    use crate::doom::d_player::NUMWEAPONS;
+
+    /// The pending-weapon sentinel follows `NUMWEAPONS` in the C enum; it
+    /// must not alias the last real weapon index.
+    #[test]
+    fn wp_nochange_follows_numweapons()
+    {
+        assert_eq!(wp_nochange, NUMWEAPONS as c_int + 1);
+    }
 
     /// `BT_*` / `BTS_*` button-bit constants match `d_event.h`.
     #[test]

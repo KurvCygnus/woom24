@@ -35,7 +35,8 @@ const am_noammo: c_int = 5;
 // states were missed, which caused wp_missile / wp_chainsaw / wp_plasma /
 // wp_bfg to point at the wrong animation slots. Raising one of those weapons
 // ran A_Lower instead of A_Raise, eventually driving readyweapon to
-// wp_nochange (= NUMWEAPONS) and segfaulting on weaponinfo[9].
+// the sentinel (then misdefined as NUMWEAPONS, i.e. 9) and indexing
+// weaponinfo[9] past the nine-entry table.
 
 // ---------------------------------------------------------------------------
 // mbf21 weapon flags (d_items.h)

@@ -30,7 +30,10 @@ pub(super) const wp_chainsaw: c_int = 7;
 /// Weapon slot index for the super shotgun (Doom II only).
 pub(super) const wp_supershotgun: c_int = 8;
 /// Sentinel value meaning no pending weapon change is queued.
-pub(super) const wp_nochange: c_int = NUMWEAPONS as c_int;
+///
+/// In `doomdef.h` the enumerator follows `NUMWEAPONS`, so it is one past
+/// the last real weapon (10 for Doom II's nine weapons).
+pub(super) const wp_nochange: c_int = NUMWEAPONS as c_int + 1;
 
 // Ammo type constants
 /// Ammo type index meaning the weapon uses no ammo.
@@ -129,7 +132,7 @@ mod tests
         assert_eq!(wp_bfg, 6);
         assert_eq!(wp_chainsaw, 7);
         assert_eq!(wp_supershotgun, 8);
-        assert_eq!(wp_nochange, NUMWEAPONS as c_int);
+        assert_eq!(wp_nochange, NUMWEAPONS as c_int + 1);
     }
 
     /// Reads the `swingx` / `swingy` engine statics; see
