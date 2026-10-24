@@ -33,6 +33,7 @@ use crate::doom::compat::demo::{
 };
 use crate::doom::compat::{live_complevel, set_live_complevel, Complevel};
 use crate::doom::crt::{c_printf3, c_snprintf1, c_snprintf2};
+use crate::doom::d_loop::gametic;
 use crate::doom::d_main::{fastparm, nomonsters, respawnparm, D_AdvanceDemo};
 use crate::doom::d_player::{TiccmdT, MAXPLAYERS};
 use crate::doom::doomstat::gameversion;
@@ -1384,7 +1385,12 @@ pub unsafe extern "C" fn check_demo_status() -> boolean
     {
         timingdemo = 0;
         demoplayback = 0;
-        I_Error(c"timed %i gametics in %i realtics (%f fps)".as_ptr());
+        // ! I_Error is non-variadic in this port, so the raw Vanilla format
+        // ! string would print literally and drop the benchmark numbers.
+        let gametic_now = gametic;
+        let realtics = (I_GetTime() - starttime).max(1);
+        let fps = gametic_now as f64 * 35.0 / realtics as f64;
+        i_error!("timed {} gametics in {} realtics ({:.6} fps)", gametic_now, realtics, fps);
     }
 
     if demoplayback != 0
