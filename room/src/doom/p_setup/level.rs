@@ -136,12 +136,15 @@ pub extern "C" fn setup_level(episode: c_int, map: c_int, _playermask: c_int, _s
         leveltime = 0;
 
         // Note: most of this ordering is important.
-        load_blockmap(lumpnum + MapLump::BLOCKMAP);
+        //* killough 3/1/98 (dsda p_setup.c:3728-3785): the blockmap loads
+        //* after the linedefs, because its verifier bounds-checks line
+        //* indices against the global `numlines`.
         load_vertexes(lumpnum + MapLump::VERTEXES);
         load_sectors(lumpnum + MapLump::SECTORS);
         load_sidedefs(lumpnum + MapLump::SIDEDEFS);
 
         load_linedefs(lumpnum + MapLump::LINEDEFS);
+        load_blockmap(lumpnum + MapLump::BLOCKMAP);
         load_subsectors(lumpnum + MapLump::SSECTORS);
         load_nodes(lumpnum + MapLump::NODES);
         load_segs(lumpnum + MapLump::SEGS);
