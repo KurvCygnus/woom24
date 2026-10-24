@@ -419,14 +419,23 @@ fn main()
 
     // Install the native audio backend before the event loop (and therefore
     // the engine) starts; `doom::i_sound` builds it when audio is initialised.
-    room::audio::set_backend_factory(
-        | |
-        {
-            RodioBackend::new().
-                map(|b| Box::new(b) as Box<dyn room::audio::AudioBackend>).
-                map_err(|e| e.to_string())
-        }
-    );
+    // `-headless` runs are unattended fixed-rate simulation: no audio output
+    // exists to serve, and a long unattended playback can outrun the mixer's
+    // real-time drain far enough to stall a sound-engine call, so the rodio
+    // backend is simply not installed and the engine's designed
+    // silence-without-backend path applies.
+    let headless_run = std::env::args().any(|a| a == "-headless");
+    if !headless_run
+    {
+        room::audio::set_backend_factory(
+            | |
+            {
+                RodioBackend::new().
+                    map(|b| Box::new(b) as Box<dyn room::audio::AudioBackend>).
+                    map_err(|e| e.to_string())
+            }
+        );
+    }
 
     let event_loop = EventLoop::new().expect("failed to create event loop");
 

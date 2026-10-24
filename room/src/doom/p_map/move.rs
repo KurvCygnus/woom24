@@ -611,6 +611,19 @@ pub unsafe extern "C" fn check_position(thing: *mut mobj_t, x: fixed_t, y: fixed
     // reset with the ceiling line each probe.
     floorline = ptr::null_mut();
     blockline = ptr::null_mut();
+    //* The `ceilingline` reset is load-bearing demo behavior at every
+    //* complevel: vanilla doom2.exe left it stale across probes (a fresh
+    //* `P_CheckPosition` never re-initialised it, so a missile's sky-wall
+    //* test could read a line recorded by an unrelated earlier move), and
+    //* every demo-compatible reference resets it per probe -- Chocolate
+    //* `p_map.c:158` (and its second P_CheckPosition copy), Boom
+    //* `p_map.c:420`, MBF `p_map.c:1285` (the combined
+    //* `floorline = blockline = ceilingline = NULL`), dsda `p_map.c:3599`.
+    //* Observable without the reset: a fireball blocked at a non-sky line
+    //* must explode (the vanilla-shaped arm), but a stale sky-backed
+    //* `ceilingline` makes the same arm vanish it -- the HR hrall-60542
+    //* D2All demo diverges on exactly that at its first blocked fireball.
+    ceilingline = ptr::null_mut();
     let sec = (*newsubsec).sector as *mut sector_t;
     tmfloorz = (*sec).floorheight;
     tmdropoffz = tmfloorz;

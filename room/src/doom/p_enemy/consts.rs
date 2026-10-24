@@ -91,17 +91,24 @@ pub(super) const sk_nightmare: c_int = 4;
 /// Skill level index for Easy (Hey Not Too Rough) difficulty; mirrors `sk_easy` from `doomdef.h`.
 pub(super) const sk_easy: c_int = 1;
 
-/// `EV_DoFloor` floor type: lower floor to the lowest adjacent floor; mirrors `lowerFloorToLowest`.
-pub(super) const lowerFloorToLowest: c_int = 5;
+/// `EV_DoFloor` floor type: lower floor to the lowest adjacent floor. The
+/// value must be the callee's `floor_e` member (`p_floor/state.rs`), by
+/// name -- these were once a hand-rolled numbering that did not match the
+/// switch the callee dispatches on, which sent the MAP07 boss-exit floor
+/// raise to the wrong arm (the HR hrall-60542 differential caught it at
+/// tic 43693).
+pub(super) const lowerFloorToLowest: c_int = 1;
 
-/// `EV_DoFloor` floor type: raise floor to nearest texture height; mirrors `raiseToTexture`.
-pub(super) const raiseToTexture: c_int = 8;
+/// `EV_DoFloor` floor type: raise floor to nearest texture height; the
+/// callee's `floor_raiseToTexture` value.
+pub(super) const raiseToTexture: c_int = 5;
 
-/// `EV_DoDoor` door type: blaze-open (fast open); mirrors `vld_blazeOpen`.
-pub(super) const vld_blazeOpen: c_int = 5;
+/// `EV_DoDoor` door type: blaze-open (fast open); the callee's `vld_e`
+/// member (`p_doors/state.rs`), by name.
+pub(super) const vld_blazeOpen: c_int = 6;
 
-/// `EV_DoDoor` door type: normal open; mirrors `vld_open`.
-pub(super) const vld_open: c_int = 0;
+/// `EV_DoDoor` door type: normal open; the callee's `vld_e` member.
+pub(super) const vld_open: c_int = 3;
 
 /// `mobjtype_t` index for the player map object; mirrors `MT_PLAYER` from `info.h`.
 #[allow(dead_code)]
