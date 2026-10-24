@@ -66,6 +66,21 @@ pub const hexen: c_int = 7;
 /// Maps to `strife` (discriminant 8) in `GameMission_t`.
 pub const strife: c_int = 8;
 
+/// The multi-mission acceptance mask for the Doom family
+/// (`IWAD_MASK_DOOM` in `d_iwad.h`: the OR of the six Doom-family
+/// mission bits). `D_FindIWAD`'s mask argument filters which missions
+/// the IWAD tables and name identification accept; passing a literal
+/// `1` accepts only `doom` and silently downgrades `-iwad` Final Doom
+/// IWADs to the content-scan fallback (`doom2`, `exe_doom_1_9`),
+/// which flips the exe_final-gated behaviors (e.g. the Final Doom
+/// teleport z quirk) and desyncs Final Doom demos.
+pub const IWAD_MASK_DOOM: c_int = (1 << doom)
+    | (1 << doom2)
+    | (1 << pack_tnt)
+    | (1 << pack_plut)
+    | (1 << pack_chex)
+    | (1 << pack_hacx);
+
 // ---------------------------------------------------------------------------
 // GameMode_t constants
 //

@@ -320,7 +320,7 @@ pub extern "C" fn doom_main() {
         I_AtExit(M_SaveDefaults, Boolean::FALSE);
 
         // Find main IWAD
-        iwadfile = D_FindIWAD(1, &raw mut gamemission); // IWAD_MASK_DOOM = 1
+        iwadfile = D_FindIWAD(d_mode::IWAD_MASK_DOOM, &raw mut gamemission);
 
         if iwadfile.is_null() { i_error!("Game mode indeterminate.  No IWAD file was found.  Try\nspecifying one with the '-iwad' command line parameter.\n"); }
 

@@ -85,7 +85,7 @@ pub use consts::{
     commercial, doom, doom2, exe_chex, exe_doom_1_2, exe_doom_1_666, exe_doom_1_7, exe_doom_1_8,
     exe_doom_1_9, exe_final, exe_final2, exe_hacx, exe_heretic_1_3, exe_hexen_1_1,
     exe_strife_1_2, exe_strife_1_31, exe_ultimate, heretic, hexen, indetermined, none, pack_chex,
-    pack_hacx, pack_plut, pack_tnt, registered, retail, shareware, strife,
+    pack_hacx, pack_plut, pack_tnt, registered, retail, shareware, strife, IWAD_MASK_DOOM,
 };
 
 //* upstream-name shim: freeze-zone callers keep the upstream names. Each

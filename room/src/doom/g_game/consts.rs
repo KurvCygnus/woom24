@@ -149,8 +149,13 @@ pub(super) const DEMOMARKER: byte = 0x80;
 pub(super) const VERSIONSIZE: usize = 16;
 /// Ammo-type index for the clip (bullets) ammo class.
 pub(super) const am_clip: usize = 0;
-/// `MT_TFOG` mobj type index - teleport fog spawned at player respawn spots.
-pub(super) const MT_TFOG: c_int = 28;
+/// `MT_TFOG` mobj type index - teleport fog spawned at player respawn
+/// spots (`G_CheckSpot`'s birth fog). The value must be the info table's
+/// member by name (`info::MT_TFOG`): a hand-rolled 28 here once dispatched
+/// `G_CheckSpot`'s fog as an `MT_SPAWNSHOT` boss cube (mismatched
+/// flags/sprite/animation), desyncing deathmatch demos -- the CURIAX4A
+/// differential caught it at tic 226.
+pub(super) const MT_TFOG: c_int = 39;
 
 /// Default starting health (100); patched by Dehacked in vanilla.
 pub(super) const DEH_INITIAL_HEALTH: c_int = 100;

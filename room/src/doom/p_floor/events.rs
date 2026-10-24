@@ -114,16 +114,19 @@ pub unsafe extern "C" fn EV_DoFloor(line: *mut line_t, floortype: c_int) -> c_in
                 (*floor).floordestheight = P_FindHighestFloorSurrounding(sec);
                 if(*floor).floordestheight != (*sec).floorheight { (*floor).floordestheight += 8 * FRACUNIT; }
             }
-            floor_raiseFloorCrush =>
+            //* `raiseFloorCrush` falls through into `raiseFloor` in the C
+            //* switch (`p_floor.c` EV_DoFloor: `case raiseFloorCrush:
+            //* floor->crush = true;` then straight into `case raiseFloor`),
+            //* so the arm must configure direction/speed/dest too -- the
+            //* crush flavour additionally sets the crush flag and lands 8
+            //* units lower via the shared `floordestheight` adjustment
+            //* below. Splitting the arms leaves the thinker with the
+            //* Z_Malloc-zeroed `direction = 0` (an inert floor) and
+            //* desyncs demos (caught by the Plutonia ps06-128 differential
+            //* at tic 330: the tag-6 crusher never moved).
+            floor_raiseFloorCrush | floor_raiseFloor =>
             {
-                // FIXME: In C, `raiseFloorCrush` falls through into `raiseFloor`,
-                // so it sets crush = true AND then configures direction/speed/dest.
-                // Here the arms are separate: only crush is set; the floor never
-                // actually moves. This diverges from the C original.
-                (*floor).crush = 1;
-            }
-            floor_raiseFloor =>
-            {
+                if floortype == floor_raiseFloorCrush { (*floor).crush = 1; }
                 (*floor).direction = 1;
                 (*floor).sector = sec as *mut sector_t;
                 (*floor).speed = FLOORSPEED;
