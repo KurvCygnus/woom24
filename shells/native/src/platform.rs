@@ -62,6 +62,15 @@ thread_local! {
 
     // Set to `true` when the user asks to close the window.
     pub(crate) static QUIT_REQUESTED: Cell<bool> = const { Cell::new(false) };
+
+    // Set by the shell's `-headless` mode: there is no window or GPU, so
+    // frame presentation is a no-op rather than a "GPU not ready" warning.
+    static HEADLESS: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Marks the platform as headless (`-headless`), before the engine boots.
+pub fn set_headless() {
+    HEADLESS.with(|h| h.set(true));
 }
 
 // ---------------------------------------------------------------------------
@@ -116,6 +125,10 @@ pub extern "C" fn DG_Init() {
 /// before calling `DG_Init`.
 #[no_mangle]
 pub extern "C" fn DG_DrawFrame() {
+    if HEADLESS.with(|h| h.get()) {
+        return;
+    }
+
     // SAFETY: DG_ScreenBuffer is allocated by doomgeneric_Create and is
     // valid for dg_pixels() * 4 bytes (F1 M2: the size follows the live
     // VideoConfig, so it is read per frame).

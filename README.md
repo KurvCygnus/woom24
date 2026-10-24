@@ -76,7 +76,9 @@ cargo run -p room-shell-native --bin room -- -iwad doom1.wad
 ```
 
 A `doom1.wad` (shareware) or commercial IWAD must be supplied by you — WAD files are
-copyrighted and never distributed with this repository.
+copyrighted and never distributed with this repository. For automated demo checks, add
+`-headless -nodraw` to skip window/GPU creation and frame presentation; the fixed-rate
+simulation still runs.
 
 ### Web (WASM)
 

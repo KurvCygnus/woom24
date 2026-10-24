@@ -26,6 +26,11 @@
 //! never looks them up). Malformed or out-of-range values fall back to the
 //! engine defaults — never a panic.
 //!
+//! `-headless` is a shell-owned test flag: it skips window and GPU creation
+//! and leaves `DG_DrawFrame` a no-op, while the engine tick loop still runs.
+//! Tests that only need simulation/state output use it to avoid stealing
+//! desktop focus; combine it with the engine's `-nodraw` flag.
+//!
 //! ## Architecture
 //!
 //! ```text
@@ -100,6 +105,11 @@ struct App {
     /// has been executed, so that subsequent `about_to_wait` calls use
     /// `doomgeneric_Tick` instead.
     doom_initialized: bool,
+
+    /// `true` when `-headless` was passed: no window and no GPU are created,
+    /// so the engine runs without touching the desktop. The event loop still
+    /// drives the same `doomgeneric_Create`/`doomgeneric_frame` sequence.
+    headless: bool,
 }
 
 /// Manual [`Send`] impl: the raw pointers in `argv` reference `CString` data
@@ -176,6 +186,12 @@ fn parse_video_override(args: &[String]) -> VideoOverride
     out
 }
 
+/// Scans argv for the shell-owned `-headless` switch.
+fn is_headless(args: &[String]) -> bool
+{
+    args.iter().any(|a| a == "-headless")
+}
+
 /// Constructor and helpers for [`App`].
 impl App {
     /// Build an `App` from the OS command-line arguments.
@@ -204,6 +220,7 @@ impl App {
             argv,
             video: parse_video_override(&args),
             doom_initialized: false,
+            headless: is_headless(&args),
         }
     }
 
@@ -240,6 +257,16 @@ impl ApplicationHandler for App {
     /// Creates the OS window, initialises wgpu, and stores both in the
     /// thread-local platform state so the `DG_*` callbacks can reach them.
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
+        if self.headless
+        {
+            // No window and no GPU: the engine only needs the clock for its
+            // fixed-rate tick loop, and `DG_DrawFrame` returns immediately.
+            platform::set_headless();
+            platform::init_start_time();
+            log::info!("Headless mode: window and GPU skipped");
+            return;
+        }
+
         let (boot_w, boot_h) = dg_res();
         log::info!(
             "Creating window ({}×{})",
@@ -322,9 +349,10 @@ impl ApplicationHandler for App {
     /// This is the main "game loop" hook: on the first call, the Doom engine
     /// is initialised; on subsequent calls, one game tick is executed.
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
-        // Skip ticking if the GPU is not yet ready.
+        // Skip ticking until the GPU is ready. Headless mode has no GPU by
+        // design, so it is ready as soon as `resumed` has set the clock.
         let gpu_ready = GPU.with_borrow(|g| g.is_some());
-        if !gpu_ready {
+        if !gpu_ready && !self.headless {
             return;
         }
 
@@ -505,5 +533,12 @@ mod tests
             o.aspect,
             Some(room::doom::video_cfg::AspectMode::VanillaStretch)
         );
+    }
+
+    #[test]
+    fn headless_flag_is_detected()
+    {
+        assert!(is_headless(&args(&["room", "-headless", "-iwad", "doom2.wad"])));
+        assert!(!is_headless(&args(&["room", "-iwad", "doom2.wad"])));
     }
 }
