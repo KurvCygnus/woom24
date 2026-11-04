@@ -13,9 +13,10 @@ use super::movement::{P_DeathThink, P_MovePlayer};
 use super::state::{
     pw_infrared, pw_invulnerability, pw_ironfeet, pw_strength, pw_invisibility, wp_bfg, wp_chainsaw,
     wp_fist, wp_plasma, wp_shotgun, wp_supershotgun, BT_CHANGE, BT_SPECIAL, BT_USE, BT_WEAPONMASK,
-    BT_WEAPONSHIFT, INVERSECOLORMAP, PST_DEAD,
+    BT_WEAPONMASK_OLD, BT_WEAPONSHIFT, INVERSECOLORMAP, PST_DEAD,
 };
 use super::view::P_CalcHeight;
+use crate::doom::compat::complevel::{live_complevel, Complevel};
 use crate::doom::d_mode::{commercial, shareware};
 use crate::doom::d_player::{PlayerT, CF_NOCLIP};
 use crate::doom::doomstat::gamemode;
@@ -92,21 +93,38 @@ pub extern "C" fn P_PlayerThink(player: *mut PlayerT)
             // The actual changing of the weapon is done
             // when the weapon psprite can do it
             // (read: not in the middle of an attack).
-            newweapon = (cmd.buttons as c_int & BT_WEAPONMASK as c_int) >> BT_WEAPONSHIFT;
-
-            if newweapon == wp_fist
-                && (*player).weaponowned[wp_chainsaw as usize] != 0
-                && !((*player).readyweapon == wp_chainsaw && (*player).powers[pw_strength] != 0)
+            //* Vanilla's three-bit mask cannot encode the SSG (weapon 8);
+            //* Boom widened the mask with bit 64 (d_event.h:98-99).
+            let weaponmask = if live_complevel() == Complevel::Vanilla
             {
-                newweapon = wp_chainsaw;
+                BT_WEAPONMASK_OLD
             }
-
-            if gamemode == commercial
-                && newweapon == wp_shotgun
-                && (*player).weaponowned[wp_supershotgun as usize] != 0
-                && (*player).readyweapon != wp_supershotgun
+            else
             {
-                newweapon = wp_supershotgun;
+                BT_WEAPONMASK
+            };
+            newweapon = (cmd.buttons as c_int & weaponmask as c_int) >> BT_WEAPONSHIFT;
+
+            //* The fist/chainsaw and shotgun/SSG upgrades are
+            //* demo-compatibility behavior. Boom+ demos already encode the
+            //* intended weapon, so the remap applies only at Vanilla
+            //* (dsda p_user.c:861-884, gated by demo_compatibility).
+            if live_complevel() == Complevel::Vanilla
+            {
+                if newweapon == wp_fist
+                    && (*player).weaponowned[wp_chainsaw as usize] != 0
+                    && !((*player).readyweapon == wp_chainsaw && (*player).powers[pw_strength] != 0)
+                {
+                    newweapon = wp_chainsaw;
+                }
+
+                if gamemode == commercial
+                    && newweapon == wp_shotgun
+                    && (*player).weaponowned[wp_supershotgun as usize] != 0
+                    && (*player).readyweapon != wp_supershotgun
+                {
+                    newweapon = wp_supershotgun;
+                }
             }
 
             if (*player).weaponowned[newweapon as usize] != 0 && newweapon != (*player).readyweapon

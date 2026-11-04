@@ -116,6 +116,9 @@ pub struct sector_t {
     pub specialdata: *mut c_void,
     pub linecount: c_int,
     pub lines: *mut *mut c_void,
+    /// phares 3/14/98 (`BoomSectorCheck` window): things at least partially
+    /// inside this sector; `thinglist` is a subset. `msecnode_t` list head.
+    pub touching_thinglist: *mut c_void,
 }
 
 /// Runtime line definition (`line_t` in `r_defs.h`).
@@ -142,6 +145,9 @@ pub struct line_t {
     pub frontsector: *mut c_void,
     pub backsector: *mut c_void,
     pub validcount: c_int,
+    /// phares 3/14/98 (`BoomSectorCheck` window): per-line dedup for the
+    /// secnode membership scan (`P_CreateSecNodeList`).
+    pub validcount2: c_int,
     pub specialdata: *mut c_void,
 }
 
@@ -223,6 +229,9 @@ pub struct mobj_t {
     pub spawnpoint: mapthing_t,
     _pad4: [u8; 2],
     pub tracer: *mut c_void,
+    /// phares 3/14/98 (`BoomSectorCheck` window): `msecnode_t` list of the
+    /// sectors this thing currently touches; stale until the next real move.
+    pub touching_sectorlist: *mut c_void,
 }
 
 // ---------------------------------------------------------------------------

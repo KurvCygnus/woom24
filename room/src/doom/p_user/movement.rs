@@ -59,6 +59,18 @@ pub extern "C" fn P_MovePlayer(player: *mut PlayerT)
         let mo = (*player).mo as *mut mobj_t;
         let cmd = &(*player).cmd;
 
+        //? TEMPORARY Boom tic-0 state triage.
+        if crate::doom::d_loop::gametic == 0
+        {
+            let state = (*mo).state as *mut crate::doom::info::State;
+            let idx = ((state as usize - std::ptr::addr_of!(crate::doom::info::states) as usize)
+                / std::mem::size_of::<crate::doom::info::State>()) as c_int;
+            eprintln!(
+                "MP g=0 fm={} sm={} st={} ti={}",
+                cmd.forwardmove, cmd.sidemove, idx, (*mo).tics
+            );
+        }
+
         (*mo).angle = (*mo)
             .angle
             .wrapping_add(((cmd.angleturn) as u32).wrapping_shl(16));

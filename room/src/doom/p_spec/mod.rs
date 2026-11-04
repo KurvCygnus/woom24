@@ -161,6 +161,7 @@ pub mod consts;
 pub mod crossline;
 pub mod donut;
 pub mod dtmc;
+pub mod boom_scrollers;
 pub mod friction;
 pub mod geometry;
 pub mod player_sector;

@@ -304,6 +304,29 @@ pub enum Feature
     /// applier stays tier-blind (the C3 decision); this gates only the
     /// bodies.
     MbfDehCodepointers,
+    /// Boom's predefined translucent-sprite table (the PrBoom/dsda
+    /// `deh_changeCompTranslucency` pass, `d_deh.c:1587-1638`): at every
+    /// tier from Boom up the 17 predefined types (`MT_FIRE`..`MT_MEGA`,
+    /// `d_deh.c:1592-1596`) carry `MF_TRANSLUCENT` (dsda's bit value
+    /// 0x40000000, `p_mobj.h:211`) unless a patch authored that thing's
+    /// `Bits` (the `edited_mobjinfo_bits` guard, `d_deh.c:1606/1612`).
+    /// The bit is simulation-visible through the flags word (save/load,
+    /// hashes) though the renderer has no translucent arm here. Vanilla
+    /// keeps the tables clean -- Boom 2.02 bakes the same flags into
+    /// `info.c` at all its complevels, and Chocolate/Vanilla carry none.
+    BoomTranslucency,
+    /// [BoomEngine, LIVE] killough 3/16/98 + 4/11/98: the `PIT_CheckThing`
+    /// tail's two-clause pass-through (`boom p_map.c:468-469`, dsda
+    /// `p_map.c:1182-1183`). At Vanilla the moving-thing clause is dead
+    /// (`demo_compatibility` short-circuits, Chocolate `p_map.c:384`), so
+    /// a solid thing blocks regardless of the mover; at Boom+ a
+    /// NON-solid mover (a corpse, whose death cleared `MF_SOLID`) passes
+    /// through solid obstacles, letting it keep momentum across a
+    /// blocked-looking contact. The difference is simulation-visible:
+    /// without it a killed enemy stops dead against the next monster
+    /// instead of sliding (the Lunatic `luall-1917` tic-208 zombie
+    /// divergence).
+    BoomNonSolidMoverPassThrough,
 }
 
 /// Every capability, in definition order.
@@ -343,4 +366,6 @@ pub const ALL: &[Feature] =
         Feature::MbfEngineFixes,
         Feature::MbfDoorStuck,
         Feature::MbfDehCodepointers,
+        Feature::BoomTranslucency,
+        Feature::BoomNonSolidMoverPassThrough,
     ];

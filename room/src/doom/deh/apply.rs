@@ -56,7 +56,7 @@
 //! keeps the data -- `ir::DehDocument::is_ok` still answers metadata
 //! only).
 
-use std::ffi::c_char;
+use std::ffi::{c_char, c_int};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
@@ -88,6 +88,8 @@ use crate::doom::p_inter::{
 use crate::doom::p_map::state::deh_species_infighting;
 use crate::doom::p_pspr::state::deh_bfg_cells_per_shot;
 use crate::doom::sounds::{S_sfx, Sfx, NUMSFX};
+use crate::doom::w_wad::{lumpinfo, numlumps, W_CacheLumpNum, W_ReleaseLumpNum};
+use crate::doom::z_zone::PU_STATIC;
 use crate::doom::st_stuff::cheats::{
     cheat_ammo, cheat_ammonokey, cheat_choppers, cheat_clev, cheat_commercial_noclip, cheat_god,
     cheat_mus, cheat_mypos, cheat_noclip, cheat_powerup, deh_god_mode_health, deh_idfa_armor,
@@ -174,12 +176,12 @@ static mut PENDING_BEXPTR: [Option<usize>; NUMSTATES] = [None; NUMSTATES];
 /// none -- `AddDefaultExtension`, boom `m_misc.c`); a name that resolves
 /// to neither is fatal, exactly as in the reference. Patches apply in
 /// command-line order; later writes win.
-pub fn load_from_command_line()
+pub fn load_from_command_line() -> bool
 {
     unsafe
     {
         let base = M_CheckParm(c"-deh".as_ptr().cast_mut());
-        if base == 0 { return; }
+        if base == 0 { return false; }
 
         let mut applied_any = false;
         let mut index = base as usize;
@@ -210,10 +212,51 @@ pub fn load_from_command_line()
             else { i_error!("Cannot find .deh or .bex file named {}", arg); }
         }
 
-        // dsda runs PostProcessDeh once after the whole -deh loop
-        // (d_main.c:2190) -- the args pass must see the FINAL action of
-        // every state across all files (and INCLUDE chains).
-        if applied_any { post_process_deh(); }
+        applied_any
+    }
+}
+
+/// Loads every WAD-embedded `DEHACKED` lump in directory order, before
+/// the command-line `-deh` files (dsda `d_main.c:2111-2155`: all
+/// DEHACKED lumps, then command-line patches, then one PostProcessDeh).
+/// Returns whether any document applied; the caller runs
+/// [`post_process_deh`] once after the `-deh` pass so the final action
+/// table sees every document and INCLUDE chain.
+///
+/// `-nodeh` disables the WAD-lump scan exactly as dsda's flag does; it
+/// does not disable explicit `-deh` files.
+pub fn load_wad_lumps() -> bool
+{
+    unsafe
+    {
+        if M_CheckParm(c"-nodeh".as_ptr().cast_mut()) != 0 { return false; }
+
+        let mut applied_any = false;
+        for index in 0..numlumps as usize
+        {
+            let entry = lumpinfo.add(index);
+            if (*entry).name.map(|c| c as u8) != *b"DEHACKED" { continue; }
+
+            let size = (*entry).size as usize;
+            let data = W_CacheLumpNum(index as c_int, PU_STATIC) as *const u8;
+            let bytes = std::slice::from_raw_parts(data, size);
+            let shown = format!("WAD lump {}", index);
+            println!(" applying DeHackEd patch {}", shown);
+            let doc = parse_document(&shown, bytes);
+            print_diagnostics(&doc);
+            apply_document(
+                &doc,
+                false,
+                &mut |file, _notext|
+                {
+                    println!(" deh: INCLUDE in WAD DEHACKED unsupported: {}", file);
+                    false
+                }
+            );
+            W_ReleaseLumpNum(index as c_int);
+            applied_any = true;
+        }
+        applied_any
     }
 }
 
@@ -668,8 +711,20 @@ fn apply_thing(m: &DehThing)
         {
             write_sfx(std::ptr::addr_of_mut!((*thing).activesound), value, m.line);
         }
-        if let Some(value) = m.bits { (*thing).flags = value; }
-        if let Some(raw) = &m.bits_mnemonics { (*thing).flags = decode_bits(raw, m.line); }
+        if let Some(value) = m.bits
+        {
+            (*thing).flags = value;
+            // e6y's `edited_mobjinfo_bits` marker (`d_deh.c:2131`): the
+            // compatibility translucency pass skips patch-authored words.
+            crate::doom::compat::translucency::record_edited_bits(index);
+        }
+        if let Some(raw) = &m.bits_mnemonics
+        {
+            (*thing).flags = decode_bits(raw, m.line);
+            // The mnemonic arm is the same flags-word write
+            // (`d_deh.c:2142`): marked edited identically.
+            crate::doom::compat::translucency::record_edited_bits(index);
+        }
         if let Some(value) = m.respawn_frame { (*thing).raisestate = value; }
 
         // mbf21 `Infighting group` (dsda d_deh.c:1997-2005): negative is

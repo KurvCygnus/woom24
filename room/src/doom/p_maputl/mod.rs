@@ -114,7 +114,7 @@ pub mod position;
 
 //* path-stability re-export: the blockmap iterators keep their
 //* module-root paths (p_map collision / attack traversals).
-pub use blockmap::{P_BlockLinesIterator, P_BlockThingsIterator};
+pub use blockmap::{P_BlockLinesIterator, P_BlockLinesIterator2, P_BlockThingsIterator};
 
 //* path-stability re-export: the geometry entries keep their
 //* module-root paths (p_map, p_enemy, p_mobj, c_tests).

@@ -11,7 +11,8 @@ use crate::doom::d_player::{PlayerT, CF_NOMOMENTUM};
 use crate::doom::doomstat::gameversion;
 use crate::doom::info::{self, *};
 use crate::doom::m_fixed::{fixed_t, FixedMul, FRACBITS, FRACUNIT};
-use crate::doom::p_map::{ceilingline, P_SlideMove, P_TryMove};
+use crate::doom::compat::complevel::{live_complevel, Complevel};
+use crate::doom::p_map::{ceilingline, P_SlideMove};
 use crate::doom::p_maputl::P_AproxDistance;
 use crate::doom::p_telept::{line_t, mobj_t};
 use crate::doom::r_sky::skyflatnum;
@@ -63,6 +64,24 @@ use super::state::{explode_missile, set_mobj_state};
 #[export_name = "P_XYMovement"]
 pub unsafe extern "C" fn xy_movement(mo: *mut mobj_t)
 {
+    {
+        let probe = &mut *mo;
+        if probe.mobjtype == 77
+            && probe.x == 106478208
+            && probe.y == -510084480
+            && crate::doom::d_loop::gametic >= 750
+            && crate::doom::d_loop::gametic <= 810
+        {
+            eprintln!(
+                "ITEMXY g={} mx={} my={} z={} floorz={}",
+                crate::doom::d_loop::gametic,
+                probe.momx,
+                probe.momy,
+                probe.z,
+                probe.floorz
+            );
+        }
+    }
     let mo = &mut *mo;
     let mut ptryx: c_int;
     let mut ptryy: c_int;
@@ -124,7 +143,13 @@ pub unsafe extern "C" fn xy_movement(mo: *mut mobj_t)
             ymove = 0;
         }
 
-        if P_TryMove(mo as *mut _ as *mut CffiMobj, ptryx, ptryy) == 0
+        // Boom passes `dropoff = true` from P_XYMovement (`boom p_mobj.c:196`,
+        // dsda `p_mobj.c:328`); Vanilla's 3-arg P_TryMove is the dropoff=0
+        // arm. Passing 0 here made Boom monsters stop dead at >24-unit drops.
+        let dropoff = if live_complevel() == Complevel::Vanilla { 0 } else { 1 };
+        if crate::doom::p_map::try_move_dropoff(
+            mo as *mut _ as *mut CffiMobj, ptryx, ptryy, dropoff
+        ) == 0
         {
             // killough 10/98 (mbf p_mobj.c:202-247): monsters bounce off
             // walls on ice -- a non-player whose blocking line is
@@ -337,11 +362,38 @@ pub unsafe extern "C" fn xy_movement(mo: *mut mobj_t)
 #[export_name = "P_ZMovement"]
 pub unsafe extern "C" fn z_movement(mo: *mut mobj_t)
 {
-    let mo = &mut *mo;
+    let mo_ref = &mut *mo;
+    // TEMP probe: dropped-shotgun floorz trace (Boom alignment campaign)
+    if mo_ref.mobjtype == 77
+        && mo_ref.x == 106478208
+        && mo_ref.y == -510084480
+        && crate::doom::d_loop::gametic >= 750
+        && crate::doom::d_loop::gametic <= 810
+    {
+        eprintln!(
+            "ITEMZ g={} z={} floorz={} ceilingz={} momz={}",
+            crate::doom::d_loop::gametic,
+            mo_ref.z,
+            mo_ref.floorz,
+            mo_ref.ceilingz,
+            mo_ref.momz
+        );
+    }
+    let mo = mo_ref;
     let dist: c_int;
     let delta: c_int;
 
-    if !mo.player.is_null() && mo.z < mo.floorz
+    //* killough 5/12/98 (dsda p_mobj.c:806-815): outside demo_compatibility
+    //* the smooth-step adjustment belongs to the live player mobj only.
+    //* Voodoo dolls share the player_t, so adjusting from a doll corrupts
+    //* the real player's viewheight. Vanilla (including longtics) keeps the
+    //* combined arm because demo_compatibility short-circuits the identity
+    //* test there.
+    let is_live_player = !mo.player.is_null()
+        && (crate::doom::compat::complevel::live_complevel()
+            == crate::doom::compat::complevel::Complevel::Vanilla
+            || ((*(mo.player as *mut PlayerT)).mo as *mut mobj_t) == mo);
+    if is_live_player && mo.z < mo.floorz
     {
         let player = mo.player as *mut PlayerT;
         (*player).viewheight -= mo.floorz - mo.z;

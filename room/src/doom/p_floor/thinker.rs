@@ -32,6 +32,24 @@ use crate::doom::sounds::Sfx;
 #[no_mangle]
 pub unsafe extern "C" fn T_MoveFloor(floor: *mut floormove_t)
 {
+    {
+        let sec = (*floor).sector;
+        let sec_index = (sec as usize - crate::doom::p_setup::sectors as usize)
+            / std::mem::size_of::<crate::doom::c_ffi::sector_t>();
+        if sec_index == 89
+            && leveltime >= 795
+            && leveltime <= 810
+        {
+            eprintln!(
+                "FLOOR89 g={} dir={} speed={} dest={} cur={}",
+                leveltime,
+                (*floor).direction,
+                (*floor).speed,
+                (*floor).floordestheight,
+                (*sec).floorheight
+            );
+        }
+    }
     let res = T_MovePlane(
         (*floor).sector,
         (*floor).speed,

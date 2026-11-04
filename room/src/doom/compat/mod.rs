@@ -135,6 +135,7 @@ pub mod options;
 pub mod pool;
 pub mod profiles;
 pub mod queries;
+pub mod translucency;
 
 pub use complevel::{live_complevel, set_live_complevel, Complevel};
 pub use demo::DemoFormat;

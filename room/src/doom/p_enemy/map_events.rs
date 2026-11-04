@@ -89,7 +89,8 @@ pub unsafe extern "C" fn action_keen_die(mo: *mut mobj_t)
         backsector: std::ptr::null_mut::<c_void>(),
         validcount: 0,
         specialdata: std::ptr::null_mut::<c_void>(),
-    };
+    validcount2: 0,
+};
     super::death::action_fall(mo);
     th = thinkercap.next;
     while !std::ptr::eq(th, &raw const thinkercap)
@@ -182,7 +183,8 @@ pub unsafe extern "C" fn action_boss_death(mo: *mut mobj_t)
         backsector: std::ptr::null_mut::<c_void>(),
         validcount: 0,
         specialdata: std::ptr::null_mut::<c_void>(),
-    };
+    validcount2: 0,
+};
     let _i: c_int = 0;
     // dsda's `A_BossDeath` opens with the `dsda_BossAction(mo)` head
     // (the mapinfo boss-action registry, `dsda/mapinfo.c:340-348`) --

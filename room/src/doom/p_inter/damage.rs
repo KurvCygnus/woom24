@@ -14,6 +14,7 @@ use crate::doom::am_map::{automapactive, AM_Stop};
 use crate::doom::compat::queries::{infighting_style, mbf_friends, InfightStyle};
 use crate::doom::d_items::table::WPF_NOTHRUST;
 use crate::doom::d_items::weaponinfo;
+use crate::doom::d_loop::gametic;
 use crate::doom::d_player::{consoleplayer, players, PlayerT, CF_GODMODE};
 use crate::doom::doomstat::gameversion;
 use crate::doom::g_game::{gameskill, netgame};
@@ -140,6 +141,23 @@ pub unsafe extern "C" fn P_KillMobj(source: *mut mobj_t, target: *mut mobj_t)
 
     let mo = P_SpawnMobj((*target).x, (*target).y, ONFLOORZ, item);
     (*mo).flags |= MF_DROPPED;
+    if gametic >= 700
+    {
+        let ss_index = ((*mo).subsector as usize
+            - crate::doom::p_setup::subsectors as usize)
+            / std::mem::size_of::<crate::doom::r_bsp::types::subsector_t>();
+        let ss = (*mo).subsector;
+        let sec = (*ss).sector;
+        let sec_index = (sec as usize
+            - crate::doom::p_setup::sectors as usize)
+            / std::mem::size_of::<crate::doom::c_ffi::sector_t>();
+        eprintln!(
+            "DROP g={} item={} x={} y={} z={} floorz={} srcz={} srcflz={} sub={} sec={} fl={} cl={} spec={} tag={}",
+            gametic, item, (*mo).x, (*mo).y, (*mo).z, (*mo).floorz,
+            (*target).z, (*target).floorz, ss_index, sec_index,
+            (*sec).floorheight, (*sec).ceilingheight, (*sec).special, (*sec).tag
+        );
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -183,6 +201,15 @@ pub unsafe extern "C" fn P_DamageMobj(
     mut damage: c_int,
 )
 {
+    if (2460..=2480).contains(&gametic)
+    {
+        eprintln!(
+            "DMG g={} target={} th={} damage={} source={} inflictor={}",
+            gametic, (*target).mobjtype, (*target).health, damage,
+            if source.is_null() { -1 } else { (*source).mobjtype },
+            if inflictor.is_null() { -1 } else { (*inflictor).mobjtype }
+        );
+    }
     // killough 8/31/98 (dsda `p_inter.c:1229-1230`): allow bouncers
     // to take damage -- the entry gate widens to
     // `MF_SHOOTABLE | MF_BOUNCES` at the tier (the T3d-parked
@@ -230,6 +257,13 @@ pub unsafe extern "C" fn P_DamageMobj(
     {
         let mut ang = R_PointToAngle2((*inflictor).x, (*inflictor).y, (*target).x, (*target).y);
         let info = (*target).info as *mut MobjInfo;
+        if (*info).mass == 0
+        {
+            eprintln!(
+                "MASS0 g={} type={} health={} dmg={} flags={}",
+                gametic, (*target).mobjtype, (*target).health, damage, (*target).flags
+            );
+        }
         let mut thrust = dtmc::thrust_for(damage, (*info).mass);
 
         //* Short-circuit order is load-bearing: the three cheap arms
@@ -393,6 +427,20 @@ pub unsafe extern "C" fn P_DamageMobj(
                     || (*lastenemy).health <= 0
                     || ((((*target).flags ^ (*lastenemy).flags) & MF_FRIEND) == 0
                         && (*target).target != source)
+                {
+                    crate::doom::p_enemy::friends::mbf_set_lastenemy(target, (*target).target);
+                }
+            }
+            else if crate::doom::compat::queries::generalized_specials()
+            {
+                //* Boom's arm (boom p_inter.c:497-514): keep a live player
+                //* lastenemy instead of overwriting it, so the
+                //* `monsters_remember` fallback can reuse it after a failed
+                //* sight scan.
+                let lastenemy = crate::doom::p_enemy::friends::mbf_lastenemy(target);
+                if lastenemy.is_null()
+                    || (*lastenemy).health <= 0
+                    || (*lastenemy).player.is_null()
                 {
                     crate::doom::p_enemy::friends::mbf_set_lastenemy(target, (*target).target);
                 }

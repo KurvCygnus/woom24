@@ -56,6 +56,15 @@ pub fn profile(c: Complevel) -> &'static [Feature]
                 // the documented desync window (mod.rs F2-M3-T5) -- the
                 // BoomSectorCheck/BoomSectorActive deferment pattern.
                 Feature::GeneralizedSpecials,
+                //* Boom's predefined translucent table is live from Boom
+                //* up (the comp row leaves comp_translucency at its
+                //* initial 0 at every tier at or above Boom).
+                Feature::BoomTranslucency,
+                //* killough 3/16/98 + 4/11/98: the `PIT_CheckThing`
+                //* two-clause tail -- a non-solid mover passes through
+                //* solid obstacles at Boom+ (`boom p_map.c:468-469`,
+                //* `demo_compatibility` false).
+                Feature::BoomNonSolidMoverPassThrough,
             ],
         Complevel::Mbf =>
             &[
@@ -93,6 +102,16 @@ pub fn profile(c: Complevel) -> &'static [Feature]
                 Feature::BoomCheckAmmoNoSwitch,
                 Feature::BoomFastParms,
                 Feature::BoomFinale,
+                //* Boom's predefined translucent table is live at every
+                //* tier from Boom up (dsda's comp row leaves
+                //* comp_translucency at its initial 0 for all of them --
+                //* `g_game.c:2875-2893` -- so translucency is active
+                //* throughout the Boom..MBF21 span).
+                Feature::BoomTranslucency,
+                //* killough 3/16/98 + 4/11/98: the `PIT_CheckThing`
+                //* two-clause tail (MBF carries `demo_version < 200`
+                //* false, `mbf doomstat.h:75`).
+                Feature::BoomNonSolidMoverPassThrough,
                 //* F3-B (item 8): the friction engine rides the Boom row at
                 //* MBF too (boom ships it at 2.02; MBF inherits the engine
                 //* and swaps the model to the sector-value form at 203 --
@@ -164,6 +183,8 @@ pub fn profile(c: Complevel) -> &'static [Feature]
                 Feature::BoomCheckAmmoNoSwitch,
                 Feature::BoomFastParms,
                 Feature::BoomFinale,
+                Feature::BoomTranslucency,
+                Feature::BoomNonSolidMoverPassThrough,
                 //* The friction engine rides the Boom row at MBF21 too
                 //* (boom ships it at 2.02; the forced `variable_friction = 1`
                 //* at 21, `dsda options.c:415-417`, keeps the demo's

@@ -113,9 +113,16 @@ pub fn fall_forward_flip(damage: c_int, health: c_int, z_delta: c_int, rand: c_i
 /// Pure integer computation: pass the (post-skill-halving) `damage`
 /// and the target's `info.mass` raw. Do not widen the arithmetic --
 /// the C original computed the product in `int` and overflow wrapped;
-/// keeping plain `*` reproduces the release-build behavior for every
-/// input a demo can produce.
-pub fn thrust_for(damage: c_int, mass: c_int) -> c_int { damage * (FRACUNIT >> 3) * 100 / mass }
+/// explicit wrapping multiplies reproduce that behavior and keep debug
+/// builds from panicking on WAD-authored damage values.
+pub fn thrust_for(damage: c_int, mass: c_int) -> c_int
+{
+    //* The C product is int and wraps in release; use explicit wrapping
+    //* so debug builds cannot panic on WAD-authored damage values. The
+    //* division stays unguarded: the reference divides by the thing's
+    //* mass and every reachable target carries a nonzero mass.
+    damage.wrapping_mul(FRACUNIT >> 3).wrapping_mul(100) / mass
+}
 
 /// The death-tic roll of `P_KillMobj`: subtract up to three tics from
 /// the freshly-entered death state's duration (`rand & 3`) and clamp

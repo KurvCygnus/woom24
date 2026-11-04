@@ -151,10 +151,22 @@ pub extern "C" fn setup_level(episode: c_int, map: c_int, _playermask: c_int, _s
 
         group_lines();
         load_reject(lumpnum + MapLump::REJECT);
+        eprintln!("PSETUP: after reject");
 
         bodyqueslot = 0;
         deathmatch_p = std::ptr::addr_of_mut!(deathmatchstarts[0]);
+
+        //* The predefined translucent table rides the tier (dsda's
+        //* `deh_changeCompTranslucency`, `d_deh.c:1587-1638`, invoked
+        //* from `G_Compatibility` before each map's things spawn): the
+        //* pass must precede `load_things`, whose `P_SpawnMapThing`
+        //* reads `mobjinfo[].flags`. Re-running per map is idempotent
+        //* (clear-then-set); DEH edits landed at boot and are skipped
+        //* through the edited-bits set.
+        crate::doom::compat::translucency::apply_map_translucency();
+
         load_things(lumpnum + MapLump::THINGS);
+        eprintln!("PSETUP: after things");
 
         if deathmatch != 0
         {
@@ -171,7 +183,9 @@ pub extern "C" fn setup_level(episode: c_int, map: c_int, _playermask: c_int, _s
         iquehead = 0;
         iquetail = 0;
 
+        eprintln!("PSETUP: before specials");
         P_SpawnSpecials();
+        eprintln!("PSETUP: after specials");
 
         if precache != 0 { R_PrecacheLevel(); }
     }

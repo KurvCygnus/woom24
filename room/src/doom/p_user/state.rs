@@ -34,8 +34,13 @@ pub(super) const BT_SPECIAL: u8 = 128;
 pub(super) const BT_CHANGE: u8 = 4;
 
 /// Bitmask that extracts the requested weapon index from `buttons` when
-/// `BT_CHANGE` is set. Three bits wide (weapons 0-7), shifted by `BT_WEAPONSHIFT`.
-pub(super) const BT_WEAPONMASK: u8 = 8 + 16 + 32;
+/// `BT_CHANGE` is set. Boom widened the vanilla three-bit mask with bit
+/// 64 so the direct SSG slot (weapon 8) fits (`d_event.h:98-99`).
+pub(super) const BT_WEAPONMASK: u8 = 8 + 16 + 32 + 64;
+
+/// Vanilla's three-bit weapon mask, used by demo-compatibility playback
+/// (`d_event.h:97`; dsda's `BT_WEAPONMASK_OLD`).
+pub(super) const BT_WEAPONMASK_OLD: u8 = 8 + 16 + 32;
 
 /// Number of bits to right-shift `buttons & BT_WEAPONMASK` to obtain the
 /// raw weapon index.
@@ -166,7 +171,8 @@ mod tests
         // Verify button constants match d_event.h
         assert_eq!(BT_SPECIAL, 128);
         assert_eq!(BT_CHANGE, 4);
-        assert_eq!(BT_WEAPONMASK, 56); // 8+16+32
+        assert_eq!(BT_WEAPONMASK, 120); // 8+16+32+64
+        assert_eq!(BT_WEAPONMASK_OLD, 56); // 8+16+32
         assert_eq!(BT_WEAPONSHIFT, 3);
         assert_eq!(BT_USE, 2);
         assert_eq!(BT_ATTACK, 1);

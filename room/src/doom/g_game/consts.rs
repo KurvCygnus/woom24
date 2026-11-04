@@ -114,8 +114,11 @@ pub(super) const BT_ATTACK: u8 = 1;
 pub(super) const BT_USE: u8 = 2;
 /// `BT_CHANGE` ticcmd button bit - request weapon change.
 pub(super) const BT_CHANGE: u8 = 4;
-/// Mask used to extract the weapon-change index encoded in `buttons`.
-pub(super) const BT_WEAPONMASK: u8 = 8 + 16 + 32;
+/// Mask used to extract the weapon-change index encoded in `buttons`
+/// (Boom widened vanilla's three bits with bit 64 for the SSG).
+pub(super) const BT_WEAPONMASK: u8 = 8 + 16 + 32 + 64;
+/// Vanilla's three-bit weapon mask, used by demo-compatibility playback.
+pub(super) const BT_WEAPONMASK_OLD: u8 = 8 + 16 + 32;
 /// Left shift for encoding the weapon-change index into `buttons`.
 pub(super) const BT_WEAPONSHIFT: u8 = 3;
 /// `BT_SPECIAL` flag - the ticcmd carries a pause/save/load request.

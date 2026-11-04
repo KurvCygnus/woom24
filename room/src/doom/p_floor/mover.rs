@@ -17,10 +17,10 @@ use std::ffi::c_int;
 use super::dtmc;
 use super::state::{result_crushed, result_ok, result_pastdest};
 use crate::doom::c_ffi as cffi;
-use crate::doom::compat::queries::floor_clamp;
+use crate::doom::compat::queries::{floor_clamp, floor_periphery_check};
 use crate::doom::m_fixed::fixed_t;
 use crate::doom::p_lights::sector_t;
-use crate::doom::p_map::P_ChangeSector;
+use crate::doom::p_map::{check_sector, P_ChangeSector};
 
 /// Move a plane (floor or ceiling) one step toward `dest` and check for crushing.
 ///
@@ -62,17 +62,17 @@ pub extern "C" fn T_MovePlane(
                         {
                             let lastpos = sec.floorheight;
                             sec.floorheight = new_height;
-                            let flag = P_ChangeSector(sector as *mut cffi::sector_t, crush);
+                            let flag = unsafe { sector_impact(sector as *mut cffi::sector_t, crush) };
                             if flag != 0
                             {
                                 sec.floorheight = lastpos;
-                                P_ChangeSector(sector as *mut cffi::sector_t, crush);
+                                unsafe { sector_impact(sector as *mut cffi::sector_t, crush) };
                             }
                             return result_pastdest;
                         }
                         let lastpos = sec.floorheight;
                         sec.floorheight = new_height;
-                        let flag = P_ChangeSector(sector as *mut cffi::sector_t, crush);
+                        let flag = unsafe { sector_impact(sector as *mut cffi::sector_t, crush) };
                         if flag != 0 && !floor_clamp()
                         {
                             // Vanilla: a thing under the plane stops the
@@ -80,7 +80,7 @@ pub extern "C" fn T_MovePlane(
                             // the plane keeps descending through the
                             // things (flag ignored, boom p_floor.c:93-102).
                             sec.floorheight = lastpos;
-                            P_ChangeSector(sector as *mut cffi::sector_t, crush);
+                            unsafe { sector_impact(sector as *mut cffi::sector_t, crush) };
                             return result_crushed;
                         }
                     }
@@ -103,17 +103,17 @@ pub extern "C" fn T_MovePlane(
                         {
                             let lastpos = sec.floorheight;
                             sec.floorheight = new_height;
-                            let flag = P_ChangeSector(sector as *mut cffi::sector_t, crush);
+                            let flag = unsafe { sector_impact(sector as *mut cffi::sector_t, crush) };
                             if flag != 0
                             {
                                 sec.floorheight = lastpos;
-                                P_ChangeSector(sector as *mut cffi::sector_t, crush);
+                                unsafe { sector_impact(sector as *mut cffi::sector_t, crush) };
                             }
                             return result_pastdest;
                         }
                         let lastpos = sec.floorheight;
                         sec.floorheight = new_height;
-                        let flag = P_ChangeSector(sector as *mut cffi::sector_t, crush);
+                        let flag = unsafe { sector_impact(sector as *mut cffi::sector_t, crush) };
                         if flag != 0
                         {
                             if !floor_clamp()
@@ -123,7 +123,7 @@ pub extern "C" fn T_MovePlane(
                                 if crush != 0 { return result_crushed; }
                             }
                             sec.floorheight = lastpos;
-                            P_ChangeSector(sector as *mut cffi::sector_t, crush);
+                            unsafe { sector_impact(sector as *mut cffi::sector_t, crush) };
                             return result_crushed;
                         }
                     }
@@ -154,22 +154,22 @@ pub extern "C" fn T_MovePlane(
                         {
                             let lastpos = sec.ceilingheight;
                             sec.ceilingheight = new_height;
-                            let flag = P_ChangeSector(sector as *mut cffi::sector_t, crush);
+                            let flag = unsafe { sector_impact(sector as *mut cffi::sector_t, crush) };
                             if flag != 0
                             {
                                 sec.ceilingheight = lastpos;
-                                P_ChangeSector(sector as *mut cffi::sector_t, crush);
+                                unsafe { sector_impact(sector as *mut cffi::sector_t, crush) };
                             }
                             return result_pastdest;
                         }
                         let lastpos = sec.ceilingheight;
                         sec.ceilingheight = new_height;
-                        let flag = P_ChangeSector(sector as *mut cffi::sector_t, crush);
+                        let flag = unsafe { sector_impact(sector as *mut cffi::sector_t, crush) };
                         if flag != 0
                         {
                             if crush != 0 { return result_crushed; }
                             sec.ceilingheight = lastpos;
-                            P_ChangeSector(sector as *mut cffi::sector_t, crush);
+                            unsafe { sector_impact(sector as *mut cffi::sector_t, crush) };
                             return result_crushed;
                         }
                     }
@@ -181,17 +181,17 @@ pub extern "C" fn T_MovePlane(
                         {
                             let lastpos = sec.ceilingheight;
                             sec.ceilingheight = new_height;
-                            let flag = P_ChangeSector(sector as *mut cffi::sector_t, crush);
+                            let flag = unsafe { sector_impact(sector as *mut cffi::sector_t, crush) };
                             if flag != 0
                             {
                                 sec.ceilingheight = lastpos;
-                                P_ChangeSector(sector as *mut cffi::sector_t, crush);
+                                unsafe { sector_impact(sector as *mut cffi::sector_t, crush) };
                             }
                             return result_pastdest;
                         }
                         let _lastpos = sec.ceilingheight;
                         sec.ceilingheight = new_height;
-                        let _flag = P_ChangeSector(sector as *mut cffi::sector_t, crush);
+                        let _flag = unsafe { sector_impact(sector as *mut cffi::sector_t, crush) };
                         // The original C code has #if 0 here, so no crush check.
                     }
                     _ => {}
@@ -200,5 +200,28 @@ pub extern "C" fn T_MovePlane(
             _ => {}
         }
         result_ok
+    }
+}
+
+
+/// The `T_MovePlane` impact step, dispatched exactly as the references
+/// dispatch it (`boom p_floor.c:98-162` / dsda the same): the vanilla
+/// tier and every `comp[comp_floors]`-carrying arm take the blockmap
+/// sweep (`P_ChangeSector`), the Boom+ tiers with the comp bit clear
+/// take the periphery scan (`P_CheckSector`; the stateless membership
+/// stand-in in `p_map::sector::check_sector` -- the msecnode list is
+/// the deferred `Feature::BoomSectorCheck` window).
+///
+/// # Safety
+/// `sector` must point at a live sector of the loaded map.
+unsafe fn sector_impact(sector: *mut cffi::sector_t, crush: c_int) -> c_int
+{
+    if floor_periphery_check()
+    {
+        check_sector(sector, crush)
+    }
+    else
+    {
+        P_ChangeSector(sector, crush)
     }
 }

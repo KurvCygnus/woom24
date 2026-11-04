@@ -18,6 +18,7 @@ use std::ffi::{c_int, c_uint};
 use std::ptr;
 
 use crate::doom::c_ffi::{line_t, mobj_t, sector_t, subsector_t, LinedefFlag, MAPBLOCKSHIFT};
+use crate::doom::compat::complevel::{live_complevel, Complevel};
 use crate::doom::compat::queries::telefrag_bosses;
 use crate::doom::g_game::gamemap;
 use crate::doom::info::MobjInfo;
@@ -559,7 +560,24 @@ pub unsafe extern "C" fn pit_check_thing(thing: *mut mobj_t) -> c_uint
         return (solid == 0) as c_uint;
     }
 
-    (thing.flags & MF_SOLID == 0) as c_uint
+    // killough 3/16/98 + 4/11/98: at Boom+ the tail is the two-clause
+    // form (`boom p_map.c:468-469`, dsda `p_map.c:1182-1183`), so a
+    // NON-solid mover (a corpse; death cleared MF_SOLID) passes through
+    // solid obstacles and keeps momentum. Vanilla's
+    // `demo_compatibility` short-circuit reduces it to the Chocolate
+    // simple form (`p_map.c:384`), where a solid thing always blocks.
+    // ! Why the clause order matters: the NOCLIP escape mirrors the
+    // reference's `!(thing->flags & MF_NOCLIP)` inner negation.
+    if crate::doom::compat::queries::boom_nonsolid_mover_pass_through()
+    {
+        (thing.flags & MF_SOLID == 0
+            || thing.flags & MF_NOCLIP != 0
+            || (*tmthing).flags & MF_SOLID == 0) as c_uint
+    }
+    else
+    {
+        (thing.flags & MF_SOLID == 0) as c_uint
+    }
 }
 
 /// Test whether `thing` can occupy position `(x, y)` without clipping.
@@ -735,7 +753,29 @@ pub(crate) unsafe fn try_move_dropoff(
     // floatok (read by P_Move's z-snap at the MBF tier; never set below
     // it).
     felldown = false;
-    if check_position(thing, x, y) == 0 { return 0; }
+    {
+        let cp = check_position(thing, x, y);
+        if (*thing).type_ == 11
+            && crate::doom::d_loop::gametic == 2474
+            && (*thing).x == 124662792
+        {
+            let blockidx = if blockline.is_null()
+            {
+                -1
+            }
+            else
+            {
+                ((blockline as usize - crate::doom::p_setup::lines as usize)
+                    / std::mem::size_of::<crate::doom::c_ffi::line_t>()) as c_int
+            };
+            eprintln!(
+                "TRY g={} cp={} x={} y={} tx={} ty={} fz={} drop={} cz={} bl={}",
+                crate::doom::d_loop::gametic, cp, (*thing).x, (*thing).y, x, y,
+                tmfloorz, tmdropoffz, tmceilingz, blockidx
+            );
+        }
+        if cp == 0 { return 0; }
+    }
     if (*thing).flags & MF_NOCLIP == 0
     {
         // killough 8/1/98 (mbf p_map.c:714-726): possibly allow escape
@@ -792,24 +832,21 @@ pub(crate) unsafe fn try_move_dropoff(
             }
             else if !crate::doom::compat::queries::controlled_dropoffs()
             {
-                // The vanilla/Boom clip and the MBF comp_dropoff arm are
-                // the same test (mbf p_map.c:735-738: comp_dropoff set =
-                // the old behavior) -- and at Mbf the reference's live
-                // e6y disjunct (see above) keeps its comp arm
-                // unconditional too, so the plain test IS dsda's answer
-                // below mbf21. At mbf21 that disjunct is dead and the
-                // fix's `!dropoff` permit governs (`p_map.c:1622-1628`):
-                // with the comp byte set and no ledgeblock, the clip
-                // blocks only a move whose caller FORBADE dropping --
-                // the T7c3 closeout of the audit's row-10 gap (a
-                // scrolling thing, like any mover, at a
-                // comp_ledgeblock=0 + comp_dropoff=1 recording, kept
-                // moving over a >24 drop here where the reference
-                // blocks/permits by the parameter; the default row
-                // carries comp_dropoff 0 -- `dsda/options.c:119` -- so
-                // a default-row mover never enters this branch).
-                if (dropoff == 0 || !crate::doom::compat::queries::mbf21_comp_dropoff_permit())
-                    && tmfloorz - tmdropoffz > 24 * FRACUNIT
+                // Boom's P_TryMove clips only when `compatibility || !dropoff`
+                // (boom p_map.c:655-660). P_XYMovement passes dropoff=true, so
+                // with the compat byte 0 a >24 drop is allowed; the byte-1
+                // vanilla-bug arm clips. Vanilla's 3-arg caller passes 0.
+                // MBF/MBF21 keep the audited comp_dropoff arm unchanged.
+                let clip = if live_complevel() == Complevel::Boom
+                {
+                    crate::doom::compat::demo::boom_bug_compat() || dropoff == 0
+                }
+                else
+                {
+                    dropoff == 0
+                        || !crate::doom::compat::queries::mbf21_comp_dropoff_permit()
+                };
+                if clip && tmfloorz - tmdropoffz > 24 * FRACUNIT
                 {
                     return 0;
                 }

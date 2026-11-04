@@ -150,6 +150,26 @@ unsafe fn mobj_in_kill_monsters_sector(mobj: *mut mobj_t) -> bool
 #[export_name = "P_MobjThinker"]
 pub unsafe extern "C" fn mobj_thinker(mobj: *mut mobj_t)
 {
+    {
+        let probe = &mut *mobj;
+        if probe.mobjtype == 77
+            && probe.x == 106478208
+            && probe.y == -510084480
+            && crate::doom::d_loop::gametic >= 800
+            && crate::doom::d_loop::gametic <= 804
+        {
+            eprintln!(
+                "ITEMTH g={} z={} floorz={} ceilingz={} mx={} my={} mz={}",
+                crate::doom::d_loop::gametic,
+                probe.z,
+                probe.floorz,
+                probe.ceilingz,
+                probe.momx,
+                probe.momy,
+                probe.momz
+            );
+        }
+    }
     let mobj = &mut *mobj;
     if mobj.momx != 0 || mobj.momy != 0 || mobj.flags & MF_SKULLFLY != 0
     {
@@ -354,6 +374,12 @@ pub unsafe extern "C" fn remove_mobj(mobj: *mut mobj_t)
     }
 
     P_UnsetThingPosition(mobj as *mut mobj_t as *mut crate::doom::c_ffi::mobj_t);
+    // Delete all nodes on the current sector_list (phares 3/16/98): the
+    // removed thing's parked touching list is dead.
+    {
+        crate::doom::p_map::secnodes::P_DelSeclist(crate::doom::p_map::secnodes::sector_list);
+        crate::doom::p_map::secnodes::sector_list = std::ptr::null_mut();
+    }
     S_StopSound(mobj as *mut mobj_t as *mut MobjStub);
 
     // killough 11/98 (mbf p_mobj.c:755-768): remove any references to

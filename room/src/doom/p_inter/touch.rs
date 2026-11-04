@@ -84,6 +84,14 @@ pub unsafe extern "C" fn P_TouchSpecialThing(special: *mut mobj_t, toucher: *mut
     let player_ptr = (*toucher).player as *mut PlayerT;
     let sprite = (*special).sprite;
     let special_flags = (*special).flags;
+    // TEMP probe: pickup trace (Boom alignment campaign)
+    {
+        let g = crate::doom::d_loop::gametic;
+        let ty = (*special).mobjtype;
+        let px = (*toucher).x;
+        let py = (*toucher).y;
+        eprintln!("PICK g={} type={} sprite={} px={} py={}", g, ty, sprite, px, py);
+    }
     // Snapshot the DEH-tunable `static mut` values into locals so each
     // unsafe read happens here, not inline inside the match arms.
     let green_armor_class = deh_green_armor_class;

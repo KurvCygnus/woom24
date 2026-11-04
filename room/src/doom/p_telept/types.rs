@@ -114,7 +114,7 @@ pub enum mobjinfo_t {}
 /// A map object (thing) that lives in the world and can think each tic.
 ///
 /// The `thinker` field must be at offset 0 so that a `*mut mobj_t` can be
-/// safely cast to `*mut thinker_t` and vice-versa.  The overall size (232
+/// safely cast to `*mut thinker_t` and vice-versa.  The overall size (240
 /// bytes on 64-bit) and all field offsets are verified by the test suite.
 ///
 /// Padding bytes (`_pad0`–`_pad4`) fill gaps that C compilers insert for
@@ -247,7 +247,11 @@ pub struct mobj_t
     /// the same mobj, so mutations persist through them exactly like
     /// the reference (no reset site exists there).  Below the mbf21
     /// tier the word stays at its spawn default forever.
-    pub flags2: u64
+    pub flags2: u64,
+    /// phares 3/14/98 (`BoomSectorCheck` window): `msecnode_t` list of the
+    /// sectors this thing currently touches; stale until the next real move
+    /// (`P_UnsetThingPosition` parks it in the shared `sector_list`).
+    pub touching_sectorlist: *mut std::ffi::c_void,
 }
 
 /// Linedef descriptor used by `EV_Teleport` to read the tag and trigger side.
@@ -299,14 +303,14 @@ mod tests
 {
     use crate::doom::p_telept::{mobj_t, sector_t, subsector_t};
 
-    //* The size grew by the T3c `flags2` append (232 = 224 vanilla
-    //* tail + the u64 word); the C oracle's vanilla mobj_t is 224 and
-    //* stays mirrored by `c_ffi::mobj_t` (`c_tests/struct_layouts.rs`
-    //* keeps pinning THAT at 224) -- this pin documents the runtime
-    //* struct's own shape, with the prefix offsets below proving the
-    //* divergence is append-only.
+    //* The size grew by two appends past the vanilla tail: the T3c
+    //* `flags2` u64 (at 224) and the msecnode `touching_sectorlist`
+    //* pointer (at 232) -- 240 total. `c_ffi::mobj_t` carries the
+    //* msecnode append too (232, pinned by `c_tests/struct_layouts.rs`);
+    //* the prefix offsets below prove the divergence from the C
+    //* oracle's vanilla 224-byte word is append-only.
     #[test]
-    fn mobj_t_size_is_232() { assert_eq!(std::mem::size_of::<mobj_t>(), 232); }
+    fn mobj_t_size_is_240() { assert_eq!(std::mem::size_of::<mobj_t>(), 240); }
 
     #[test]
     fn mobj_t_field_offsets()
@@ -323,6 +327,8 @@ mod tests
         //* The mbf21 append: `flags2` sits past the vanilla tail so
         //* every offset above stays bit-identical to the C oracle.
         assert_eq!(std::mem::offset_of!(mobj_t, flags2), 224);
+        //* The msecnode append (`BoomSectorCheck` window).
+        assert_eq!(std::mem::offset_of!(mobj_t, touching_sectorlist), 232);
     }
 
     #[test]

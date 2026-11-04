@@ -11,7 +11,7 @@ use crate::doom::r_main::validcount;
 
 use super::bsp::P_CrossBSPNode;
 use super::state::{bottomslope, sightcounts, sightzstart, strace, t2x, t2y, topslope};
-use super::types::{mobj_t, sector_t};
+use super::types::mobj_t;
 
 /// Test whether there is an unobstructed line of sight between two map objects.
 ///
@@ -41,8 +41,11 @@ pub extern "C" fn P_CheckSight(t1: *mut mobj_t, t2: *mut mobj_t) -> c_int
     {
         // Cast both pointers through *const u8 to sidestep the fact that
         // mobj_t (from p_telept) references a different sector_t type than
-        // the one declared here. Sector size is the same in both.
-        let sec_size = std::mem::size_of::<sector_t>() as isize;
+        // the one declared here. The runtime sector array uses c_ffi's
+        // layout, which is larger than this module's legacy mirror since the
+        // msecnode `touching_thinglist` field was added; index with the
+        // runtime size, never the local mirror's.
+        let sec_size = std::mem::size_of::<crate::doom::c_ffi::sector_t>() as isize;
         let s1 = (((*(*t1).subsector).sector as *const u8)
             .offset_from(p_setup_sectors as *const u8)
             / sec_size) as c_int;
@@ -52,10 +55,20 @@ pub extern "C" fn P_CheckSight(t1: *mut mobj_t, t2: *mut mobj_t) -> c_int
         let pnum = s1 * numsectors + s2;
         let bytenum = pnum >> 3;
         let bitnum = 1 << (pnum & 7);
+        let probe = (*t1).mobjtype == 12
+            && (*t2).mobjtype == 0
+            && crate::doom::d_loop::gametic == 838;
 
         // Check in REJECT table.
         if *rejectmatrix.add(bytenum as usize) & bitnum != 0
         {
+            if probe
+            {
+                eprintln!(
+                    "SIGHT s1={} s2={} pnum={} reject=1",
+                    s1, s2, pnum
+                );
+            }
             sightcounts[0] += 1;
             return 0;
         }
@@ -74,6 +87,14 @@ pub extern "C" fn P_CheckSight(t1: *mut mobj_t, t2: *mut mobj_t) -> c_int
         strace.dx = (*t2).x - (*t1).x;
         strace.dy = (*t2).y - (*t1).y;
 
-        P_CrossBSPNode(numnodes - 1) as c_int
+        let visible = P_CrossBSPNode(numnodes - 1);
+        if probe
+        {
+            eprintln!(
+                "SIGHT s1={} s2={} pnum={} reject=0 visible={}",
+                s1, s2, pnum, visible as c_int
+            );
+        }
+        visible as c_int
     }
 }

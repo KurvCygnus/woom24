@@ -45,20 +45,6 @@ const INT_MAX: c_int = c_int::MAX;
 ///
 /// `line` must be a valid non-null pointer for the current map; the global
 /// `sectors` array must be initialised.
-///
-/// # FIXME
-/// The `floor_raiseFloorCrush` arm only sets `crush = 1` and leaves direction,
-/// sector, speed, and `floordestheight` uninitialised. In C, the switch falls
-/// through into `raiseFloor`, which sets those fields. The Rust port handles
-/// `raiseFloor` and `raiseFloorCrush` as separate arms; only the `raiseFloor`
-/// arm sets direction/speed/dest, so `raiseFloorCrush` sectors never actually
-/// move. This is a behavioural divergence from the C original.
-///
-/// # FIXME
-/// In the `floor_raiseFloor24` arm, the line
-/// `(*floor).floordestheight = (*floor).sector.offset_from(sec as *mut sector_t) as fixed_t`
-/// is a leftover dead assignment that is immediately overwritten. It is harmless
-/// (the correct value is set on the next line) but should be removed.
 #[no_mangle]
 pub unsafe extern "C" fn EV_DoFloor(line: *mut line_t, floortype: c_int) -> c_int
 {
@@ -153,9 +139,6 @@ pub unsafe extern "C" fn EV_DoFloor(line: *mut line_t, floortype: c_int) -> c_in
                 (*floor).direction = 1;
                 (*floor).sector = sec as *mut sector_t;
                 (*floor).speed = FLOORSPEED;
-                // FIXME: the next line is a dead assignment (offset_from produces the wrong type
-                // and the value is immediately overwritten); it should be removed.
-                (*floor).floordestheight = (*floor).sector.offset_from(sec as *mut sector_t) as fixed_t;
                 (*floor).floordestheight = (*sec).floorheight + 24 * FRACUNIT;
             }
             floor_raiseFloor512 =>
@@ -340,12 +323,16 @@ pub unsafe extern "C" fn EV_BuildStairs(line: *mut line_t, stype: c_int) -> c_in
                 if(*l).flags & LinedefFlag::TWOSIDED as i16 == 0 { continue; }
 
                 let mut tsec = (*l).frontsector;
-                let newsecnum = tsec.offset_from(sectors as *mut sector_t) as c_int;
+                // ! The live array elements are `c_ffi::sector_t` (the
+                // ! msecnode append); index math must divide by THAT size
+                // ! -- the p_lights mirror's 128 truncates every 16th
+                // ! sector upward.
+                let newsecnum = (tsec as *mut cffi::sector_t).offset_from(sectors) as c_int;
 
                 if secnum != newsecnum { continue; }
 
                 tsec = (*l).backsector;
-                let newsecnum = tsec.offset_from(sectors as *mut sector_t) as c_int;
+                let newsecnum = (tsec as *mut cffi::sector_t).offset_from(sectors) as c_int;
 
                 if(*tsec).floorpic != texture { continue; }
 

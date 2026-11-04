@@ -53,6 +53,11 @@ pub extern "C" fn P_UnsetThingPosition(thing: *mut mobj_t)
                 (*sector).thinglist = thing.snext;
             }
         }
+        // phares 3/14/98: park this thing's touching-sector list in the
+        // shared `sector_list`; `P_SetThingPosition` keeps/adds/deletes
+        // nodes against the next scan and re-attaches the result.
+        crate::doom::p_map::secnodes::sector_list = thing.touching_sectorlist as *mut crate::doom::p_map::secnodes::msecnode_t;
+        thing.touching_sectorlist = ptr::null_mut();
         if (thing.flags & MF_NOBLOCKMAP) == 0
         {
             if !thing.bnext.is_null()
@@ -102,6 +107,23 @@ pub extern "C" fn P_SetThingPosition(thing: *mut mobj_t)
 {
     unsafe
     {
+        {
+            let probe = &mut *thing;
+            if probe.type_ == 77
+                && probe.x == 106478208
+                && probe.y == -510084480
+                && crate::doom::d_loop::gametic >= 750
+                && crate::doom::d_loop::gametic <= 810
+            {
+                eprintln!(
+                    "ITEMPOS g={} z={} floorz={} from_floorz={}",
+                    crate::doom::d_loop::gametic,
+                    probe.z,
+                    probe.floorz,
+                    probe.floorz
+                );
+            }
+        }
         let thing = &mut *thing;
         let ss = crate::doom::r_main::R_PointInSubsector(thing.x, thing.y) as *mut subsector_t;
         thing.subsector = ss as *mut c_void;
@@ -116,6 +138,10 @@ pub extern "C" fn P_SetThingPosition(thing: *mut mobj_t)
                 (*thinglist).sprev = thing as *mut mobj_t as *mut c_void;
             }
             (*sec).thinglist = thing as *mut mobj_t as *mut c_void;
+            // phares 3/14/98: rebuild the touching-sector list and attach it.
+            crate::doom::p_map::secnodes::P_CreateSecNodeList(thing as *mut mobj_t, thing.x, thing.y);
+            thing.touching_sectorlist = crate::doom::p_map::secnodes::sector_list as *mut c_void;
+            crate::doom::p_map::secnodes::sector_list = ptr::null_mut();
         }
         if (thing.flags & MF_NOBLOCKMAP) == 0
         {

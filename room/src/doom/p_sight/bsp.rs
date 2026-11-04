@@ -105,6 +105,12 @@ pub(super) fn P_CrossSubsector(num: c_int) -> bool
             // seg->backsector (which is the BSP-split sub-side and may differ).
             if line.backsector.is_null()
             {
+                if crate::doom::d_loop::gametic == 838
+                {
+                    let li = (seg.linedef as usize - crate::doom::p_setup::lines as usize)
+                        / std::mem::size_of::<crate::doom::c_ffi::line_t>();
+                    eprintln!("SIGHTBLOCK reason=null line={} seg={}", li, num);
+                }
                 return false;
             }
 
@@ -112,6 +118,15 @@ pub(super) fn P_CrossSubsector(num: c_int) -> bool
             // Also must use line->flags, not a re-read through seg->linedef.
             if line.flags & LinedefFlag::TWOSIDED as i16 == 0
             {
+                if crate::doom::d_loop::gametic == 838
+                {
+                    let li = (seg.linedef as usize - crate::doom::p_setup::lines as usize)
+                        / std::mem::size_of::<crate::doom::c_ffi::line_t>();
+                    eprintln!(
+                        "SIGHTBLOCK reason=onesided line={} flags={} seg={}",
+                        li, line.flags, num
+                    );
+                }
                 return false;
             }
 
@@ -151,6 +166,15 @@ pub(super) fn P_CrossSubsector(num: c_int) -> bool
             // Quick test for totally closed doors.
             if openbottom >= opentop
             {
+                if crate::doom::d_loop::gametic == 838
+                {
+                    let li = (seg.linedef as usize - crate::doom::p_setup::lines as usize)
+                        / std::mem::size_of::<crate::doom::c_ffi::line_t>();
+                    eprintln!(
+                        "SIGHTBLOCK reason=closed line={} openbottom={} opentop={} seg={}",
+                        li, openbottom, opentop, num
+                    );
+                }
                 return false;
             }
 
@@ -176,6 +200,15 @@ pub(super) fn P_CrossSubsector(num: c_int) -> bool
 
             if topslope <= bottomslope
             {
+                if crate::doom::d_loop::gametic == 838
+                {
+                    let li = (seg.linedef as usize - crate::doom::p_setup::lines as usize)
+                        / std::mem::size_of::<crate::doom::c_ffi::line_t>();
+                    eprintln!(
+                        "SIGHTBLOCK reason=slope line={} topslope={} bottomslope={} frac={} seg={}",
+                        li, topslope, bottomslope, frac, num
+                    );
+                }
                 return false;
             }
         }

@@ -297,7 +297,12 @@ pub fn mbf_init_thinkers()
 /// not already tracked.
 pub unsafe fn mbf_attach_mobj(mobj: *mut mobj_t)
 {
-    if !mbf_friends() { return; }
+    //* Boom also needs the record: its `P_LookForPlayers` lastenemy
+    //* fallback (boom p_enemy.c:456-467) reads `mobj->lastenemy`, and
+    //* the damage path stores it. Other record fields remain at their
+    //* zero/seed values and every MBF-only reader is tier-gated, so
+    //* attaching at Boom changes no other observable behavior.
+    if !mbf_friends() && !crate::doom::compat::queries::generalized_specials() { return; }
     let record = Box::into_raw(Box::new(MbfMobjRecord
     {
         mobj,

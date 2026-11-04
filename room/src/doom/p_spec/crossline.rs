@@ -229,6 +229,11 @@ pub unsafe extern "C" fn cross_special_line(linenum: c_int, side: c_int, thing: 
         }
         39 =>
         {
+            // ! TEMP probe
+            if crate::doom::d_loop::gametic >= 620 && crate::doom::d_loop::gametic <= 640
+            {
+                eprintln!("X39 g={} type={} side={} tag={}", crate::doom::d_loop::gametic, (*thing).type_, side, (*line).tag);
+            }
             EV_Teleport(line as *mut TeleptLine, side, thing as *mut TeleptMobj);
             (*line).special = 0;
         }

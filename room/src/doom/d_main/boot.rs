@@ -352,7 +352,12 @@ pub extern "C" fn doom_main() {
         // and every table the applier writes (incl. the string table the
         // R_Init lump reads consult) is seeded before any consumer runs.
         // No `-deh` on the command line -> zero writes, byte-identical.
-        crate::doom::deh::apply::load_from_command_line();
+        //* WAD-embedded DEHACKED lumps load first and the `-deh` files
+        //* second, matching dsda's order; PostProcessDeh runs once after
+        //* both so the final action table sees every document.
+        let wad_deh = crate::doom::deh::load_wad_lumps();
+        let cli_deh = crate::doom::deh::apply::load_from_command_line();
+        if wad_deh || cli_deh { crate::doom::deh::apply::post_process_deh(); }
 
         // Check for -playdemo / -timedemo
         let p = M_CheckParmWithArgs(c"-playdemo".as_ptr().cast_mut(), 1);

@@ -5,6 +5,7 @@
 
 #![allow(non_upper_case_globals, non_snake_case, non_camel_case_types)]
 
+use crate::doom::c_ffi;
 use crate::doom::d_player::{players, PlayerT};
 use crate::doom::info::{states, State, NUMSTATES};
 use crate::doom::p_lights::sector_t;
@@ -13,8 +14,9 @@ use super::stream::savegame_error;
 
 // `sectors` is p_saveg's extern-by-symbol declaration of p_setup's static
 // (mod.rs wiring block); the declared type is the p_lights mirror, while
-// p_setup defines the static with the c_ffi type -- a latent layout
-// assumption carried verbatim (see the module root docs).
+// p_setup defines the static with the c_ffi type. The two diverge in SIZE
+// since the msecnode append (128 vs 136), so the index math below casts
+// through the c_ffi type explicitly.
 use super::sectors;
 
 /// Serializes a `sector_t` pointer as a zero-based index into the global
@@ -27,7 +29,10 @@ use super::sectors;
 pub(super) unsafe fn write_sector_index(sector: *const sector_t) -> u32
 {
     if sector.is_null() { 0 }
-    else { sector.offset_from(sectors) as u32 }
+    else
+    {
+        (sector as *const c_ffi::sector_t).offset_from(sectors as *const c_ffi::sector_t) as u32
+    }
 }
 
 /// Deserializes a sector index from the save stream into a `*mut sector_t`.
@@ -36,7 +41,10 @@ pub(super) unsafe fn write_sector_index(sector: *const sector_t) -> u32
 /// performed; callers must trust that the index was written by a valid
 /// `saveg_write_sector_ptr` call.
 #[doc(alias = "saveg_read_sector_ptr")]
-pub(super) unsafe fn read_sector_index(index: u32) -> *mut sector_t { sectors.add(index as usize) }
+pub(super) unsafe fn read_sector_index(index: u32) -> *mut sector_t
+{
+    (sectors as *mut c_ffi::sector_t).add(index as usize) as *mut sector_t
+}
 
 /// Serializes a `State` pointer as a zero-based index into the global `states`
 /// array.

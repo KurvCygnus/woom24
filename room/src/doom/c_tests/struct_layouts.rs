@@ -79,6 +79,7 @@ fn line_t_offsets() {
     assert_eq!(offset_of!(line_t, frontsector), 56);
     assert_eq!(offset_of!(line_t, backsector), 64);
     assert_eq!(offset_of!(line_t, validcount), 72);
+    assert_eq!(offset_of!(line_t, validcount2), 76);
     assert_eq!(offset_of!(line_t, specialdata), 80);
 }
 
@@ -86,11 +87,12 @@ fn line_t_offsets() {
 // sector_t
 // ---------------------------------------------------------------------------
 
-/// `sector_t` is 128 bytes (heights, picnums, tags, blockbox, validcount,
-/// thinglist, specialdata, and line list pointer).
+/// `sector_t` is 136 bytes (heights, picnums, tags, blockbox, validcount,
+/// thinglist, specialdata, and line list pointer, plus the msecnode
+/// `touching_thinglist` append).
 #[test]
 fn sector_t_size() {
-    assert_eq!(size_of::<sector_t>(), 128);
+    assert_eq!(size_of::<sector_t>(), 136);
 }
 
 /// `sector_t` field offsets for the LP64 layout.
@@ -111,6 +113,7 @@ fn sector_t_offsets() {
     assert_eq!(offset_of!(sector_t, specialdata), 104);
     assert_eq!(offset_of!(sector_t, linecount), 112);
     assert_eq!(offset_of!(sector_t, lines), 120);
+    assert_eq!(offset_of!(sector_t, touching_thinglist), 128);
 }
 
 // ---------------------------------------------------------------------------
@@ -136,10 +139,11 @@ fn intercept_t_offsets() {
 // mobj_t
 // ---------------------------------------------------------------------------
 
-/// `mobj_t` is 224 bytes on LP64 (24-byte thinker_t prefix plus the body).
+/// `mobj_t` is 232 bytes on LP64 (24-byte thinker_t prefix plus the body,
+/// plus the msecnode `touching_sectorlist` append).
 #[test]
 fn mobj_t_size() {
-    assert_eq!(size_of::<mobj_t>(), 224);
+    assert_eq!(size_of::<mobj_t>(), 232);
 }
 
 /// `mobj_t` field offsets — `x`/`y`/`z` start at 24 (after the thinker prefix);
@@ -159,6 +163,7 @@ fn mobj_t_offsets() {
     assert_eq!(offset_of!(mobj_t, reactiontime), 184);
     assert_eq!(offset_of!(mobj_t, player), 192);
     assert_eq!(offset_of!(mobj_t, tracer), 216);
+    assert_eq!(offset_of!(mobj_t, touching_sectorlist), 224);
 }
 
 // ---------------------------------------------------------------------------

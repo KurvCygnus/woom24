@@ -158,6 +158,7 @@ pub mod consts;
 pub mod dtmc;
 pub mod radius;
 pub mod sector;
+pub mod secnodes;
 pub mod slide;
 pub mod spechit;
 pub mod state;
@@ -185,7 +186,7 @@ pub use move_::{
 pub(crate) use move_::try_move_dropoff;
 pub(crate) use move_::check_sides;
 pub use radius::{pit_radius_attack as PIT_RadiusAttack, radius_attack as P_RadiusAttack};
-pub use sector::{change_sector as P_ChangeSector, pit_change_sector as PIT_ChangeSector};
+pub use sector::{change_sector as P_ChangeSector, check_sector, pit_change_sector as PIT_ChangeSector};
 pub use slide::{
     hit_slide_line as P_HitSlideLine, ptr_slide_traverse as PTR_SlideTraverse,
     slide_move as P_SlideMove,

@@ -304,3 +304,54 @@ mod tests
         }
     }
 }
+
+/// Iterate the blockmap lines of cell `(x, y)` with the `validcount2`
+/// dedup mark (`P_BlockLinesIterator2` in `p_maputl.c`). Used by
+/// `P_CreateSecNodeList` so the secnode membership scan cannot be starved
+/// by earlier `validcount` marks from movement checks in the same tic.
+/// Boom-tier `skip_blstart` behavior matches [`P_BlockLinesIterator`].
+///
+/// # Safety
+/// Global `blockmap`/`lines` must be initialised; `func` must be valid.
+#[no_mangle]
+pub extern "C" fn P_BlockLinesIterator2(
+    x: c_int,
+    y: c_int,
+    func: Option<unsafe extern "C" fn(*mut line_t) -> c_uint>,
+) -> c_uint
+{
+    unsafe
+    {
+        if x < 0
+            || y < 0
+            || x >= crate::doom::p_setup::bmapwidth
+            || y >= crate::doom::p_setup::bmapheight
+        {
+            return 1;
+        }
+        let offset = (y * crate::doom::p_setup::bmapwidth + x) as isize;
+        let offset = *crate::doom::p_setup::blockmap.offset(offset) as isize;
+        let mut list = crate::doom::p_setup::blockmaplump.offset(offset);
+        if crate::doom::compat::queries::blockmap_skip()
+        {
+            list = list.offset(1);
+        }
+        let vc2 = crate::doom::p_map::secnodes::validcount2;
+        while *list != -1
+        {
+            let ld = crate::doom::p_setup::lines.offset(*list as isize);
+            if (*ld).validcount2 == vc2
+            {
+                list = list.offset(1);
+                continue;
+            }
+            (*ld).validcount2 = vc2;
+            if func.unwrap()(ld) == 0
+            {
+                return 0;
+            }
+            list = list.offset(1);
+        }
+        1
+    }
+}

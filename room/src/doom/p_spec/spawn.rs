@@ -119,6 +119,11 @@ pub unsafe extern "C" fn spawn_specials()
     // sector VALUES are stored at both tiers (dsda p_spec.c:4264-4265),
     // the thinkers only where `friction_thinkers()` holds.
     //
+    // Boom's generalized scrollers (250-255 and the 245-249/214-218
+    // displacement/accelerative forms) spawn at the reference's
+    // `P_SpawnScrollers` slot (`p_spec.c:2687-2766`), before the friction
+    // thinkers; the arm is tier-gated inside (`generalized_specials`).
+    super::boom_scrollers::spawn_boom_scrollers();
     // F3-C C3-T6: the mbf21 tagged side scrollers (1024-1026) spawn at
     // dsda's `P_SpawnScrollers` slot (`p_spec.c:3687` -- after the
     // sector-special sweep, before the friction thinkers), preserving the

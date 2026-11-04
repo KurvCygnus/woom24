@@ -22,6 +22,7 @@ use crate::doom::deh::mbf21::{
 };
 use crate::doom::d_items::table::WPF_FLEEMELEE;
 use crate::doom::d_items::weaponinfo;
+use crate::doom::d_loop::gametic;
 use crate::doom::d_main::fastparm;
 use crate::doom::d_player::{players, PlayerT};
 use crate::doom::g_game::playeringame;
@@ -905,7 +906,29 @@ pub unsafe extern "C" fn look_for_players(actor: *mut mobj_t, allaround: Boolean
             {
                 let c2rust_fresh1 = c;
                 c += 1;
-                if c2rust_fresh1 == stopc || (*actor).lastlook == stop { return Boolean::FALSE; }
+                if c2rust_fresh1 == stopc || (*actor).lastlook == stop
+                {
+                    //* Boom's monster-memory fallback (boom p_enemy.c:
+                    //* 456-467, the e6y fix dsda carries at p_enemy.c:920-
+                    //* 926): the sight scan found no player, so reuse the
+                    //* last enemy -- the player -- without a sight check.
+                    //* Only Boom reaches this arm: MBF/FRIEND keeps its own
+                    //* stop shape and Vanilla never has monsters_remember.
+                    if !mbf_friends() && monsters_remember()
+                    {
+                        let lastenemy = crate::doom::p_enemy::friends::mbf_lastenemy(actor);
+                        if !lastenemy.is_null() && (*lastenemy).health > 0
+                        {
+                            (*actor).target = lastenemy;
+                            crate::doom::p_enemy::friends::mbf_set_lastenemy(
+                                actor,
+                                std::ptr::null_mut(),
+                            );
+                            return Boolean::TRUE;
+                        }
+                    }
+                    return Boolean::FALSE;
+                }
                 player = (&raw mut players as *mut PlayerT).offset((*actor).lastlook as isize);
                 if(*player).health > 0 as c_int
                 {
@@ -1093,6 +1116,20 @@ pub unsafe extern "C" fn action_look(actor: *mut mobj_t)
 #[export_name = "A_Chase"]
 pub unsafe extern "C" fn action_chase(actor: *mut mobj_t)
 {
+    if (*actor).mobjtype == 12 && gametic >= 830 && gametic <= 845
+    {
+        let base = std::ptr::addr_of!(crate::doom::info::states) as usize;
+        let st = ((*actor).state as usize - base) / std::mem::size_of::<crate::doom::info::State>();
+        let target = (*actor).target as *mut mobj_t;
+        eprintln!(
+            "AC g={} st={} ti={} x={} y={} a={} mc={} tg={} tt={} th={} tfl={}",
+            gametic, st, (*actor).tics, (*actor).x, (*actor).y, (*actor).angle,
+            (*actor).movecount, !target.is_null() as c_int,
+            if target.is_null() { -1 } else { (*target).mobjtype as c_int },
+            if target.is_null() { -1 } else { (*target).health },
+            if target.is_null() { 0 } else { (*target).flags & crate::doom::info::MF_SHOOTABLE as c_int }
+        );
+    }
     let delta: c_int;
 
     if(*actor).reactiontime != 0 { (*actor).reactiontime -= 1; }
@@ -1120,7 +1157,20 @@ pub unsafe extern "C" fn action_chase(actor: *mut mobj_t)
         // killough 9/5/98 (mbf p_enemy.c:1095): look for a new target
         // through `P_LookForTargets` (the friend/enemy dispatch); below
         // the MBF tier that is exactly `P_LookForPlayers`.
-        if look_for_targets(actor, Boolean::TRUE).is_truthy() { return; }
+        let found = look_for_targets(actor, Boolean::TRUE).is_truthy();
+        if (*actor).mobjtype == 12 && gametic >= 830 && gametic <= 845
+        {
+            let target = (*actor).target as *mut mobj_t;
+            eprintln!(
+                "ACLOOK g={} found={} tg={} tt={} th={}",
+                gametic,
+                found as c_int,
+                !target.is_null() as c_int,
+                if target.is_null() { -1 } else { (*target).mobjtype as c_int },
+                if target.is_null() { -1 } else { (*target).health }
+            );
+        }
+        if found { return; }
         P_SetMobjState(
             actor,
             (*((*actor).info as *mut MobjInfo)).spawnstate as statenum_t,

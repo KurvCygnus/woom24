@@ -58,6 +58,18 @@ pub unsafe extern "C" fn set_mobj_state(mobj: *mut mobj_t, state: c_int) -> c_in
             return 0;
         }
         let st = &mut info::states[state as usize] as *mut State;
+        // ! TEMP probe: demon state transitions for the 838 chase
+        if crate::doom::d_loop::gametic >= 830
+            && crate::doom::d_loop::gametic <= 845
+            && mobj.mobjtype == 12
+        {
+            let base = crate::doom::info::states.as_ptr() as usize;
+            let old = (mobj.state as usize - base) / std::mem::size_of::<State>();
+            eprintln!(
+                "SMST g={} {}->{} tics={} @({},{})",
+                crate::doom::d_loop::gametic, old, state, (*st).tics, mobj.x, mobj.y,
+            );
+        }
         mobj.state = st as *mut crate::doom::p_telept::state_t;
         mobj.tics = (*st).tics;
         mobj.sprite = (*st).sprite;

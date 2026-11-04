@@ -93,7 +93,7 @@ pub mod mbf21;
 pub mod parser;
 pub mod texttable;
 
-pub use apply::{apply_document, load_file, load_from_command_line};
+pub use apply::{apply_document, load_file, load_from_command_line, load_wad_lumps};
 pub use ir::{DehDiagnostic, DehDocument, DehMutation, DehSeverity};
 pub use lexer::{DehLine, Lexer};
 pub use parser::parse_document;

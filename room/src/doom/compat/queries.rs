@@ -239,6 +239,23 @@ pub fn god_mode() -> bool { gate_b(Feature::BoomGodMode) }
 /// byte-INDEPENDENT per both references -- annex §3.2).
 pub fn floor_clamp() -> bool { enabled(Feature::BoomFloorClamp) }
 
+/// Whether the mover impact sweep uses Boom's periphery `P_CheckSector`
+/// (`boom p_map.c` jff 3/19/98) instead of the vanilla blockmap
+/// `P_ChangeSector`. Reference gate: `demo_compatibility` selects the
+/// old routine (`boom p_map.c:1646-1647`); every later tier runs the
+/// msecnode scan because dsda's Boom/MBF defaults leave
+/// `comp[comp_floors] = 0` (`dsda options.c`, the zero-initialized comp
+/// vector). Vanilla never reaches the scan (`Feature::BoomSectorCheck`
+/// window): the stateless membership stand-in lives in
+/// `p_map::sector::check_sector`.
+pub fn floor_periphery_check() -> bool
+{
+    !matches!(
+        crate::doom::compat::complevel::live_complevel(),
+        crate::doom::compat::complevel::Complevel::Vanilla
+    )
+}
+
 /// Whether a monster blocked by a usable door special may open it and
 /// retry -- the DRAW arm of `P_Move`'s spechit tail. Vanilla: the bare
 /// `good` flag, no draw. Boom, compat=0: the 3-of-4 `pr_trywalk` draw
@@ -353,6 +370,27 @@ pub fn friction_thinkers() -> bool { enabled(Feature::BoomFriction) && !enabled(
 /// plain capability and the decode itself (`compat::genlin`) stays
 /// ungated pure code.
 pub fn generalized_specials() -> bool { enabled(Feature::GeneralizedSpecials) }
+
+/// Whether the predefined translucent-sprite table is patched into
+/// `mobjinfo` at map load (the PrBoom/dsda
+/// `deh_changeCompTranslucency` pass, `d_deh.c:1587-1638`): the 17
+/// predefined types carry dsda's `MF_TRANSLUCENT` (0x40000000,
+/// `p_mobj.h:211`) from Boom up -- the comp row's initial 0 leaves the
+/// `!comp[comp_translucency]` arm active for the whole Boom..MBF21 span
+/// (`g_game.c:2875-2893`) -- unless the patch authored that thing's
+/// `Bits`. Vanilla keeps the standard tables clean (Chocolate-faithful;
+/// the KDiKDiZD oracle round pins this).
+pub fn boom_translucency() -> bool { enabled(Feature::BoomTranslucency) }
+
+/// Whether `PIT_CheckThing`'s tail uses killough's two-clause form
+/// (killough 3/16/98 + 4/11/98): at Boom+ the answer is
+/// `!((thing solid && !noclip) && (mover solid || demo_compatibility))`
+/// (`boom p_map.c:468-469`, dsda `p_map.c:1182-1183`), so a NON-solid
+/// mover (a corpse) passes through solid obstacles and keeps momentum.
+/// Vanilla's `demo_compatibility` short-circuit reduces it to the
+/// Chocolate form (`p_map.c:384` `return !(thing->flags & MF_SOLID)`),
+/// where a solid thing always blocks.
+pub fn boom_nonsolid_mover_pass_through() -> bool { enabled(Feature::BoomNonSolidMoverPassThrough) }
 
 //* --- Gate-C: the MBF comp[32] + AI knob queries (F2-M4-T3) --------------
 //* The comp vector is DATA latched at demo load (`compat::demo::mbf_comp`,
