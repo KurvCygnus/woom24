@@ -37,9 +37,13 @@
 //! }
 //! ```
 
+use std::os::raw::c_int;
+
 use super::demo::{boom_bug_compat, mbf_comp, mbf_knobs};
 use super::features::Feature;
 use super::profiles::profile;
+
+use crate::doom::g_game::{basetic, levelstarttic};
 
 //* The Boom gate-B set's comp-bit mapping at MBF -- the T4/T5 rewiring
 //* handoff table, every gate verified in `reference/mbf/src`. The
@@ -103,6 +107,27 @@ pub fn enabled(f: Feature) -> bool { profile(crate::doom::compat::complevel::liv
 /// the reference exactly.
 pub fn mbf_friends() -> bool { enabled(Feature::MbfFriends) }
 
+/// `flags & MF_FRIEND` reads, tier-gated for the i32 flag layout. dsda
+/// holds the MBF flag block at bits 32-34 of a 64-bit `flags` field
+/// (`dsda p_mobj.h:217-219`) and gives bit 30 to prboom's
+/// `MF_TRANSLUCENT`; this port's i32 `flags` preserves the MBF 2.03
+/// 32-bit layout (`mbf p_mobj.h:203`), where `MF_FRIEND` shares bit 30
+/// with `MF_TRANSLUCENT` -- a thing that is merely translucent
+/// (MT_PLASMA's info row carries the bit; WAD dehacked can set it too)
+/// aliases "friendly" here. Below the Mbf tier no spawn path sets
+/// FRIEND, so the reference's friend reads all evaluate false there and
+/// the aliased bit must be ignored; the luall-1917 tic-28946 desync (an
+/// exploded plasma ball, flags 0x40000010, passing an
+/// ML_BLOCKMONSTERS|TWOSIDED line because the alias made the
+/// monster-blocker gate read it as a friend) is exactly this aliasing.
+/// At the Mbf+ tiers the bit is read as-is; the MBF campaign retires
+/// this gate together with the 64-bit flag layout.
+#[inline]
+pub fn is_friend(flags: c_int) -> bool
+{
+    mbf_friends() && flags & crate::doom::info::MF_FRIEND != 0
+}
+
 /// Whether monsters wander after losing sight of a target (the Boom
 /// options block's `monsters_remember` byte, block offset 0, `boom
 /// g_game.c:1871`; MBF demos carry the same byte in the same position
@@ -130,6 +155,50 @@ pub fn boom_rng() -> bool { enabled(Feature::BoomRng) }
 /// `levelstarttic` anchor (`boom m_random.c:113-114`) and the 50-class
 /// chain prefix, byte-identically.
 pub fn mbf_rng_classes() -> bool { enabled(Feature::MbfRngClasses) }
+
+/// The `A_Tracer` homing gate's tic anchor: the quarter-tic smoke/steer
+/// cadence tests `(gametic - anchor) & 3`, and the anchor moves with the
+/// tier. Vanilla gates on raw `gametic` (chocolate p_enemy.c:1030,
+/// linuxdoom-1.10 exact -- killough 1/18/98 notes old demos were recorded
+/// against the raw counter). Boom subtracts the level start
+/// (`boom p_enemy.c:858`, killough 3/6/98, the internal-demo desync fix).
+/// MBF and later subtract the session `basetic` (`mbf p_enemy.c:1420`,
+/// killough 9/29/98, the pause-robust anchor). dsda's single body drives
+/// all tiers through `boom_logictic == gametic - boom_basetic`
+/// (`doomstat.h:269`), which reproduces both reference shapes: at the
+/// Boom tier `boom_basetic` is reset beside `levelstarttic` at every
+/// level load (`g_game.c:1214-1215`), while at the MBF tiers
+/// `mbf_features` suppresses that reset so the demo-header anchor
+/// (`g_game.c:3597`) persists across levels -- exactly MBF's `basetic`
+/// lifecycle. Returns the anchor the live tier subtracts.
+pub fn tracer_gate_anchor() -> c_int
+{
+    if enabled(Feature::MbfRngClasses) { unsafe { basetic } }
+    else if enabled(Feature::BoomRng) { unsafe { levelstarttic } }
+    else { 0 }
+}
+
+/// Whether the lost-soul floor bounce in `P_ZMovement` sits BEFORE the
+/// `momz < 0` zero arm (the placement where it can actually fire). Vanilla
+/// replays the gameversion-dependent placement: the v1.9 shape bounced
+/// after the zero -- unreachable there, the desync bug cph documents --
+/// while 1.10/Ultimate moved it up. Boom 2.02 carries the fixed placement
+/// unconditionally (`boom p_mobj.c:346-347`) and MBF inherits it; dsda
+/// selects the same answer through `comp[comp_soul]` (`p_mobj.c:941-951`,
+/// comp_soul 0 at the Boom tier), so the fixed arm always fires on this
+/// tier. The vanilla consumer keeps its own `gameversion` gate.
+pub fn soul_bounce_fixed() -> bool { enabled(Feature::BoomSoulFix) }
+
+/// Whether the sight runs through the prboom reentrant walk (`P_CheckSight`
+/// with the `los_t` state, `P_CrossBSPNode_PrBoom`, the `sslines`
+/// per-subsector line table) instead of the vanilla BSP walk
+/// (`P_CrossBSPNode` with per-line slope tests, linuxdoom-1.10 exact).
+/// Vanilla replays the BSP walk; Boom 2.02 also walks the BSP
+/// (`boom p_sight.c:187-270`), but the matured oracle runs the prboom walk
+/// at every complevel with no tier gate, and the reference demo recordings
+/// were made through it -- on corner-grazing rays the algorithm is
+/// demo-visible and the Boom family takes the prboom walk.
+pub fn prboom_sight() -> bool { enabled(Feature::BoomPrBoomSight) }
 
 /// Gate-B arm: the capability is enabled at the tier AND the demo's
 /// compatibility byte selects Boom's fixes (byte 0). Byte 1 (Boom's
@@ -1257,6 +1326,21 @@ mod tests
                         // body tests rather than this Vanilla/Boom
                         // matrix.
                         | Feature::MbfDehCodepointers
+                        // The translucency table capability (dsda's
+                        // `deh_changeCompTranslucency` tier) and the
+                        // non-solid mover pass-through tail
+                        // (`boom p_map.c:468-469`); their queries live in
+                        // the translucency module and the pit tail, pinned
+                        // there.
+                        | Feature::BoomTranslucency
+                        | Feature::BoomNonSolidMoverPassThrough
+                        // The 11-07 campaign rows: the soul-bounce
+                        // placement (`soul_bounce_fixed`) and the
+                        // reentrant prboom sight (`prboom_sight`), pinned
+                        // by `tracer_anchor_and_boom_capability_rows_
+                        // follow_tier` in this module.
+                        | Feature::BoomSoulFix
+                        | Feature::BoomPrBoomSight
                 ),
                 "unhandled capability {cap:?}"
             );
@@ -1425,5 +1509,106 @@ mod tests
         set_live_complevel(Complevel::Vanilla);
         clear_boom_demo_state();
         assert!(matches!(live_complevel(), Complevel::Vanilla));
+    }
+
+    /// The A_Tracer gate anchor (`boom p_enemy.c:858`, `mbf p_enemy.c:1420`):
+    /// Vanilla anchors the `& 3` phase on the raw `gametic`, Boom on the
+    /// map-relative `levelstarttic`, MBF on killough's `basetic`. The
+    /// luall-1917 tic-9106 desync was our vanilla-only anchor leaking
+    /// into the Boom tier. Also pins the two Boom-family RNG-capability
+    /// queries the anchor reads (`BoomRng`, `MbfRngClasses`) and the
+    /// BoomSoulFix / BoomPrBoomSight capability rows per tier.
+    #[test]
+    fn tracer_anchor_and_boom_capability_rows_follow_tier()
+    {
+        let _g = ENGINE_STATICS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+
+        unsafe
+        {
+            levelstarttic = 777;
+            basetic = 555;
+        }
+
+        set_live_complevel(Complevel::Vanilla);
+        clear_boom_demo_state();
+        assert_eq!(tracer_gate_anchor(), 0, "vanilla anchors on the raw gametic");
+        assert!(!boom_rng(), "vanilla has no Boom RNG");
+        assert!(!soul_bounce_fixed(), "vanilla keeps the gameversion-gated bounce");
+        assert!(!prboom_sight(), "vanilla keeps the BSP sight walk");
+
+        set_live_complevel(Complevel::Boom);
+        latch_boom_demo_state(false, Default::default());
+        assert_eq!(
+            tracer_gate_anchor(),
+            777,
+            "boom anchors on levelstarttic"
+        );
+        assert!(boom_rng());
+        assert!(soul_bounce_fixed(), "boom carries the pre-zero bounce");
+        assert!(prboom_sight(), "boom runs the reentrant prboom sight");
+
+        set_live_complevel(Complevel::Mbf);
+        latch_mbf_demo_state(MbfDemoState { knobs: MbfKnobs::default(), comp: [0u8; 32] });
+        assert_eq!(tracer_gate_anchor(), 555, "mbf anchors on basetic");
+        assert!(soul_bounce_fixed(), "mbf inherits the pre-zero bounce");
+        assert!(prboom_sight(), "mbf runs the reentrant prboom sight");
+
+        set_live_complevel(Complevel::Mbf21);
+        assert!(prboom_sight(), "mbf21 runs the reentrant prboom sight");
+
+        set_live_complevel(Complevel::Vanilla);
+        clear_boom_demo_state();
+        unsafe
+        {
+            levelstarttic = 0;
+            basetic = 0;
+        }
+    }
+
+    /// The `is_friend` bit-30 alias gate (the luall-1917 tic-28946 fix):
+    /// this port's i32 `flags` shares MF_TRANSLUCENT's bit with MF_FRIEND
+    /// (dsda holds the MBF bits at 64-bit positions 32-34). Below the Mbf
+    /// tier no spawn path sets FRIEND, so the aliased bit must read as
+    /// NOT-friend -- an exploded plasma ball carries exactly
+    /// NOBLOCKMAP|TRANSLUCENT (0x40000010) after `P_ExplodeMissile` clears
+    /// the missile bit. At the Mbf tier the bit reads as-is, so the same
+    /// word flips to friend.
+    #[test]
+    fn is_friend_alias_gates_translucent_below_mbf()
+    {
+        let _g = ENGINE_STATICS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+
+        const TRANSLUCENT_ALONE: c_int = crate::doom::compat::translucency::MF_TRANSLUCENT;
+        const FRIEND: c_int = crate::doom::info::MF_FRIEND;
+
+        set_live_complevel(Complevel::Vanilla);
+        clear_boom_demo_state();
+        assert!(!is_friend(FRIEND), "vanilla: even the raw FRIEND bit is dead");
+        assert!(
+            !is_friend(TRANSLUCENT_ALONE),
+            "vanilla: a translucent thing never reads as friend"
+        );
+
+        set_live_complevel(Complevel::Boom);
+        latch_boom_demo_state(false, Default::default());
+        assert!(
+            !is_friend(TRANSLUCENT_ALONE),
+            "boom: the exploded-plasma word (TRANSLUCENT) reads non-friend"
+        );
+        assert!(
+            !is_friend(FRIEND),
+            "boom: the aliased bit must not leak a friend upward either"
+        );
+
+        set_live_complevel(Complevel::Mbf);
+        latch_mbf_demo_state(MbfDemoState { knobs: MbfKnobs::default(), comp: [0u8; 32] });
+        assert!(is_friend(FRIEND), "mbf: the friend bit reads as-is");
+        //* At the Mbf tier bit 30 IS MF_FRIEND (the MBF 2.03 layout this
+        //* port's i32 words follow); MBF itself has no TRANSLUCENT flag,
+        //* so the alias has no second meaning there and the raw read is
+        //* the correct one.
+
+        set_live_complevel(Complevel::Vanilla);
+        clear_boom_demo_state();
     }
 }

@@ -115,6 +115,22 @@ pub enum Feature
     /// p_spec.c:2196-2200` -- the strip runs only under Boom's
     /// `compatibility` switch, byte 1).
     BoomGodMode,
+    /// The lost-soul floor bounce sits BEFORE the `momz < 0` zero arm in
+    /// `P_ZMovement`: Boom 2.02 carries the fixed placement unconditionally
+    /// (`boom p_mobj.c:346-347`, where the bounce can actually fire) and
+    /// MBF inherits it; dsda selects the same answer through
+    /// `comp[comp_soul]` (`p_mobj.c:941-951` -- comp_soul is 0 at the Boom
+    /// tier, so the fixed arm always fires). Vanilla keeps the
+    /// gameversion-dependent placement (the v1.9 post-zero bug shape vs the
+    /// 1.10 pre-zero fix), which is the consumer's own gate.
+    BoomSoulFix,
+    /// The sight ray runs through the killough blockmap path traverse
+    /// (`P_SightPathTraverse`, prboom-era `p_sight.c:257-373`) instead of
+    /// the vanilla BSP walk (`P_CrossBSPNode`). Boom 2.02 itself still
+    /// walks the BSP, but the matured oracle (and the reference demo
+    /// recordings) run the path traverse at every complevel, so the
+    /// algorithm is demo-visible; vanilla keeps the BSP walk.
+    BoomPrBoomSight,
     /// Tier-keyed (dsda `comp_floors` fix level 7: byte-INDEPENDENT --
     /// both references agree the clamp is on for the whole Boom tier,
     /// annex §3.2). Moving floors clamp against the sector's ceiling and
@@ -368,4 +384,8 @@ pub const ALL: &[Feature] =
         Feature::MbfDehCodepointers,
         Feature::BoomTranslucency,
         Feature::BoomNonSolidMoverPassThrough,
+        // The 11-07 campaign rows: the soul-bounce placement and the
+        // reentrant prboom sight (Boom-family tiers).
+        Feature::BoomSoulFix,
+        Feature::BoomPrBoomSight,
     ];
