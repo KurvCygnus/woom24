@@ -197,7 +197,28 @@ pub unsafe extern "C" fn action_vile_chase(actor: *mut mobj_t)
                     // expression reduces to `info->flags` below the MBF
                     // tier (MF_FRIEND is never set there) -- exactly the
                     // vanilla write this site carried before F2-M4-T4.
-                    (*corpsehit).flags = ((*info).flags & !MF_FRIEND) | ((*actor).flags & MF_FRIEND);
+                    {
+    // ! The copy rides the mbf_friends() tier gate: below the MBF tier
+    // ! dsda's FRIEND (bit 34 of its 64-bit word) is never set and the
+    // ! transfer is a no-op -- but our i32 FRIEND aliases MF_TRANSLUCENT
+    // ! (bit 30), so a raw copy would visibly reroute that bit (it is
+    // ! hashed) for any WAD with a translucent source. At the Mbf+ tiers
+    // ! bit 30 IS the friend bit and this is the reference's verbatim copy.
+    if crate::doom::compat::queries::mbf_friends()
+    {
+        (*corpsehit).flags = ((*info).flags & !MF_FRIEND) | ((*actor).flags & MF_FRIEND);
+    }
+    else
+    {
+        // ! Below the MBF tier the transfer term vanishes entirely (dsda's
+        // ! FRIEND is bit 34 of its 64-bit word, set by no doom row), so the
+        // ! reference still REPLACES the corpse's death-time flags with its
+        // ! info row -- and our i32 FRIEND aliases MF_TRANSLUCENT (bit 30),
+        // ! so the raw masked form would also strip/retransfer that bit.
+        // ! The exact below-Mbf value is therefore the plain info row.
+        (*corpsehit).flags = (*info).flags;
+    }
+}
                     (*corpsehit).health = (*info).spawnhealth;
                     (*corpsehit).target = core::ptr::null_mut::<mobj_t>();
                     // killough 9/9/98 - 8/29/98 (mbf p_enemy.c:1633-1640):

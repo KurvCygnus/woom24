@@ -1017,7 +1017,7 @@ mod tests
             // One blockmap cell listing both lines; the leading 0 is
             // read at Vanilla and skipped at Boom (irrelevant here, the
             // sweep runs at either).
-            let lump: [i16; 4] = [0, 0, 1, -1];
+            let lump: [std::os::raw::c_int; 4] = [0, 0, 1, -1];
 
             let lines_before = std::ptr::addr_of!(lines).read();
             let bm_before = std::ptr::addr_of!(crate::doom::p_setup::blockmap).read();
@@ -1032,9 +1032,9 @@ mod tests
 
             lines = lds.as_mut_ptr();
             numlines = 2;
-            let bm: [i16; 1] = [0];
-            crate::doom::p_setup::blockmap = bm.as_ptr() as *mut i16;
-            crate::doom::p_setup::blockmaplump = lump.as_ptr() as *mut i16;
+            let bm: [std::os::raw::c_int; 1] = [0];
+            crate::doom::p_setup::blockmap = bm.as_ptr() as *mut std::os::raw::c_int;
+            crate::doom::p_setup::blockmaplump = lump.as_ptr() as *mut std::os::raw::c_int;
             crate::doom::p_setup::bmapwidth = 1;
             crate::doom::p_setup::bmapheight = 1;
             bmaporgx = -128 * FRACUNIT;
@@ -1145,8 +1145,8 @@ mod tests
             ld.backsector = ptr::null_mut();
             let mut lds = [ld];
 
-            let lump: [i16; 3] = [0, 0, -1];
-            let bm: [i16; 1] = [0];
+            let lump: [std::os::raw::c_int; 3] = [0, 0, -1];
+            let bm: [std::os::raw::c_int; 1] = [0];
 
             // -- the player thing straddling the boundary, on the floor --
             let mut ss: subsector_t = std::mem::zeroed();
@@ -1173,8 +1173,8 @@ mod tests
 
             lines = lds.as_mut_ptr();
             numlines = 1;
-            crate::doom::p_setup::blockmap = bm.as_ptr() as *mut i16;
-            crate::doom::p_setup::blockmaplump = lump.as_ptr() as *mut i16;
+            crate::doom::p_setup::blockmap = bm.as_ptr() as *mut std::os::raw::c_int;
+            crate::doom::p_setup::blockmaplump = lump.as_ptr() as *mut std::os::raw::c_int;
             crate::doom::p_setup::bmapwidth = 1;
             crate::doom::p_setup::bmapheight = 1;
             bmaporgx = -128 * FRACUNIT;

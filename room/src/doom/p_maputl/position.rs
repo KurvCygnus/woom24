@@ -107,23 +107,6 @@ pub extern "C" fn P_SetThingPosition(thing: *mut mobj_t)
 {
     unsafe
     {
-        {
-            let probe = &mut *thing;
-            if probe.type_ == 77
-                && probe.x == 106478208
-                && probe.y == -510084480
-                && crate::doom::d_loop::gametic >= 750
-                && crate::doom::d_loop::gametic <= 810
-            {
-                eprintln!(
-                    "ITEMPOS g={} z={} floorz={} from_floorz={}",
-                    crate::doom::d_loop::gametic,
-                    probe.z,
-                    probe.floorz,
-                    probe.floorz
-                );
-            }
-        }
         let thing = &mut *thing;
         let ss = crate::doom::r_main::R_PointInSubsector(thing.x, thing.y) as *mut subsector_t;
         thing.subsector = ss as *mut c_void;

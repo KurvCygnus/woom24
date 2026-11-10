@@ -6,7 +6,7 @@
 
 #![allow(non_upper_case_globals, non_snake_case, non_camel_case_types)]
 
-use std::ffi::{c_int, c_short, c_void};
+use std::ffi::{c_int, c_void};
 use std::ptr;
 
 use crate::doom::c_ffi::{line_t, node_t, sector_t, seg_t, side_t, subsector_t, vertex_t};
@@ -94,18 +94,24 @@ pub static mut bmapwidth: c_int = 0;
 /// C linkage: referenced by `p_map.c` and `p_maputl.c` for collision queries.
 #[no_mangle]
 pub static mut bmapheight: c_int = 0;
-/// Pointer into `blockmaplump` offset by 4 shorts (past the header).
+/// Pointer into `blockmaplump` offset by 4 ints (past the header).
 /// Each entry is an offset from `blockmaplump` to the list of linedefs in that
-/// cell, terminated by -1.
+/// cell, terminated by -1. The lump is killough's 3/1/98 int expansion
+/// (`boom p_setup.c:3004-3012`): every offset except the -1 terminator is
+/// zero-extended, so the full unsigned 16-bit offset range addresses the
+/// lump -- the vanilla signed-short read is subsumed for every lump whose
+/// offsets it could address.
 /// C linkage: referenced by `p_maputl.c`.
 #[no_mangle]
-pub static mut blockmap: *mut c_short = ptr::null_mut();
-/// Base pointer to the raw blockmap lump data (including the 4-short header).
+pub static mut blockmap: *mut c_int = ptr::null_mut();
+/// Base pointer to the expanded blockmap lump (including the 4-int header).
 /// Header layout: `[orgx, orgy, width, height]` in map units (not fixed-point
-/// before shifting). Allocated from zone memory at `PU_LEVEL`.
+/// before shifting). Allocated from zone memory at `PU_LEVEL`; on lumps of
+/// `count < 8` or `count >= 0x10000` it is rebuilt by `P_CreateBlockMap`
+/// (`boom p_setup.c:2643`) instead of expanded.
 /// C linkage: referenced by `p_maputl.c`.
 #[no_mangle]
-pub static mut blockmaplump: *mut c_short = ptr::null_mut();
+pub static mut blockmaplump: *mut c_int = ptr::null_mut();
 /// X origin of the blockmap in fixed-point (16.16) map coordinates.
 /// Subtract from a thing's x to get the blockmap column.
 /// C linkage: referenced by `p_maputl.c`.
@@ -184,13 +190,17 @@ mod tests
     use std::ffi::c_int;
     use std::sync::Mutex;
 
-    static LOCK: Mutex<()> = Mutex::new(());
+    //* See the note on the zero-pin test: the mutator tests hold
+    //* ENGINE_STATICS_TEST_LOCK while mutating these statics, so this
+    //* suite's guards must take the SAME lock to stay serialized.
+    use crate::doom::violations::ENGINE_STATICS_TEST_LOCK as LOCK;
+
 
     /// The deathmatch start capacity matches the C `MAX_DEATHMATCH_STARTS`.
     #[test]
     fn max_deathmatch_starts_is_10()
     {
-        let _g = LOCK.lock().unwrap();
+        let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
         assert_eq!(MAX_DEATHMATCH_STARTS, 10);
     }
 
@@ -198,7 +208,7 @@ mod tests
     #[test]
     fn setup_globals_default_zero()
     {
-        let _g = LOCK.lock().unwrap();
+        let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
         unsafe
         {
             assert_eq!(numvertexes, 0);

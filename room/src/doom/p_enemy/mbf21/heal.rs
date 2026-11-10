@@ -222,7 +222,28 @@ unsafe fn heal_corpse(actor: *mut mobj_t, radius: c_int, healstate: c_int, heals
                     // killough 7/18/98 (mbf p_enemy.c:1627-1628): the
                     // raised corpse's flags come from its info, with
                     // the friendliness transferred from the healer.
-                    (*corpsehit).flags = ((*info).flags & !MF_FRIEND) | ((*actor).flags & MF_FRIEND);
+                    {
+    // ! The copy rides the mbf_friends() tier gate: below the MBF tier
+    // ! dsda's FRIEND (bit 34 of its 64-bit word) is never set and the
+    // ! transfer is a no-op -- but our i32 FRIEND aliases MF_TRANSLUCENT
+    // ! (bit 30), so a raw copy would visibly reroute that bit (it is
+    // ! hashed) for any WAD with a translucent source. At the Mbf+ tiers
+    // ! bit 30 IS the friend bit and this is the reference's verbatim copy.
+    if crate::doom::compat::queries::mbf_friends()
+    {
+        (*corpsehit).flags = ((*info).flags & !MF_FRIEND) | ((*actor).flags & MF_FRIEND);
+    }
+    else
+    {
+        // ! Below the MBF tier the transfer term vanishes entirely (dsda's
+        // ! FRIEND is bit 34 of its 64-bit word, set by no doom row), so the
+        // ! reference still REPLACES the corpse's death-time flags with its
+        // ! info row -- and our i32 FRIEND aliases MF_TRANSLUCENT (bit 30),
+        // ! so the raw masked form would also strip/retransfer that bit.
+        // ! The exact below-Mbf value is therefore the plain info row.
+        (*corpsehit).flags = (*info).flags;
+    }
+}
                     (*corpsehit).health = (*info).spawnhealth;
                     (*corpsehit).target = std::ptr::null_mut();
 

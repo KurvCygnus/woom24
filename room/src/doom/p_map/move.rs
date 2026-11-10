@@ -155,10 +155,14 @@ pub unsafe extern "C" fn teleport_move(
     tmx = x;
     tmy = y;
 
-    tmbbox[BBox::TOP] = y + (*tmthing).radius;
-    tmbbox[BBox::BOTTOM] = y - (*tmthing).radius;
-    tmbbox[BBox::RIGHT] = x + (*tmthing).radius;
-    tmbbox[BBox::LEFT] = x - (*tmthing).radius;
+    // ! The bbox adds wrap like the reference's gcc build (extreme
+    // ! coordinates overflow at i32 and the walk continues; WAD-driven
+    // ! input must not panic). Both P_CheckPosition and P_TryMove share
+    // ! this shape.
+    tmbbox[BBox::TOP] = y.wrapping_add((*tmthing).radius);
+    tmbbox[BBox::BOTTOM] = y.wrapping_sub((*tmthing).radius);
+    tmbbox[BBox::RIGHT] = x.wrapping_add((*tmthing).radius);
+    tmbbox[BBox::LEFT] = x.wrapping_sub((*tmthing).radius);
 
     let newsubsec = R_PointInSubsector(x, y) as *mut subsector_t;
     ceilingline = ptr::null_mut();
@@ -308,7 +312,15 @@ pub unsafe extern "C" fn pit_check_line(ld: *mut line_t) -> c_uint
         // T4-machinery row the T5 report ledgered): below the Mbf tier
         // MF_FRIEND is never set (only the Mbf friend spawn paths set
         // it), so the conjunction reduces to the vanilla `!player` --
-        // provably byte-identical there; the goldens pin it.
+        // the goldens pin it. The friend read goes through
+        // `compat::queries::is_friend`: dsda's 64-bit `flags` holds
+        // MF_FRIEND at bit 34 and MF_TRANSLUCENT at bit 30, while this
+        // port's i32 layout (mbf p_mobj.h:203) aliases the two -- an
+        // exploded plasma ball (flags 0x40000010: NOBLOCKMAP +
+        // TRANSLUCENT, the missile bit cleared by P_ExplodeMissile)
+        // must still read as non-friendly here, or it passes
+        // ML_BLOCKMONSTERS lines the reference blocks
+        // (luall-1917 tic 28946).
         //
         //* mbf21 ML_BLOCKLANDMONSTERS (F3-C C3-T6; dsda `p_map.c:628-635`):
         //* the 0x1000 flag joins the monster-blocker disjunction for
@@ -319,7 +331,7 @@ pub unsafe extern "C" fn pit_check_line(ld: *mut line_t) -> c_uint
         //* `ML_BLOCKFLOATERS` zdoom disjunct sits outside the compatible
         //* flag mask and has no port -- see the query doc).
         if (*tmthing).player.is_null()
-            && (*tmthing).flags & crate::doom::info::MF_FRIEND == 0
+            && !crate::doom::compat::queries::is_friend((*tmthing).flags)
             && ((ld.flags as c_int) & (LinedefFlag::BLOCKMONSTERS as c_int) != 0
                 || (crate::doom::compat::queries::mbf21_line_flags()
                     && (ld.flags as c_int) & (LinedefFlag::BLOCKLANDMONSTERS as c_int) != 0
@@ -619,10 +631,14 @@ pub unsafe extern "C" fn check_position(thing: *mut mobj_t, x: fixed_t, y: fixed
     tmx = x;
     tmy = y;
 
-    tmbbox[BBox::TOP] = y + (*tmthing).radius;
-    tmbbox[BBox::BOTTOM] = y - (*tmthing).radius;
-    tmbbox[BBox::RIGHT] = x + (*tmthing).radius;
-    tmbbox[BBox::LEFT] = x - (*tmthing).radius;
+    // ! The bbox adds wrap like the reference's gcc build (extreme
+    // ! coordinates overflow at i32 and the walk continues; WAD-driven
+    // ! input must not panic). Both P_CheckPosition and P_TryMove share
+    // ! this shape.
+    tmbbox[BBox::TOP] = y.wrapping_add((*tmthing).radius);
+    tmbbox[BBox::BOTTOM] = y.wrapping_sub((*tmthing).radius);
+    tmbbox[BBox::RIGHT] = x.wrapping_add((*tmthing).radius);
+    tmbbox[BBox::LEFT] = x.wrapping_sub((*tmthing).radius);
 
     let newsubsec = R_PointInSubsector(x, y) as *mut subsector_t;
     // killough 8/1/98 (mbf p_map.c:645): the sticky-escape records
@@ -661,17 +677,21 @@ pub unsafe extern "C" fn check_position(thing: *mut mobj_t, x: fixed_t, y: fixed
 
     if tmflags & MF_NOCLIP != 0 { return 1; }
 
-    let xl = (tmbbox[BBox::LEFT] - bmaporgx - MAXRADIUS) >> MAPBLOCKSHIFT;
-    let xh = (tmbbox[BBox::RIGHT] - bmaporgx + MAXRADIUS) >> MAPBLOCKSHIFT;
-    let yl = (tmbbox[BBox::BOTTOM] - bmaporgy - MAXRADIUS) >> MAPBLOCKSHIFT;
-    let yh = (tmbbox[BBox::TOP] - bmaporgy + MAXRADIUS) >> MAPBLOCKSHIFT;
+    // ! The block-range arithmetic wraps like the reference's gcc build
+    // ! (the wrapped bbox from extreme coordinates flows in here; WAD
+    // ! input must not panic).
+    let xl = tmbbox[BBox::LEFT].wrapping_sub(bmaporgx).wrapping_sub(MAXRADIUS) >> MAPBLOCKSHIFT;
+    let xh = tmbbox[BBox::RIGHT].wrapping_sub(bmaporgx).wrapping_add(MAXRADIUS) >> MAPBLOCKSHIFT;
+    let yl = tmbbox[BBox::BOTTOM].wrapping_sub(bmaporgy).wrapping_sub(MAXRADIUS) >> MAPBLOCKSHIFT;
+    let yh = tmbbox[BBox::TOP].wrapping_sub(bmaporgy).wrapping_add(MAXRADIUS) >> MAPBLOCKSHIFT;
 
     for bx in xl..=xh { for by in yl..=yh { if P_BlockThingsIterator(bx, by, Some(pit_check_thing)) == 0 { return 0; } } }
 
-    let xl = (tmbbox[BBox::LEFT] - bmaporgx) >> MAPBLOCKSHIFT;
-    let xh = (tmbbox[BBox::RIGHT] - bmaporgx) >> MAPBLOCKSHIFT;
-    let yl = (tmbbox[BBox::BOTTOM] - bmaporgy) >> MAPBLOCKSHIFT;
-    let yh = (tmbbox[BBox::TOP] - bmaporgy) >> MAPBLOCKSHIFT;
+    // ! Same wrap posture as the things block range above.
+    let xl = tmbbox[BBox::LEFT].wrapping_sub(bmaporgx) >> MAPBLOCKSHIFT;
+    let xh = tmbbox[BBox::RIGHT].wrapping_sub(bmaporgx) >> MAPBLOCKSHIFT;
+    let yl = tmbbox[BBox::BOTTOM].wrapping_sub(bmaporgy) >> MAPBLOCKSHIFT;
+    let yh = tmbbox[BBox::TOP].wrapping_sub(bmaporgy) >> MAPBLOCKSHIFT;
 
     // mbf21 (developer_spec.md:623-625; dsda `p_map.c:1338-1343`, at the
     // same spot: after the lines block-range computation, immediately
@@ -755,25 +775,6 @@ pub(crate) unsafe fn try_move_dropoff(
     felldown = false;
     {
         let cp = check_position(thing, x, y);
-        if (*thing).type_ == 11
-            && crate::doom::d_loop::gametic == 2474
-            && (*thing).x == 124662792
-        {
-            let blockidx = if blockline.is_null()
-            {
-                -1
-            }
-            else
-            {
-                ((blockline as usize - crate::doom::p_setup::lines as usize)
-                    / std::mem::size_of::<crate::doom::c_ffi::line_t>()) as c_int
-            };
-            eprintln!(
-                "TRY g={} cp={} x={} y={} tx={} ty={} fz={} drop={} cz={} bl={}",
-                crate::doom::d_loop::gametic, cp, (*thing).x, (*thing).y, x, y,
-                tmfloorz, tmdropoffz, tmceilingz, blockidx
-            );
-        }
         if cp == 0 { return 0; }
     }
     if (*thing).flags & MF_NOCLIP == 0
@@ -1377,6 +1378,99 @@ mod tests
         }
     }
 
+    /// The bit-30 alias regression (luall-1917 tic 28946): an exploded
+    /// plasma ball carries `MF_NOBLOCKMAP | MF_TRANSLUCENT` (0x40000010)
+    /// after `P_ExplodeMissile` clears the missile bit, and this port's
+    /// i32 flag layout shares TRANSLUCENT's bit 30 with MF_FRIEND. The
+    /// monster-blocker gate must read tier-gated (`compat::queries::
+    /// is_friend`), or the exploded ball reads as a friend and sails
+    /// through `ML_BLOCKMONSTERS` lines the reference blocks -- the
+    /// reference's 64-bit flags keep FRIEND at bit 34 with TRANSLUCENT
+    /// at bit 30, so its gate answers "not a friend" for the same word.
+    /// Drives the same straddled ML_BLOCKMONSTERS fixture: the exploded
+    /// ball is blocked at every tier below Mbf (and the raw FRIEND bit
+    /// must NOT leak a pass at Boom either); at Mbf the bit is the real
+    /// friend bit (covered by the sibling test above).
+    #[test]
+    fn exploded_translucent_missile_blocked_by_blockmonsters()
+    {
+        let _g = ENGINE_STATICS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+
+        unsafe
+        {
+            // Same line shape as `mbf_friend_passes_blockmonsters_line`.
+            let mut v1: Box<vertex_t> = Box::new(std::mem::zeroed());
+            let mut v2: Box<vertex_t> = Box::new(std::mem::zeroed());
+            let mut front: Box<sector_t> = Box::new(std::mem::zeroed());
+            let mut back: Box<sector_t> = Box::new(std::mem::zeroed());
+            let mut line: Box<line_t> = Box::new(std::mem::zeroed());
+            v1.x = 0;
+            v1.y = -FRACUNIT;
+            v2.x = 0;
+            v2.y = FRACUNIT;
+            front.floorheight = 0;
+            front.ceilingheight = 256 * FRACUNIT;
+            back.floorheight = 0;
+            back.ceilingheight = 256 * FRACUNIT;
+            let ld = &mut *line;
+            ld.v1 = &mut *v1;
+            ld.v2 = &mut *v2;
+            ld.dx = 0;
+            ld.dy = 2 * FRACUNIT;
+            ld.flags = (LinedefFlag::TWOSIDED | LinedefFlag::BLOCKMONSTERS) as c_int as i16;
+            ld.sidenum = [0, 0];
+            ld.bbox = [
+                FRACUNIT,   // TOP
+                -FRACUNIT,  // BOTTOM
+                0,          // LEFT
+                0,          // RIGHT
+            ];
+            ld.frontsector = &mut *front as *mut sector_t as *mut _;
+            ld.backsector = &mut *back as *mut sector_t as *mut _;
+
+            let mut mo: Box<mobj_t> = Box::new(std::mem::zeroed());
+            mo.x = 0;
+            mo.y = 0;
+            mo.radius = 16 * FRACUNIT;
+
+            const EXPLODED_PLASMA: c_int =
+                crate::doom::info::MF_NOBLOCKMAP | crate::doom::compat::translucency::MF_TRANSLUCENT;
+
+            let mut drive = |flags: c_int| -> c_int
+            {
+                mo.flags = flags;
+                tmthing = &mut *mo;
+                tmx = 0;
+                tmy = 0;
+                tmbbox[BBox::TOP] = FRACUNIT;
+                tmbbox[BBox::BOTTOM] = -FRACUNIT;
+                tmbbox[BBox::LEFT] = -FRACUNIT;
+                tmbbox[BBox::RIGHT] = FRACUNIT;
+                pit_check_line(ld as *mut line_t) as c_int
+            };
+
+            set_live_complevel(Complevel::Vanilla);
+            clear_boom_demo_state();
+            assert_eq!(drive(EXPLODED_PLASMA), 0, "vanilla blocks the exploded ball");
+
+            set_live_complevel(Complevel::Boom);
+            latch_boom_demo_state(false, Default::default());
+            assert_eq!(drive(EXPLODED_PLASMA), 0, "boom blocks the exploded ball");
+            assert_eq!(
+                drive(crate::doom::info::MF_FRIEND),
+                0,
+                "boom: the aliased bit must not leak a friend pass"
+            );
+
+            set_live_complevel(Complevel::Mbf);
+            latch_mbf_demo_state(MbfDemoState { knobs: MbfKnobs::default(), comp: [0u8; 32] });
+            assert_eq!(drive(EXPLODED_PLASMA), 1, "mbf: bit 30 is the real friend bit");
+
+            set_live_complevel(Complevel::Vanilla);
+            clear_boom_demo_state();
+        }
+    }
+
     /// The mbf21 linedef flags (F3-C C3-T6; dsda `p_map.c:607-635`):
     /// `ML_BLOCKPLAYERS` (0x2000) joins the ML_BLOCKING disjunction for
     /// player things and `ML_BLOCKLANDMONSTERS` (0x1000) joins the
@@ -1689,8 +1783,8 @@ mod tests
             // leading delimiter keeps both iterator flavors (the Mbf tier
             // skips it, vanilla reads it as linedef 0 and the validcount
             // dedupe collapses the double visit) on the same single visit.
-            let mut lump: [c_short; 3] = [0, 0, -1];
-            let mut offsets: [c_short; 1] = [0];
+            let mut lump: [c_int; 3] = [0, 0, -1];
+            let mut offsets: [c_int; 1] = [0];
 
             // Save/restore the engine statics the drive touches.
             let lines_before = std::ptr::addr_of!(lines).read();
@@ -1864,8 +1958,8 @@ mod tests
             // keeps the delimiter-skip arm (Boom/Mbf/Mbf21 advance one
             // entry before reading) on a terminator too -- vanilla reads
             // the first word, the higher tiers the second.
-            let mut lump: [c_short; 2] = [-1, -1];
-            let mut offsets: [c_short; 1] = [0];
+            let mut lump: [c_int; 2] = [-1, -1];
+            let mut offsets: [c_int; 1] = [0];
             let mut links: [*mut std::ffi::c_void; 1] = [std::ptr::null_mut()];
 
             // `numnodes == 0` degenerates R_PointInSubsector to
@@ -2014,8 +2108,8 @@ mod tests
             // One blockmap cell listing linedef 0: the leading delimiter
             // keeps both iterator flavors on the same single visit (the
             // falloff fixture's shape).
-            let mut lump: [c_short; 3] = [0, 0, -1];
-            let mut offsets: [c_short; 1] = [0];
+            let mut lump: [c_int; 3] = [0, 0, -1];
+            let mut offsets: [c_int; 1] = [0];
             let mut links: [*mut std::ffi::c_void; 1] = [std::ptr::null_mut()];
 
             let mut sec: Box<sector_t> = Box::new(std::mem::zeroed());
@@ -2461,8 +2555,8 @@ mod mbf21_t5_tests
 
             // One blockmap cell at (0, 0) listing linedef 0, plus the
             // 1-subsector world the success path's relink needs.
-            let mut lump: [c_short; 3] = [0, 0, -1];
-            let mut offsets: [c_short; 1] = [0];
+            let mut lump: [c_int; 3] = [0, 0, -1];
+            let mut offsets: [c_int; 1] = [0];
             let mut sector_box: Box<[sector_t; 1]> =
                 Box::new(std::mem::zeroed::<[sector_t; 1]>());
             let mut sub_box: Box<[subsector_t; 1]> =

@@ -37,8 +37,20 @@ use super::types::mobj_t;
 #[no_mangle]
 pub extern "C" fn P_CheckSight(t1: *mut mobj_t, t2: *mut mobj_t) -> c_int
 {
-    unsafe
+    unsafe { P_CheckSight_body(t1, t2) }
+}
+
+/// The tier-dispatched body (`path_sight` runs the killough blockmap
+/// traverse the oracle and the reference demo recordings use; vanilla
+/// replays the BSP walk below, linuxdoom-1.10 exact).
+unsafe fn P_CheckSight_body(t1: *mut mobj_t, t2: *mut mobj_t) -> c_int
+{
     {
+        if crate::doom::compat::queries::prboom_sight()
+        {
+            return super::prboom::check_sight_prboom(t1, t2);
+        }
+
         // Cast both pointers through *const u8 to sidestep the fact that
         // mobj_t (from p_telept) references a different sector_t type than
         // the one declared here. The runtime sector array uses c_ffi's
@@ -55,20 +67,10 @@ pub extern "C" fn P_CheckSight(t1: *mut mobj_t, t2: *mut mobj_t) -> c_int
         let pnum = s1 * numsectors + s2;
         let bytenum = pnum >> 3;
         let bitnum = 1 << (pnum & 7);
-        let probe = (*t1).mobjtype == 12
-            && (*t2).mobjtype == 0
-            && crate::doom::d_loop::gametic == 838;
 
         // Check in REJECT table.
         if *rejectmatrix.add(bytenum as usize) & bitnum != 0
         {
-            if probe
-            {
-                eprintln!(
-                    "SIGHT s1={} s2={} pnum={} reject=1",
-                    s1, s2, pnum
-                );
-            }
             sightcounts[0] += 1;
             return 0;
         }
@@ -88,13 +90,6 @@ pub extern "C" fn P_CheckSight(t1: *mut mobj_t, t2: *mut mobj_t) -> c_int
         strace.dy = (*t2).y - (*t1).y;
 
         let visible = P_CrossBSPNode(numnodes - 1);
-        if probe
-        {
-            eprintln!(
-                "SIGHT s1={} s2={} pnum={} reject=0 visible={}",
-                s1, s2, pnum, visible as c_int
-            );
-        }
         visible as c_int
     }
 }

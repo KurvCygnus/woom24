@@ -113,7 +113,11 @@ pub(super) fn is_noncommercial_thing(ty: i16) -> bool
 /// for BOTTOM/LEFT. Pure -- no state, no threading assumptions.
 pub(super) fn clamp_block(v: c_int, org: c_int, max: c_int) -> c_int
 {
-    let block = (v - org) >> MAPBLOCKSHIFT;
+    // ! WAD input reaches the subtraction at i32 extremes (Lunatic's
+    // ! extreme-coordinate maps): the reference's gcc build wraps the
+    // ! signed overflow and continues, so the wrap is explicit here --
+    // ! a debug panic would abort a load the oracle survives.
+    let block = v.wrapping_sub(org) >> MAPBLOCKSHIFT;
     if block >= max { max - 1 }
     else { block }
 }
@@ -135,7 +139,8 @@ pub(super) fn clamp_block(v: c_int, org: c_int, max: c_int) -> c_int
 /// threading assumptions.
 pub(super) fn clamp_block_low(v: c_int, org: c_int) -> c_int
 {
-    let block = (v - org) >> MAPBLOCKSHIFT;
+    // ! Same WAD-input wrap posture as [`clamp_block`].
+    let block = v.wrapping_sub(org) >> MAPBLOCKSHIFT;
     if block < 0 { 0 }
     else { block }
 }

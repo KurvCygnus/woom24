@@ -54,7 +54,11 @@ pub unsafe extern "C" fn action_skel_missile(actor: *mut mobj_t)
 
 /// Per-tic homing update for the Revenant's tracer missile.
 ///
-/// Only executes on tics where `gametic & 3 == 0` (every fourth tic). Each active tic:
+/// Only executes on tics where `(gametic - anchor) & 3 == 0` (every
+/// fourth tic), with the tier-anchored gate of
+/// `compat::queries::tracer_gate_anchor` -- raw `gametic` at Vanilla,
+/// `levelstarttic` at Boom, the session `basetic` at MBF and later.
+/// Each active tic:
 /// 1. Spawns a smoke puff at the current position and a `MT_SMOKE` particle behind it.
 /// 2. Steers the missile angle toward `tracer` by at most `TRACEANGLE` per tic, snapping
 ///    exactly when the correction would overshoot.
@@ -75,7 +79,10 @@ pub unsafe extern "C" fn action_tracer(actor: *mut mobj_t)
 
     let mut dist: fixed_t;
 
-    if gametic & 3 as c_int != 0 { return; }
+    if gametic.wrapping_sub(crate::doom::compat::queries::tracer_gate_anchor()) & 3 != 0
+    {
+        return;
+    }
     P_SpawnPuff((*actor).x, (*actor).y, (*actor).z);
     let th: *mut mobj_t = P_SpawnMobj(
         (*actor).x - (*actor).momx,

@@ -110,6 +110,13 @@ pub struct sector_t {
     pub linecount: c_int,
     /// Pointer to the array of linedef pointers bounding this sector.
     pub lines: *mut *mut line_s,
+    /// phares 3/14/98 (`BoomSectorCheck` window): the c_ffi runtime
+    /// image grew this msecnode tail, and the render-side mirror must
+    /// stay field-for-field identical with it -- render code takes
+    /// `*mut sector_t` pointers into the RUNTIME sector array, so a
+    /// size divergence here would re-base every field past the vanilla
+    /// prefix.
+    pub touching_thinglist: *mut c_void,
 }
 
 /// One side of a two-sided linedef, carrying texture and sector references.
@@ -355,7 +362,7 @@ mod layout_checks {
     // This module is intentionally private; it exists only for compile-time assertions.
     use super::*;
     const _: () = assert!(std::mem::size_of::<vertex_t>() == 8);
-    const _: () = assert!(std::mem::size_of::<sector_t>() == 128);
+    const _: () = assert!(std::mem::size_of::<sector_t>() == 136);
     const _: () = assert!(std::mem::offset_of!(sector_t, floorheight) == 0);
     const _: () = assert!(std::mem::offset_of!(sector_t, ceilingheight) == 4);
     const _: () = assert!(std::mem::offset_of!(sector_t, floorpic) == 8);

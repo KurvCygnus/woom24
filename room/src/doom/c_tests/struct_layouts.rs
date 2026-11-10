@@ -139,11 +139,13 @@ fn intercept_t_offsets() {
 // mobj_t
 // ---------------------------------------------------------------------------
 
-/// `mobj_t` is 232 bytes on LP64 (24-byte thinker_t prefix plus the body,
-/// plus the msecnode `touching_sectorlist` append).
+/// `mobj_t` is 240 bytes on LP64 (24-byte thinker_t prefix plus the body,
+/// plus the mbf21 `flags2` u64 append and the msecnode
+/// `touching_sectorlist` append -- dsda `p_mobj.h:394` carries the same
+/// two appends past the vanilla 224-byte word).
 #[test]
 fn mobj_t_size() {
-    assert_eq!(size_of::<mobj_t>(), 232);
+    assert_eq!(size_of::<mobj_t>(), 240);
 }
 
 /// `mobj_t` field offsets — `x`/`y`/`z` start at 24 (after the thinker prefix);
@@ -163,7 +165,8 @@ fn mobj_t_offsets() {
     assert_eq!(offset_of!(mobj_t, reactiontime), 184);
     assert_eq!(offset_of!(mobj_t, player), 192);
     assert_eq!(offset_of!(mobj_t, tracer), 216);
-    assert_eq!(offset_of!(mobj_t, touching_sectorlist), 224);
+    assert_eq!(offset_of!(mobj_t, flags2), 224);
+    assert_eq!(offset_of!(mobj_t, touching_sectorlist), 232);
 }
 
 // ---------------------------------------------------------------------------

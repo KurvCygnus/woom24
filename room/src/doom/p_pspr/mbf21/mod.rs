@@ -220,7 +220,7 @@ pub(crate) mod test_support
         _links_box: Box<[*mut c_void; 16]>,
         _nodes_box: Box<[cffi::node_t; 1]>,
         _segs_box: Box<[cffi::seg_t; 1]>,
-        _bmap_box: Box<[std::os::raw::c_short; 32]>,
+        _bmap_box: Box<[std::os::raw::c_int; 32]>,
         old: Snapshot
     }
 
@@ -240,8 +240,10 @@ pub(crate) mod test_support
         bmapwidth: c_int,
         bmapheight: c_int,
         blocklinks: *mut *mut c_void,
-        blockmap: *mut std::os::raw::c_short,
-        blockmaplump: *mut std::os::raw::c_short,
+        blockmap: *mut std::os::raw::c_int,
+        blockmaplump: *mut std::os::raw::c_int,
+        lines: *mut cffi::line_t,
+        numlines: c_int,
         state_ext: [StateMbf21; NUMSTATES],
         mobj_ext: [MobjMbf21; NUMMOBJTYPES],
         bulletslope: c_int,
@@ -281,6 +283,8 @@ pub(crate) mod test_support
                 blocklinks: unsafe { std::ptr::addr_of!(blocklinks).read() },
                 blockmap: unsafe { crate::doom::p_setup::blockmap },
                 blockmaplump: unsafe { crate::doom::p_setup::blockmaplump },
+                lines: unsafe { crate::doom::p_setup::lines },
+                numlines: unsafe { crate::doom::p_setup::numlines },
                 state_ext: unsafe { std::ptr::addr_of!(STATE_EXT).read() },
                 mobj_ext: unsafe { std::ptr::addr_of!(crate::doom::deh::mbf21::MOBJ_EXT).read() },
                 bulletslope: unsafe { bulletslope },
@@ -302,14 +306,14 @@ pub(crate) mod test_support
             // The blockmap lump: the 16 cells all point at offset 18,
             // where a run of -1 terminators sits. Every lines sweep in
             // the fabricated world then walks an empty line list.
-            let mut bmap_box: Box<[std::os::raw::c_short; 32]> =
-                unsafe { Box::new(std::mem::zeroed::<[std::os::raw::c_short; 32]>()) };
+            let mut bmap_box: Box<[std::os::raw::c_int; 32]> =
+                unsafe { Box::new(std::mem::zeroed::<[std::os::raw::c_int; 32]>()) };
 
             for slot in bmap_box[2..18].iter_mut() { *slot = 18; }
 
             for slot in bmap_box[18..].iter_mut() { *slot = -1; }
 
-            let bmap_base: *mut std::os::raw::c_short = bmap_box.as_mut_ptr();
+            let bmap_base: *mut std::os::raw::c_int = bmap_box.as_mut_ptr();
 
             let sector_ptr: *mut cffi::sector_t = sector_box.as_mut_ptr();
 
@@ -342,6 +346,17 @@ pub(crate) mod test_support
                 blocklinks = links_box.as_mut_ptr();
                 crate::doom::p_setup::blockmaplump = bmap_base;
                 crate::doom::p_setup::blockmap = bmap_base.add(2);
+
+                // The prboom sight dispatch (Boom-family tiers) reads the
+                // per-subsector sslines table on every P_CheckSight; the
+                // real flow builds it in P_SetupLevel. Zero the linedef
+                // globals (snapshotted above) so the table build sees a
+                // closed empty world regardless of ambient state -- an
+                // empty table leaves every sight ray visible, which is the
+                // fixture's contract -- then build over the zeroed counts.
+                crate::doom::p_setup::lines = std::ptr::null_mut();
+                crate::doom::p_setup::numlines = 0;
+                crate::doom::p_sight::prboom::init_subsectors_lines();
             }
 
             World
@@ -379,6 +394,16 @@ pub(crate) mod test_support
         {
             unsafe
             {
+                // The ssline table points into this fixture's seg/subsector
+                // boxes; drop it with the fixture so no later sight call
+                // walks dangling entries.
+                crate::doom::p_sight::prboom::clear_subsectors_lines();
+                // The parked secnode list belongs to this fixture's mobjs
+                // (it dies with them); a stale head would send the next
+                // P_CreateSecNodeList through freed memory.
+                crate::doom::p_map::secnodes::sector_list = std::ptr::null_mut();
+                crate::doom::p_setup::lines = self.old.lines;
+                crate::doom::p_setup::numlines = self.old.numlines;
                 sectors = self.old.sectors;
                 numsectors = self.old.numsectors;
                 subsectors = self.old.subsectors;

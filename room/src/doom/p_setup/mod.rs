@@ -139,6 +139,7 @@
 //!   `leveltime = 0` here is the Nightmare-gate reset the save/load path
 //!   round-trips through.
 
+pub mod create_blockmap;
 pub mod dtmc;
 pub mod globals;
 pub mod grouplines;

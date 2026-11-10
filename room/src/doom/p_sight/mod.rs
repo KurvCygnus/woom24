@@ -94,6 +94,7 @@ pub mod anchor;
 pub mod bsp;
 pub mod checks;
 pub mod dtmc;
+pub mod prboom;
 pub mod state;
 pub mod types;
 

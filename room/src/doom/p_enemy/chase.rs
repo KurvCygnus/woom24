@@ -22,7 +22,6 @@ use crate::doom::deh::mbf21::{
 };
 use crate::doom::d_items::table::WPF_FLEEMELEE;
 use crate::doom::d_items::weaponinfo;
-use crate::doom::d_loop::gametic;
 use crate::doom::d_main::fastparm;
 use crate::doom::d_player::{players, PlayerT};
 use crate::doom::g_game::playeringame;
@@ -206,12 +205,16 @@ pub unsafe extern "C" fn check_missile_range(actor: *mut mobj_t) -> Boolean
         // term is false below the MBF tier, so the expression is the
         // vanilla unconditional TRUE there.
         let keep_fighting =
-            if (*actor).flags & MF_FRIEND as c_int == 0
+            // The friend reads go through `compat::queries::is_friend`:
+            // the i32 flag layout aliases MF_FRIEND with MF_TRANSLUCENT
+            // (bit 30), and the raw read would route a WAD-translucent
+            // monster into the friend ladder at Boom (see the query doc).
+            if !crate::doom::compat::queries::is_friend((*actor).flags)
             {
                 true
             }
             else if (*(*actor).target).health <= 0 { false }
-            else if (*(*actor).target).flags & MF_FRIEND as c_int == 0 { true }
+            else if !crate::doom::compat::queries::is_friend((*(*actor).target).flags) { true }
             else if !(*(*actor).target).player.is_null()
             {
                 infighting_style() == InfightStyle::Vanilla
@@ -531,7 +534,8 @@ unsafe fn smart_move(actor: *mut mobj_t) -> Boolean
     if (*actor).mobjtype == MT_DOGS
         && !target.is_null()
         && dog_jumping()
-        && ((*target).flags ^ (*actor).flags) & MF_FRIEND as c_int == 0
+        && crate::doom::compat::queries::is_friend((*target).flags)
+            == crate::doom::compat::queries::is_friend((*actor).flags)
         && P_AproxDistance((*actor).x - (*target).x, (*actor).y - (*target).y)
             < FRACUNIT * 144
         && P_Random_class(PrClass::Dropoff) < 235 as c_int
@@ -724,7 +728,8 @@ pub unsafe extern "C" fn new_chase_dir(actor: *mut mobj_t)
 
         // Move away from friends when too close, except in certain
         // situations (e.g. a crowded lift) (mbf p_enemy.c:671-674).
-        if (*actor).flags & (*target).flags & MF_FRIEND as c_int != 0
+        if crate::doom::compat::queries::is_friend((*actor).flags)
+            && crate::doom::compat::queries::is_friend((*target).flags)
             && (friend_distance() as c_int).wrapping_shl(FRACBITS) > dist
             && !mbf::is_on_lift(target)
             && mbf::is_under_damage(actor) == 0
@@ -733,7 +738,8 @@ pub unsafe extern "C" fn new_chase_dir(actor: *mut mobj_t)
             deltay = -deltay;
         }
         else if (*target).health > 0
-            && ((*actor).flags ^ (*target).flags) & MF_FRIEND as c_int != 0
+            && crate::doom::compat::queries::is_friend((*actor).flags)
+                != crate::doom::compat::queries::is_friend((*target).flags)
         {
             // Live enemy target (mbf p_enemy.c:676-688): back away from
             // a melee-capable pursuer when `monster_backing` is set --
@@ -1116,20 +1122,6 @@ pub unsafe extern "C" fn action_look(actor: *mut mobj_t)
 #[export_name = "A_Chase"]
 pub unsafe extern "C" fn action_chase(actor: *mut mobj_t)
 {
-    if (*actor).mobjtype == 12 && gametic >= 830 && gametic <= 845
-    {
-        let base = std::ptr::addr_of!(crate::doom::info::states) as usize;
-        let st = ((*actor).state as usize - base) / std::mem::size_of::<crate::doom::info::State>();
-        let target = (*actor).target as *mut mobj_t;
-        eprintln!(
-            "AC g={} st={} ti={} x={} y={} a={} mc={} tg={} tt={} th={} tfl={}",
-            gametic, st, (*actor).tics, (*actor).x, (*actor).y, (*actor).angle,
-            (*actor).movecount, !target.is_null() as c_int,
-            if target.is_null() { -1 } else { (*target).mobjtype as c_int },
-            if target.is_null() { -1 } else { (*target).health },
-            if target.is_null() { 0 } else { (*target).flags & crate::doom::info::MF_SHOOTABLE as c_int }
-        );
-    }
     let delta: c_int;
 
     if(*actor).reactiontime != 0 { (*actor).reactiontime -= 1; }
@@ -1158,18 +1150,6 @@ pub unsafe extern "C" fn action_chase(actor: *mut mobj_t)
         // through `P_LookForTargets` (the friend/enemy dispatch); below
         // the MBF tier that is exactly `P_LookForPlayers`.
         let found = look_for_targets(actor, Boolean::TRUE).is_truthy();
-        if (*actor).mobjtype == 12 && gametic >= 830 && gametic <= 845
-        {
-            let target = (*actor).target as *mut mobj_t;
-            eprintln!(
-                "ACLOOK g={} found={} tg={} tt={} th={}",
-                gametic,
-                found as c_int,
-                !target.is_null() as c_int,
-                if target.is_null() { -1 } else { (*target).mobjtype as c_int },
-                if target.is_null() { -1 } else { (*target).health }
-            );
-        }
         if found { return; }
         P_SetMobjState(
             actor,
@@ -1257,8 +1237,9 @@ pub unsafe extern "C" fn action_chase(actor: *mut mobj_t)
                 let target_good = !target.is_null()
                     && (*target).health > 0
                     && ((!monster_pursuit() && netgame == 0)
-                        || ((((*target).flags ^ (*actor).flags) & MF_FRIEND as c_int != 0
-                            || ((*actor).flags & MF_FRIEND as c_int == 0
+                        || ((crate::doom::compat::queries::is_friend((*target).flags)
+                                != crate::doom::compat::queries::is_friend((*actor).flags)
+                            || (!crate::doom::compat::queries::is_friend((*actor).flags)
                                 && infighting_style() == InfightStyle::Vanilla))
                             && P_CheckSight(actor, target) != 0));
                 if !target_good && look_for_targets(actor, Boolean::TRUE).is_truthy()

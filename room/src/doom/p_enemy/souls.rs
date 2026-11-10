@@ -124,7 +124,18 @@ pub unsafe extern "C" fn action_pain_shoot_skull(actor: *mut mobj_t, angle: angl
     // lost souls with the same friendliness -- flag transfer, then the
     // `P_UpdateThinker` re-thread. The expression reduces to `flags`
     // below the MBF tier; the re-thread call is the MBF arm.
-    (*newmobj).flags = ((*newmobj).flags & !MF_FRIEND) | ((*actor).flags & MF_FRIEND);
+{
+    // ! The copy rides the mbf_friends() tier gate: below the MBF tier
+    // ! dsda's FRIEND (bit 34 of its 64-bit word) is never set and the
+    // ! transfer is a no-op -- but our i32 FRIEND aliases MF_TRANSLUCENT
+    // ! (bit 30), so a raw copy would visibly reroute that bit (it is
+    // ! hashed) for any WAD with a translucent source. At the Mbf+ tiers
+    // ! bit 30 IS the friend bit and this is the reference's verbatim copy.
+    if crate::doom::compat::queries::mbf_friends()
+    {
+        (*newmobj).flags = ((*newmobj).flags & !MF_FRIEND) | ((*actor).flags & MF_FRIEND);
+    }
+}
     crate::doom::p_enemy::friends::mbf_rethread(newmobj);
 
     // Check for movements (the SHARED tail, mbf p_enemy.c:1962-1967 /

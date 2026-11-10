@@ -131,7 +131,7 @@
 //! | `A_CyberAttack` | `attacks::action_cyber_attack` | dtmc (whole-body) | face then rocket spawn; pin LOAD-BEARING; upstream `p_enemy.c:954` |
 //! | `A_BruisAttack` | `attacks::action_bruis_attack` | dtmc (whole-body) | melee `(rnd%8+1)*10` else baron shot; pin LOAD-BEARING; upstream `p_enemy.c:964` |
 //! | `A_SkelMissile` | `revenant::action_skel_missile` | dtmc (whole-body) | z raise/spawn/lower order + tracer link; pin LOAD-BEARING; upstream `p_enemy.c:987` |
-//! | `A_Tracer` | `revenant::action_tracer` | dtmc (whole-body) | `gametic & 3` gate, smoke spawn + tic jitter draw, angle-step pins, `momz` converge; pin LOAD-BEARING; upstream `p_enemy.c:1006` |
+//! | `A_Tracer` | `revenant::action_tracer` | dtmc (whole-body) | tier-anchored `(gametic - anchor) & 3` gate (`compat::queries::tracer_gate_anchor`), smoke spawn + tic jitter draw, angle-step pins, `momz` converge; pin LOAD-BEARING; upstream `p_enemy.c:1006` |
 //! | `A_SkelWhoosh` | `revenant::action_skel_whoosh` | dtmc (whole-body) | face + whoosh order; pin LOAD-BEARING; upstream `p_enemy.c:1078` |
 //! | `A_SkelFist` | `revenant::action_skel_fist` | dtmc (whole-body) | melee `(rnd%10+1)*6` with sound-before-damage order; pin LOAD-BEARING; upstream `p_enemy.c:1086` |
 //! | `PIT_VileCheck` | `vile::pit_vile_check` | dtmc (whole-body) | corpse probe + `height <<= 2` probe order; blockmap-iterator role keeps the PIT_ prefix in the pin; shim + pin; upstream `p_enemy.c:1114` |

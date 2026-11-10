@@ -451,7 +451,14 @@ pub unsafe extern "C" fn A_BFGSpray(mo: *mut mobj_t)
 {
     for i in 0..40
     {
-        let an = (*mo).angle - ANG90 / 2 + (ANG90 / 40) * i as u32;
+        // ! The cone starts ANG90/2 below the ball's angle: angles below
+        // ! that underflow the u32 and the reference's gcc build wraps
+        // ! silently (angle_t arithmetic mod 2^32 is the cone's actual
+        // ! geometry). Debug builds must not panic on it.
+        let an = (*mo)
+            .angle
+            .wrapping_sub(ANG90 / 2)
+            .wrapping_add((ANG90 / 40).wrapping_mul(i as u32));
 
         P_AimLineAttack(
             (*mo).target as *mut _ as *mut CffiMobj,

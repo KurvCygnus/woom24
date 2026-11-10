@@ -477,6 +477,7 @@ mod tests
 {
     use super::*;
     use crate::doom::info::{MF_NOCLIP, MF_NOGRAVITY};
+    use crate::doom::p_tick::thinkercap;
 
     #[test]
     fn plan_decodes_the_boom_specials()

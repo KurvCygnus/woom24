@@ -15,8 +15,11 @@ use std::ffi::{c_int, c_uint, c_void};
 use std::ptr;
 
 use crate::doom::c_ffi::{line_t, mobj_t, sector_t, MAPBLOCKSHIFT};
+use crate::doom::compat::complevel::{live_complevel, Complevel};
 use crate::doom::m_bbox::BBox;
 use crate::doom::p_maputl::{P_BlockLinesIterator2, P_BoxOnLineSide};
+
+use super::state::{tmbbox, tmthing, tmx, tmy};
 
 /// One entry of a thing's touching-sector list (`msecnode_t` in
 /// `r_defs.h`). Doubly threaded: `m_tprev/m_tnext` walk the thing's list
@@ -151,47 +154,29 @@ pub unsafe extern "C" fn P_DelSeclist(mut node: *mut msecnode_t)
     }
 }
 
-/// Scratchpad for the membership scan (the reference uses the shared
-/// `tmthing`/`tmbbox` globals).
-static mut SECNODE_THING: *mut mobj_t = ptr::null_mut();
-static mut SECNODE_BBOX: [c_int; 4] = [0; 4];
-
 /// `PIT_GetSectors` (`p_map.c`): every line whose bbox the probe bbox
 /// overlaps and that it actually crosses contributes its front sector (and
-/// its back sector when it differs). No blocking/impassable checks.
+/// its back sector when it differs). No blocking/impassable checks. The
+/// probe reads the SHARED `tmthing`/`tmbbox` collision scratchpad, exactly
+/// like the reference -- see the save/leak note on [`P_CreateSecNodeList`].
 unsafe extern "C" fn PIT_GetSectors(ld: *mut line_t) -> c_uint
 {
     let line = &*ld;
-    let bbox = SECNODE_BBOX;
-    // ! TEMP probe: scan activity for the PLAYER thing at g21..23
-    if crate::doom::d_loop::gametic >= 21
-        && crate::doom::d_loop::gametic <= 23
-        && !SECNODE_THING.is_null()
-        && (*SECNODE_THING).type_ == 0
-        && (*SECNODE_THING).x > 0
-    {
-        eprintln!(
-            "PITS g={} line_bbox=({},{},{},{}) probe_bbox=({},{},{},{})",
-            crate::doom::d_loop::gametic,
-            line.bbox[0], line.bbox[1], line.bbox[2], line.bbox[3],
-            bbox[0], bbox[1], bbox[2], bbox[3],
-        );
-    }
-    if bbox[BBox::RIGHT] <= line.bbox[BBox::LEFT]
-        || bbox[BBox::LEFT] >= line.bbox[BBox::RIGHT]
-        || bbox[BBox::TOP] <= line.bbox[BBox::BOTTOM]
-        || bbox[BBox::BOTTOM] >= line.bbox[BBox::TOP]
+    if tmbbox[BBox::RIGHT] <= line.bbox[BBox::LEFT]
+        || tmbbox[BBox::LEFT] >= line.bbox[BBox::RIGHT]
+        || tmbbox[BBox::TOP] <= line.bbox[BBox::BOTTOM]
+        || tmbbox[BBox::BOTTOM] >= line.bbox[BBox::TOP]
     {
         return 1;
     }
-    if P_BoxOnLineSide(SECNODE_BBOX.as_mut_ptr(), ld) != -1
+    if P_BoxOnLineSide(std::ptr::addr_of_mut!(tmbbox[0]), ld) != -1
     {
         return 1;
     }
-    sector_list = P_AddSecnode(line.frontsector as *mut sector_t, SECNODE_THING, sector_list);
+    sector_list = P_AddSecnode(line.frontsector as *mut sector_t, tmthing, sector_list);
     if !line.backsector.is_null() && line.backsector != line.frontsector
     {
-        sector_list = P_AddSecnode(line.backsector as *mut sector_t, SECNODE_THING, sector_list);
+        sector_list = P_AddSecnode(line.backsector as *mut sector_t, tmthing, sector_list);
     }
     1
 }
@@ -210,45 +195,42 @@ pub unsafe extern "C" fn P_CreateSecNodeList(thing: *mut mobj_t, x: c_int, y: c_
         node = (*node).m_tnext;
     }
 
-    SECNODE_THING = thing;
+    // The membership scan reads the SHARED `tmthing`/`tmbbox` collision
+    // scratchpad (the reference's PIT_GetSectors has no parameters of its
+    // own). cph 2002: this scan is called *from* collision callbacks
+    // (P_SetThingPosition mid-move; the death->spawn chains reachable
+    // from PIT_CheckThing's slam/damage arms), so the save/restore is a
+    // DEMO-VISIBLE surface: at Boom/MBF complevels the reference
+    // DELIBERATELY leaks the assignment -- "for Boom/MBF demos we have
+    // to preserve the buggy behavior" (dsda `p_map.c:3553-3561`: the
+    // restore runs only at `compatibility_level <
+    // boom_compatibility_compatibility || >= prboom_3` -- Vanilla only
+    // on this tree's tier set). An exploded skull's slam tail then lands
+    // on whatever the nested link re-pointed `tmthing` to (e.g. a
+    // freshly spawned MF_DROPPED clip), leaving the skull itself
+    // untouched -- luall-1917 tic 35054 hinges on exactly that. The
+    // `tmx`/`tmy`/`tmbbox` restore carries the same Vanilla-only gate.
+    let saved_tmthing = tmthing;
+    let saved_tmx = tmx;
+    let saved_tmy = tmy;
+    tmthing = thing;
+    tmx = x;
+    tmy = y;
     let radius = (*thing).radius;
-    SECNODE_BBOX = [y + radius, y - radius, x - radius, x + radius];
+    tmbbox[BBox::TOP] = y + radius;
+    tmbbox[BBox::BOTTOM] = y - radius;
+    tmbbox[BBox::RIGHT] = x + radius;
+    tmbbox[BBox::LEFT] = x - radius;
 
     validcount2 += 1;
 
     // `P_GetSafeBlockX/Y` do NOT clamp (dsda `p_maputl.c`): the raw shift,
     // and the iterator's own bounds check skips out-of-map cells.
     let raw_block = |v: c_int, org: c_int| -> c_int { (v - org) >> MAPBLOCKSHIFT };
-    // ! TEMP probe: raw cell math for the player at g21..23
-    if crate::doom::d_loop::gametic >= 21 && crate::doom::d_loop::gametic <= 23 && (*thing).type_ == 0 && x > 0
-    {
-        eprintln!(
-            "RAW g={} left-org={} right-org={} shift={}",
-            crate::doom::d_loop::gametic,
-            SECNODE_BBOX[BBox::LEFT].wrapping_sub(crate::doom::p_setup::bmaporgx),
-            SECNODE_BBOX[BBox::RIGHT].wrapping_sub(crate::doom::p_setup::bmaporgx),
-            MAPBLOCKSHIFT,
-        );
-    }
-    let xl = raw_block(SECNODE_BBOX[BBox::LEFT], crate::doom::p_setup::bmaporgx);
-    let xh = raw_block(SECNODE_BBOX[BBox::RIGHT], crate::doom::p_setup::bmaporgx);
-    let yl = raw_block(SECNODE_BBOX[BBox::BOTTOM], crate::doom::p_setup::bmaporgy);
-    let yh = raw_block(SECNODE_BBOX[BBox::TOP], crate::doom::p_setup::bmaporgy);
-    // ! TEMP probe: player scan window at g21..23
-    if crate::doom::d_loop::gametic >= 21
-        && crate::doom::d_loop::gametic <= 23
-        && (*thing).type_ == 0
-        && x > 0
-    {
-        eprintln!(
-            "CSNWIN g={} x={} y={} bbox=({},{},{},{}) cells=({},{})..({},{}) org=({},{}) dim=({},{})",
-            crate::doom::d_loop::gametic, x, y,
-            SECNODE_BBOX[0], SECNODE_BBOX[1], SECNODE_BBOX[2], SECNODE_BBOX[3],
-            xl, yl, xh, yh,
-            crate::doom::p_setup::bmaporgx, crate::doom::p_setup::bmaporgy,
-            crate::doom::p_setup::bmapwidth, crate::doom::p_setup::bmapheight,
-        );
-    }
+    let xl = raw_block(tmbbox[BBox::LEFT], crate::doom::p_setup::bmaporgx);
+    let xh = raw_block(tmbbox[BBox::RIGHT], crate::doom::p_setup::bmaporgx);
+    let yl = raw_block(tmbbox[BBox::BOTTOM], crate::doom::p_setup::bmaporgy);
+    let yh = raw_block(tmbbox[BBox::TOP], crate::doom::p_setup::bmaporgy);
     let mut bx = xl;
     while bx <= xh
     {
@@ -261,43 +243,10 @@ pub unsafe extern "C" fn P_CreateSecNodeList(thing: *mut mobj_t, x: c_int, y: c_
         bx += 1;
     }
 
-    // ! TEMP probe: which thing got a secnode list built, early tics
-    if crate::doom::d_loop::gametic <= 25
-    {
-        let ss = (*thing).subsector as *mut crate::doom::c_ffi::subsector_t;
-        eprintln!(
-            "CSNL g={} type={} x={} y={} sub_sec={}",
-            crate::doom::d_loop::gametic, (*thing).type_, x, y,
-            if ss.is_null() { -1 } else {
-                (((*ss).sector as usize).wrapping_sub(crate::doom::p_setup::sectors as usize)
-                    / std::mem::size_of::<crate::doom::c_ffi::sector_t>()) as i64
-            },
-        );
-    }
     // Add the sector of the (x, y) point.
     let ss = (*thing).subsector as *mut crate::doom::c_ffi::subsector_t;
     sector_list = P_AddSecnode((*ss).sector as *mut sector_t, thing, sector_list);
 
-    // ! TEMP probe: list contents for the player at g 21..23
-    if crate::doom::d_loop::gametic >= 21 && crate::doom::d_loop::gametic <= 23 && (*thing).type_ == 0
-    {
-        let mut count = 0;
-        let mut has798 = 0;
-        let mut node = sector_list;
-        while !node.is_null()
-        {
-            if !(*node).m_thing.is_null()
-            {
-                count += 1;
-                let idx = ((*node).m_sector as usize)
-                    .wrapping_sub(crate::doom::p_setup::sectors as usize)
-                    / std::mem::size_of::<crate::doom::c_ffi::sector_t>();
-                if idx == 798 { has798 = 1; }
-            }
-            node = (*node).m_tnext;
-        }
-        eprintln!("CSNLIST g={} count={} has798={}", crate::doom::d_loop::gametic, count, has798);
-    }
     // Delete any nodes where m_thing stayed NULL (vacated sectors).
     let mut node = sector_list;
     while !node.is_null()
@@ -314,6 +263,17 @@ pub unsafe extern "C" fn P_CreateSecNodeList(thing: *mut mobj_t, x: c_int, y: c_
         {
             node = (*node).m_tnext;
         }
+    }
+
+    if live_complevel() == Complevel::Vanilla
+    {
+        tmthing = saved_tmthing;
+        tmx = saved_tmx;
+        tmy = saved_tmy;
+        tmbbox[BBox::TOP] = tmy + (*tmthing).radius;
+        tmbbox[BBox::BOTTOM] = tmy - (*tmthing).radius;
+        tmbbox[BBox::RIGHT] = tmx + (*tmthing).radius;
+        tmbbox[BBox::LEFT] = tmx - (*tmthing).radius;
     }
 }
 

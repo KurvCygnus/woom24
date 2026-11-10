@@ -133,7 +133,7 @@ mod tests
     use crate::doom::p_setup::{bmapheight, bmapwidth, blockmap, blockmaplump, lines};
     use crate::doom::r_main::validcount;
     use crate::doom::violations::ENGINE_STATICS_TEST_LOCK;
-    use std::ffi::c_short;
+    use std::ffi::c_int;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     /// killough 1/31/98 (boom p_maputl.c:385-390) at the branch level:
@@ -148,7 +148,7 @@ mod tests
         let _g = ENGINE_STATICS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
 
         let mut line_array: [line_t; 2] = [unsafe { std::mem::zeroed() }; 2];
-        let lump: [c_short; 3] = [0, 1, -1];
+        let lump: [c_int; 3] = [0, 1, -1];
 
         unsafe
         {
@@ -160,8 +160,8 @@ mod tests
             let vc_before = std::ptr::addr_of!(validcount).read();
 
             lines = line_array.as_mut_ptr();
-            blockmap = [0 as c_short].as_mut_ptr();
-            blockmaplump = lump.as_ptr() as *mut c_short;
+            blockmap = [0 as c_int].as_mut_ptr();
+            blockmaplump = lump.as_ptr() as *mut c_int;
             bmapwidth = 1;
             bmapheight = 1;
             validcount += 1;
@@ -222,8 +222,8 @@ mod tests
         let _g = ENGINE_STATICS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
 
         let mut line_array: [line_t; 3] = [unsafe { std::mem::zeroed() }; 3];
-        let map20_lump: [c_short; 2] = [2, -1];
-        let delimited_lump: [c_short; 3] = [0, 2, -1];
+        let map20_lump: [c_int; 2] = [2, -1];
+        let delimited_lump: [c_int; 3] = [0, 2, -1];
 
         unsafe
         {
@@ -236,7 +236,7 @@ mod tests
             let sb_before = std::ptr::addr_of!(crate::doom::p_setup::skip_blstart).read();
 
             lines = line_array.as_mut_ptr();
-            blockmap = [0 as c_short].as_mut_ptr();
+            blockmap = [0 as c_int].as_mut_ptr();
             bmapwidth = 1;
             bmapheight = 1;
 
@@ -249,9 +249,9 @@ mod tests
 
             // The body's static-mut access rides the enclosing unsafe
             // block (a nested closure block would be flagged unused).
-            let drive = |lump: &[c_short], skipblstart: bool|
+            let drive = |lump: &[c_int], skipblstart: bool|
             {
-                blockmaplump = lump.as_ptr() as *mut c_short;
+                blockmaplump = lump.as_ptr() as *mut c_int;
                 crate::doom::p_setup::skip_blstart = skipblstart;
                 validcount += 1;
                 VISITS.store(0, Ordering::SeqCst);

@@ -91,8 +91,13 @@ pub fn point_on_line_side(x: fixed_t, y: fixed_t, line: &line_t) -> c_int
             }
             return if line.dx > 0 { 1 } else { 0 };
         }
-        let dx = x - (*line.v1).x;
-        let dy = y - (*line.v1).y;
+        // ! WAD input reaches these subtractions at i32 extremes
+        // ! (extreme-coordinate maps): gcc wraps the signed overflow,
+        // ! so the wrap is explicit -- a debug panic would abort a load
+        // ! the oracle survives. The sign trick below consumes the
+        // ! wrapped values bit-exactly like the C.
+        let dx = x.wrapping_sub((*line.v1).x);
+        let dy = y.wrapping_sub((*line.v1).y);
         let left = FixedMul(line.dy >> FRACBITS, dx);
         let right = FixedMul(dy, line.dx >> FRACBITS);
         if right < left
@@ -146,8 +151,9 @@ pub fn point_on_divline_side(x: fixed_t, y: fixed_t, line: &divline_t) -> c_int
         }
         return if line.dx > 0 { 1 } else { 0 };
     }
-    let dx = x - line.x;
-    let dy = y - line.y;
+    // ! Same WAD-input wrap posture as [`point_on_line_side`].
+    let dx = x.wrapping_sub(line.x);
+    let dy = y.wrapping_sub(line.y);
     if ((line.dy ^ line.dx ^ dx ^ dy) & (0x80000000u32 as i32)) != 0
     {
         if ((line.dy ^ dx) & (0x80000000u32 as i32)) != 0

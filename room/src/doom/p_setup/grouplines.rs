@@ -146,8 +146,10 @@ pub extern "C" fn group_lines()
             }
 
             // Set the degenmobj_t to the middle of the bounding box.
-            let soundorg_x = (bbox[BBox::RIGHT] + bbox[BBox::LEFT]) / 2;
-            let soundorg_y = (bbox[BBox::TOP] + bbox[BBox::BOTTOM]) / 2;
+            // ! The center sum wraps like the reference's gcc build on
+            // ! extreme-coordinate maps (WAD input must not panic).
+            let soundorg_x = bbox[BBox::RIGHT].wrapping_add(bbox[BBox::LEFT]) / 2;
+            let soundorg_y = bbox[BBox::TOP].wrapping_add(bbox[BBox::BOTTOM]) / 2;
             // sector->soundorg is a 40-byte degenmobj_t; first two fields are x,y.
             let soundorg_ptr = (*sector).soundorg.as_mut_ptr() as *mut c_int;
             *soundorg_ptr = soundorg_x;
@@ -156,15 +158,16 @@ pub extern "C" fn group_lines()
             // Adjust bounding box to map blocks; the clamp ladders are the
             // extracted `dtmc::clamp_block` (TOP/RIGHT) and
             // `dtmc::clamp_block_low` (BOTTOM/LEFT), with the +/- MAXRADIUS
-            // margin folded into the origin argument.
+            // margin folded into the origin argument. The origin arithmetic
+            // wraps like the reference at the blockmap-origin extremes.
             (*sector).blockbox[BBox::TOP] =
-                clamp_block(bbox[BBox::TOP], bmaporgy - MAXRADIUS, bmapheight);
+                clamp_block(bbox[BBox::TOP], bmaporgy.wrapping_sub(MAXRADIUS), bmapheight);
             (*sector).blockbox[BBox::BOTTOM] =
-                clamp_block_low(bbox[BBox::BOTTOM], bmaporgy + MAXRADIUS);
+                clamp_block_low(bbox[BBox::BOTTOM], bmaporgy.wrapping_add(MAXRADIUS));
             (*sector).blockbox[BBox::RIGHT] =
-                clamp_block(bbox[BBox::RIGHT], bmaporgx - MAXRADIUS, bmapwidth);
+                clamp_block(bbox[BBox::RIGHT], bmaporgx.wrapping_sub(MAXRADIUS), bmapwidth);
             (*sector).blockbox[BBox::LEFT] =
-                clamp_block_low(bbox[BBox::LEFT], bmaporgx + MAXRADIUS);
+                clamp_block_low(bbox[BBox::LEFT], bmaporgx.wrapping_add(MAXRADIUS));
 
             sector = sector.add(1);
         }

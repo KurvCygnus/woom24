@@ -185,6 +185,16 @@ mod tests
     #[test]
     fn baseline_divline_side_horizontal_quirk()
     {
+        // The quirk arm reads the LIVE complevel (the tier-dispatched
+        // y-probe at mbf21); pin the frozen half under the engine lock or
+        // a concurrent tier-mutating test flips the verdict mid-run.
+        let _g = crate::doom::violations::ENGINE_STATICS_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        crate::doom::compat::complevel::set_live_complevel(
+            crate::doom::compat::complevel::Complevel::Vanilla,
+        );
+
         let h = divline_t
         {
             x: 0,

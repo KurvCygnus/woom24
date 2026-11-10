@@ -14,7 +14,6 @@ use crate::doom::am_map::{automapactive, AM_Stop};
 use crate::doom::compat::queries::{infighting_style, mbf_friends, InfightStyle};
 use crate::doom::d_items::table::WPF_NOTHRUST;
 use crate::doom::d_items::weaponinfo;
-use crate::doom::d_loop::gametic;
 use crate::doom::d_player::{consoleplayer, players, PlayerT, CF_GODMODE};
 use crate::doom::doomstat::gameversion;
 use crate::doom::g_game::{gameskill, netgame};
@@ -85,9 +84,14 @@ pub unsafe extern "C" fn P_KillMobj(source: *mut mobj_t, target: *mut mobj_t)
     {
         let source_player = (*source).player as *mut PlayerT;
         // killough 7/20/98 (mbf p_inter.c:662-664): don't count friends
-        // -- count only count-kill AND not-friend. MF_FRIEND is never
-        // set below the MBF tier, so this is the vanilla check there.
-        if (*target).flags & MF_COUNTKILL != 0 && (*target).flags & MF_FRIEND == 0
+        // -- count only count-kill AND not-friend. The friend read goes
+        // through `compat::queries::is_friend`: below the MBF tier
+        // MF_FRIEND is never set, and the i32 flag layout aliases
+        // MF_FRIEND with MF_TRANSLUCENT (bit 30) -- a translucent
+        // count-kill must still count (dsda holds the MBF bits at 32-34
+        // of its 64-bit flags; see the query doc).
+        if (*target).flags & MF_COUNTKILL != 0
+            && !crate::doom::compat::queries::is_friend((*target).flags)
         {
             (*source_player).killcount += 1;
         }
@@ -100,7 +104,7 @@ pub unsafe extern "C" fn P_KillMobj(source: *mut mobj_t, target: *mut mobj_t)
     }
     else if netgame == 0
         && (*target).flags & MF_COUNTKILL != 0
-        && (*target).flags & MF_FRIEND == 0
+        && !crate::doom::compat::queries::is_friend((*target).flags)
     {
         players[0].killcount += 1;
     }
@@ -141,23 +145,6 @@ pub unsafe extern "C" fn P_KillMobj(source: *mut mobj_t, target: *mut mobj_t)
 
     let mo = P_SpawnMobj((*target).x, (*target).y, ONFLOORZ, item);
     (*mo).flags |= MF_DROPPED;
-    if gametic >= 700
-    {
-        let ss_index = ((*mo).subsector as usize
-            - crate::doom::p_setup::subsectors as usize)
-            / std::mem::size_of::<crate::doom::r_bsp::types::subsector_t>();
-        let ss = (*mo).subsector;
-        let sec = (*ss).sector;
-        let sec_index = (sec as usize
-            - crate::doom::p_setup::sectors as usize)
-            / std::mem::size_of::<crate::doom::c_ffi::sector_t>();
-        eprintln!(
-            "DROP g={} item={} x={} y={} z={} floorz={} srcz={} srcflz={} sub={} sec={} fl={} cl={} spec={} tag={}",
-            gametic, item, (*mo).x, (*mo).y, (*mo).z, (*mo).floorz,
-            (*target).z, (*target).floorz, ss_index, sec_index,
-            (*sec).floorheight, (*sec).ceilingheight, (*sec).special, (*sec).tag
-        );
-    }
 }
 
 // ---------------------------------------------------------------------------
@@ -201,15 +188,6 @@ pub unsafe extern "C" fn P_DamageMobj(
     mut damage: c_int,
 )
 {
-    if (2460..=2480).contains(&gametic)
-    {
-        eprintln!(
-            "DMG g={} target={} th={} damage={} source={} inflictor={}",
-            gametic, (*target).mobjtype, (*target).health, damage,
-            if source.is_null() { -1 } else { (*source).mobjtype },
-            if inflictor.is_null() { -1 } else { (*inflictor).mobjtype }
-        );
-    }
     // killough 8/31/98 (dsda `p_inter.c:1229-1230`): allow bouncers
     // to take damage -- the entry gate widens to
     // `MF_SHOOTABLE | MF_BOUNCES` at the tier (the T3d-parked
@@ -257,13 +235,6 @@ pub unsafe extern "C" fn P_DamageMobj(
     {
         let mut ang = R_PointToAngle2((*inflictor).x, (*inflictor).y, (*target).x, (*target).y);
         let info = (*target).info as *mut MobjInfo;
-        if (*info).mass == 0
-        {
-            eprintln!(
-                "MASS0 g={} type={} health={} dmg={} flags={}",
-                gametic, (*target).mobjtype, (*target).health, damage, (*target).flags
-            );
-        }
         let mut thrust = dtmc::thrust_for(damage, (*info).mass);
 
         //* Short-circuit order is load-bearing: the three cheap arms

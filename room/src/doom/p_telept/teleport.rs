@@ -54,11 +54,6 @@ pub extern "C" fn EV_Teleport(line: *mut line_t, side: c_int, thing: *mut mobj_t
 {
     unsafe
     {
-        // ! TEMP probe
-        if crate::doom::d_loop::gametic >= 620 && crate::doom::d_loop::gametic <= 640
-        {
-            eprintln!("TELE g={} enter type={} side={} tag={}", crate::doom::d_loop::gametic, (*thing).mobjtype, side, (*line).tag);
-        }
         // Don't teleport missiles
         if(*thing).flags & MF_MISSILE != 0 { return 0; }
 
@@ -66,44 +61,6 @@ pub extern "C" fn EV_Teleport(line: *mut line_t, side: c_int, thing: *mut mobj_t
         if side == 1 { return 0; }
 
         let tag = (*line).tag;
-
-        // ! TEMP probe: full scan-input dump for the Boom Lunatic 629 chase
-        if crate::doom::d_loop::gametic >= 620 && crate::doom::d_loop::gametic <= 640
-        {
-            let mut th2 = thinkercap.next;
-            while !std::ptr::eq(th2, &raw const thinkercap)
-            {
-                let m2 = th2 as *mut mobj_t;
-                if (*m2).mobjtype == MT_TELEPORTMAN
-                {
-                    if (*m2).subsector.is_null()
-                    {
-                        eprintln!(
-                            "TPM g={} m=({},{}) NULLSUBSEC",
-                            crate::doom::d_loop::gametic, (*m2).x, (*m2).y
-                        );
-                    }
-                    else
-                    {
-                        let s = (*(*m2).subsector).sector as *mut CffiSector;
-                        let idx = ((s as usize) - (sectors as usize))
-                            / std::mem::size_of::<CffiSector>();
-                        eprintln!(
-                            "TPM g={} m=({},{}) secidx={} sectag={}",
-                            crate::doom::d_loop::gametic, (*m2).x, (*m2).y, idx, (*s).tag
-                        );
-                    }
-                }
-                th2 = (*th2).next;
-            }
-            for j in 0..numsectors as usize
-            {
-                if(*sectors.add(j)).tag == tag
-                {
-                    eprintln!("TAGSEC g={} j={} tag={}", crate::doom::d_loop::gametic, j, tag);
-                }
-            }
-        }
 
         for i in 0..numsectors as usize
         {
@@ -148,11 +105,6 @@ pub extern "C" fn EV_Teleport(line: *mut line_t, side: c_int, thing: *mut mobj_t
                 // itself never claims the boss stomp intent.
                 if P_TeleportMove(thing as *mut CffiMobj, (*m).x, (*m).y, 0) == 0
                 {
-                    // ! TEMP probe
-                    if crate::doom::d_loop::gametic >= 620 && crate::doom::d_loop::gametic <= 640
-                    {
-                        eprintln!("TELE g={} tpmove FAILED", crate::doom::d_loop::gametic);
-                    }
                     return 0;
                 }
 
@@ -163,16 +115,6 @@ pub extern "C" fn EV_Teleport(line: *mut line_t, side: c_int, thing: *mut mobj_t
                 {
                     let player = (*thing).player as *mut PlayerT;
                     (*player).viewz = (*thing).z + (*player).viewheight;
-                }
-
-                // ! TEMP probe
-                if crate::doom::d_loop::gametic >= 620 && crate::doom::d_loop::gametic <= 640
-                {
-                    eprintln!(
-                        "TELE g={} OK sec={} dest=({},{}) old=({},{}) mangle={} m=({},{})",
-                        crate::doom::d_loop::gametic, i, (*thing).x, (*thing).y, oldx, oldy,
-                        (*m).angle, (*m).x, (*m).y,
-                    );
                 }
 
                 // Spawn teleport fog at source

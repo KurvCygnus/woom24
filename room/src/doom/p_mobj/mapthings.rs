@@ -316,8 +316,16 @@ unsafe fn spawn_mapthing_tail(mthing: *mut mapthing_t, i: usize)
     // the intermission kill total -- count only when the thing agrees
     // with MF_COUNTKILL across the MF_FRIEND|MF_COUNTKILL bits, i.e.
     // count-kill set AND friend clear. Below the MBF tier MF_FRIEND is
-    // never set, so this is exactly the vanilla `COUNTKILL` check.
-    if ((*mobj).flags ^ MF_COUNTKILL) & (MF_FRIEND | MF_COUNTKILL) == 0 { totalkills += 1; }
+    // never set, so this is exactly the vanilla `COUNTKILL` check; the
+    // friend read goes through `compat::queries::is_friend` because the
+    // i32 flag layout aliases MF_FRIEND with MF_TRANSLUCENT (bit 30) --
+    // a translucent count-kill must still count (dsda holds the MBF
+    // bits at 32-34 of its 64-bit flags; see the query doc).
+    if (*mobj).flags & MF_COUNTKILL != 0
+        && !crate::doom::compat::queries::is_friend((*mobj).flags)
+    {
+        totalkills += 1;
+    }
     if(*mobj).flags & MF_COUNTITEM != 0 { totalitems += 1; }
 
     (*mobj).angle = mapthing_angle_quantize(mthing.angle as u32);

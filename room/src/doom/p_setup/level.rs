@@ -151,7 +151,14 @@ pub extern "C" fn setup_level(episode: c_int, map: c_int, _playermask: c_int, _s
 
         group_lines();
         load_reject(lumpnum + MapLump::REJECT);
-        eprintln!("PSETUP: after reject");
+
+        //* The prboom sight's per-subsector line table (`p_setup.c:3851`,
+        //* called right after the node/seg load): the `prboom_sight` tier
+        //* reads it on every `P_CheckSight`. The reference gates the call
+        //* on `!samelevel` (its map-reuse optimisation); this port reloads
+        //* the map data every load, so the rebuild is unconditional -- the
+        //* resulting table is identical for identical map data either way.
+        crate::doom::p_sight::prboom::init_subsectors_lines();
 
         bodyqueslot = 0;
         deathmatch_p = std::ptr::addr_of_mut!(deathmatchstarts[0]);

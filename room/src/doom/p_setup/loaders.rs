@@ -20,8 +20,9 @@ use crate::doom::p_mobj::P_SpawnMapThing;
 use crate::doom::r_data::{R_FlatNumForName, R_TextureNumForName};
 use crate::doom::violations::{self, VanillaViolation};
 use crate::doom::w_wad::{W_CacheLumpNum, W_LumpLength, W_ReadLump, W_ReleaseLumpNum};
-use crate::doom::z_zone::{PU_LEVEL, PU_STATIC, Z_Malloc};
+use crate::doom::z_zone::{PU_LEVEL, PU_STATIC, Z_Free, Z_Malloc};
 
+use super::create_blockmap::create_blockmap;
 use super::dtmc::{is_noncommercial_thing, slopetype_of};
 use super::globals::{
     bmapheight, bmaporgx, bmaporgy, bmapwidth, blocklinks, blockmap, blockmaplump, lines, nodes,
@@ -545,7 +546,7 @@ fn verify_blockmap(count: c_int) -> bool
                     eprintln!("P_VerifyBlockMap: block offset overflow");
                     return false;
                 }
-                let offset = *blockmaplump.add((cell + 4) as usize) as c_int;
+                let offset = *blockmaplump.add((cell + 4) as usize);
 
                 // check that list offset is in bounds
                 if offset < 4 || offset >= count
@@ -596,22 +597,54 @@ fn verify_blockmap(count: c_int) -> bool
 /// Load the BLOCKMAP lump and initialize the blockmap collision grid.
 ///
 /// The blockmap is a WAD-stored acceleration structure dividing the map into
-/// 128-unit cells. Each cell contains a null-terminated list of linedefs that
+/// 128-unit cells. Each cell contains a -1-terminated list of linedefs that
 /// pass through it, enabling fast broad-phase collision detection.
 ///
-/// Loading steps:
-/// 1. Allocate zone memory for the raw lump and read it with `W_ReadLump`.
-/// 2. Set `blockmap = blockmaplump + 4` (skip the 4-short header).
-/// 3. Byte-swap all `count = lumplen / 2` shorts from little-endian to native.
-/// 4. Extract the header: `bmaporgx`, `bmaporgy` (shifted by `FRACBITS`),
-///    `bmapwidth`, `bmapheight`.
-/// 5. Allocate and zero-fill the `blocklinks` thing-chain array
-///    (`bmapwidth * bmapheight` pointer-sized entries).
+/// Loading steps (dsda `p_setup.c:2981-3071`):
+/// 1. A missing, tiny (`count < 8`) or over-limit (`count >= 0x10000`) lump
+///    is REBUILT from the loaded linedefs (`P_CreateBlockMap`, killough
+///    3/1/98) -- Lunatic's MAP03 (a 135,136-byte lump) takes this arm.
+/// 2. Otherwise the wad blockmap is expanded into the internal int lump
+///    (killough 3/1/98, dsda `p_setup.c:3004-3012`): the origins stay
+///    signed, the width/height read unsigned, and every offset except the
+///    -1 terminator is zero-extended, so the full unsigned 16-bit offset
+///    range addresses the lump -- the vanilla signed-short read is
+///    subsumed for every lump whose offsets it could address. The
+///    structure is then verified (haleyjd 03/04/10), which also computes
+///    the mbf21 `skip_blstart` consult; on failure the validator only
+///    logs and keeps the lump.
+/// 3. `blockmap = blockmaplump + 4`; the `blocklinks` thing-chain array is
+///    zero-filled (`bmapwidth * bmapheight` pointer-sized entries).
 ///
 /// `lump` must be the lump number of the BLOCKMAP entry for the current map.
 /// C callers: `P_SetupLevel` (this file).
 #[doc(alias = "P_LoadBlockMap")]
 #[export_name = "P_LoadBlockMap"]
+/// killough 3/1/98 (dsda `p_setup.c:3004-3012`): expand a wad blockmap
+/// into the internal int lump. The header origin stays signed; the
+/// dimensions and every cell offset except the -1 delimiter are
+/// zero-extended (the offsets are unsigned 16-bit map quantities, and a
+/// plain sign extension sends offsets above 32767 negative -- the
+/// luall-1917 tic-9766 misaligned-pointer crash).
+fn expand_blockmap(wad: &[i16]) -> Vec<c_int>
+{
+    let count = wad.len();
+    let mut lump = vec![0 as c_int; count];
+
+    lump[0] = wad[0] as c_int;
+    lump[1] = wad[1] as c_int;
+    lump[2] = (wad[2] as c_int) & 0xffff;
+    lump[3] = (wad[3] as c_int) & 0xffff;
+
+    for i in 4..count
+    {
+        let t = wad[i];
+        lump[i] = if t == -1 { -1 } else { (t as c_int) & 0xffff };
+    }
+
+    lump
+}
+
 pub extern "C" fn load_blockmap(lump: c_int)
 {
     unsafe
@@ -619,27 +652,47 @@ pub extern "C" fn load_blockmap(lump: c_int)
         let lumplen = W_LumpLength(lump as c_uint);
         let count = lumplen / 2;
 
-        blockmaplump = Z_Malloc(lumplen, PU_LEVEL, ptr::null_mut()) as *mut c_short;
-        W_ReadLump(lump as c_uint, blockmaplump as *mut c_void);
-        blockmap = blockmaplump.add(4);
-
-        // Swap all short integers to native byte ordering.
-        for i in 0..count { *blockmaplump.add(i as usize) = le_i16(*blockmaplump.add(i as usize)); }
-
-        bmaporgx = (*blockmaplump.add(0) as c_int) << FRACBITS;
-        bmaporgy = (*blockmaplump.add(1) as c_int) << FRACBITS;
-        bmapwidth = *blockmaplump.add(2) as c_int;
-        bmapheight = *blockmaplump.add(3) as c_int;
-
-        // haleyjd 03/04/10 (dsda p_setup.c:2946-2955): check for blockmap
-        // problems and compute `skip_blstart` for the mbf21 blocklist
-        // skip (T8a audit row 9). Unconditional, exactly as dsda: the
-        // pass only computes the flag and logs; it never rebuilds or
-        // rejects the lump.
-        if !verify_blockmap(count)
+        // killough 3/1/98 (dsda p_setup.c:2983-2989): a missing, tiny, or
+        // over-limit lump is rebuilt from the linedefs instead of loaded.
+        // (dsda additionally rebuilds on its `-blockmap` switch, which this
+        // tree does not expose.)
+        // ! The C form is `count < 8 || count >= 0x10000`; written as the
+        // ! equivalent range check to keep clippy silent.
+        if !(8..0x10000).contains(&count)
         {
-            eprintln!("P_LoadBlockMap: erroneous BLOCKMAP lump may cause crashes.");
+            create_blockmap();
         }
+        else
+        {
+            let wadlump = Z_Malloc(lumplen, PU_LEVEL, ptr::null_mut()) as *mut c_short;
+            W_ReadLump(lump as c_uint, wadlump as *mut c_void);
+
+            let wad = std::slice::from_raw_parts(wadlump, count as usize);
+            let expanded = expand_blockmap(wad);
+
+            blockmaplump = Z_Malloc(count * std::mem::size_of::<c_int>() as c_int, PU_LEVEL,
+                                    ptr::null_mut()) as *mut c_int;
+            std::ptr::copy_nonoverlapping(expanded.as_ptr(), blockmaplump, count as usize);
+
+            Z_Free(wadlump as *mut c_void);
+
+            bmaporgx = *blockmaplump.add(0) << FRACBITS;
+            bmaporgy = *blockmaplump.add(1) << FRACBITS;
+            bmapwidth = *blockmaplump.add(2);
+            bmapheight = *blockmaplump.add(3);
+
+            // haleyjd 03/04/10 (dsda p_setup.c:2946-2955): check for blockmap
+            // problems and compute `skip_blstart` for the mbf21 blocklist
+            // skip (T8a audit row 9). Unconditional, exactly as dsda: the
+            // pass only computes the flag and logs; it never rebuilds or
+            // rejects the lump.
+            if !verify_blockmap(count)
+            {
+                eprintln!("P_LoadBlockMap: erroneous BLOCKMAP lump may cause crashes.");
+            }
+        }
+
+        blockmap = blockmaplump.add(4);
 
         let bcount = std::mem::size_of::<*mut c_void>() * bmapwidth as usize * bmapheight as usize;
         blocklinks = Z_Malloc(bcount as c_int, PU_LEVEL, ptr::null_mut()) as *mut *mut c_void;
@@ -650,7 +703,7 @@ pub extern "C" fn load_blockmap(lump: c_int)
 #[cfg(test)]
 mod tests
 {
-    use std::ffi::{c_int, c_short};
+    use std::ffi::c_int;
 
     use crate::doom::p_setup::dtmc::is_noncommercial_thing;
     use crate::doom::violations::ENGINE_STATICS_TEST_LOCK;
@@ -660,10 +713,10 @@ mod tests
     /// Install a hand-built blockmap lump under the engine-statics lock
     /// and run the verifier, returning `(verdict, skip_blstart)`.
     ///
-    /// `lump` is the raw short array INCLUDING the 4-short header
+    /// `lump` is the expanded int array INCLUDING the 4-int header
     /// `[orgx, orgy, width, height]`; `nlines` is the linedef count the
     /// index-range check measures against.
-    fn run_verify(lump: &[c_short], nlines: c_int) -> (bool, bool)
+    fn run_verify(lump: &[c_int], nlines: c_int) -> (bool, bool)
     {
         let _g = ENGINE_STATICS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         unsafe
@@ -677,7 +730,7 @@ mod tests
             // opposite of what each case must produce.
             crate::doom::p_setup::skip_blstart = false;
 
-            blockmaplump = lump.as_ptr() as *mut c_short;
+            blockmaplump = lump.as_ptr() as *mut c_int;
             bmapwidth = lump[2] as c_int;
             bmapheight = lump[3] as c_int;
             numlines = nlines;
@@ -912,7 +965,7 @@ mod tests
         // Well-formed, all lists delimiter-headed: list `[0, 1, -1]` at
         // offset 5. Accepts; every list starts with 0 -> skip_blstart
         // true (the mbf21 skip is structure-safe).
-        let delimited: [c_short; 8] = [0, 0, 1, 1, 5, 0, 1, -1];
+        let delimited: [c_int; 8] = [0, 0, 1, 1, 5, 0, 1, -1];
         assert_eq!(run_verify(&delimited, 2), (true, true), "the delimiter-headed map verifies");
 
         // The btsx e2 map 20 shape: the list legitimately begins with a
@@ -920,7 +973,7 @@ mod tests
         // the structure is valid -- but skip_blstart goes false: mbf21
         // must iterate the leading linedef, Boom's unconditional skip
         // would eat it.
-        let map20: [c_short; 7] = [0, 0, 1, 1, 5, 1, -1];
+        let map20: [c_int; 7] = [0, 0, 1, 1, 5, 1, -1];
         assert_eq!(
             run_verify(&map20, 2),
             (true, false),
@@ -928,14 +981,14 @@ mod tests
         );
 
         // Open blocklist: no -1 terminator before the lump end.
-        let open_list: [c_short; 6] = [0, 0, 1, 1, 5, 2];
+        let open_list: [c_int; 6] = [0, 0, 1, 1, 5, 2];
         assert_eq!(run_verify(&open_list, 2), (false, false), "an open list is rejected");
 
         // List offset overflow: the cell offset points past the lump.
         // (The reject fires before any list-head read, so the flag holds
         // the validator's entry `true` -- dsda's exact entry/reset shape;
         // the flag is only consumed after a full verify.)
-        let bad_offset: [c_short; 6] = [0, 0, 1, 1, 99, -1];
+        let bad_offset: [c_int; 6] = [0, 0, 1, 1, 99, -1];
         assert_eq!(run_verify(&bad_offset, 2), (false, true), "an OOB list offset is rejected");
 
         // Out-of-range linedef index in a structurally sane list. (The
@@ -943,7 +996,7 @@ mod tests
         // when the index scan rejects -- the same entry-true shape as
         // the overflow reject above; the flag is only consumed after a
         // full verify.)
-        let bad_index: [c_short; 8] = [0, 0, 1, 1, 5, 0, 7, -1];
+        let bad_index: [c_int; 8] = [0, 0, 1, 1, 5, 0, 7, -1];
         assert_eq!(
             run_verify(&bad_index, 2),
             (false, true),
@@ -954,11 +1007,43 @@ mod tests
         // and one starting with a real index: still accepts, but
         // skip_blstart stays false (ALL lists must start with 0 for the
         // skip).
-        let mixed: [c_short; 11] = [0, 0, 2, 1, 6, 9, 0, 1, -1, 1, -1];
+        let mixed: [c_int; 11] = [0, 0, 2, 1, 6, 9, 0, 1, -1, 1, -1];
         assert_eq!(
             run_verify(&mixed, 2),
             (true, false),
             "one non-delimiter list head forces skip_blstart false"
         );
+    }
+
+    /// The killough 3/1/98 expansion (dsda `p_setup.c:3004-3012`): the
+    /// header origin stays signed, the dimensions and cell offsets are
+    /// ZERO-extended, only the -1 delimiter survives as negative. The
+    /// sign-extension regression is the luall-1917 tic-9766 crash: an
+    /// offset of 0xFFFE read through i16 becomes -2, and the negative
+    /// blocklist offset sent `P_BlockLinesIterator` through wild memory.
+    #[test]
+    fn expand_blockmap_zero_extends_offsets()
+    {
+        use super::expand_blockmap;
+
+        // Header: orgx/orgy signed (the map origin may sit at negative
+        // map units); width/height masked to their unsigned 16 bits.
+        let wad: [i16; 8] = [-10912, -5696, 258, 199, -2, -1, 7, -1];
+        let lump = expand_blockmap(&wad);
+
+        assert_eq!(lump[0], -10912, "the origin x stays signed");
+        assert_eq!(lump[1], -5696, "the origin y stays signed");
+        assert_eq!(lump[2], 258, "the width is unsigned");
+        assert_eq!(lump[3], 199, "the height is unsigned");
+        assert_eq!(lump[4], 65534, "0xFFFE is the offset 65534, NOT i16 -2");
+        assert_eq!(lump[5], -1, "0xFFFF is the list delimiter");
+        assert_eq!(lump[6], 7, "a small offset passes verbatim");
+        assert_eq!(lump[7], -1, "a small delimiter passes verbatim");
+
+        // The width/height mask: a 0x8000-topped dimension is a large
+        // unsigned count, never a negative one (0x8000 as i16 is -32768).
+        let big: [i16; 5] = [0, 0, -32768, 0, -1];
+        let lump = expand_blockmap(&big);
+        assert_eq!(lump[2], 32768, "0x8000 is the unsigned width 32768");
     }
 }

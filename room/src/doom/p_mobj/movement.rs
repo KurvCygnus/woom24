@@ -137,8 +137,12 @@ pub unsafe extern "C" fn xy_movement(mo: *mut mobj_t)
         }
         else
         {
-            ptryx = mo.x + xmove;
-            ptryy = mo.y + ymove;
+            // ! The adds wrap like the reference's gcc build: extreme
+            // ! momentum overflows the fixed-point coordinate at i32
+            // ! extremes and the walk continues with the wrapped value
+            // ! (WAD-driven input must not panic).
+            ptryx = mo.x.wrapping_add(xmove);
+            ptryy = mo.y.wrapping_add(ymove);
             xmove = 0;
             ymove = 0;
         }
@@ -416,7 +420,12 @@ pub unsafe extern "C" fn z_movement(mo: *mut mobj_t)
 
     if mo.z <= mo.floorz
     {
-        let correct_lost_soul_bounce = gameversion >= exe_ultimate;
+        // The bounce's placement is tier-dispatched: vanilla demos replay
+        // the gameversion-dependent shape (the v1.9 post-zero bug vs the
+        // 1.10 pre-zero fix), every Boom-family tier takes Boom 2.02's
+        // unconditional pre-zero bounce (`compat::queries::soul_bounce_fixed`).
+        let correct_lost_soul_bounce =
+            crate::doom::compat::queries::soul_bounce_fixed() || gameversion >= exe_ultimate;
         if correct_lost_soul_bounce && mo.flags & MF_SKULLFLY != 0 { mo.momz = -mo.momz; }
         if mo.momz < 0
         {

@@ -229,6 +229,15 @@ pub struct mobj_t {
     pub spawnpoint: mapthing_t,
     _pad4: [u8; 2],
     pub tracer: *mut c_void,
+    /// The per-thing mbf21 `MF2_*` word (dsda `mobj_t::flags2`,
+    /// `p_mobj.h:394`). Append-only past the vanilla 224-byte tail, in
+    /// the SAME slot the p_telept mirror carries it: the collision
+    /// primitives freely cast engine mobjs between the two types, so a
+    /// field-order divergence here silently reinterprets the word (the
+    /// mbf21 flag mutators' relink read a stale `flags2` AS the parked
+    /// secnode list and panicked on it -- the layouts must stay
+    /// field-for-field identical).
+    pub flags2: u64,
     /// phares 3/14/98 (`BoomSectorCheck` window): `msecnode_t` list of the
     /// sectors this thing currently touches; stale until the next real move.
     pub touching_sectorlist: *mut c_void,

@@ -158,7 +158,10 @@ pub unsafe extern "C" fn point_to_angle2(
     x2: fixed_t,
     y2: fixed_t,
 ) -> angle_t {
-    angle_from_delta(x2 - x1, y2 - y1)
+    // ! The coordinate differences wrap like the reference's gcc build
+    // ! (extreme positions overflow at i32; octant 8 intentionally wraps
+    // ! too -- WAD-driven input must not panic).
+    angle_from_delta(x2.wrapping_sub(x1), y2.wrapping_sub(y1))
 }
 
 /// Compute the distance from the current view position to a map point.

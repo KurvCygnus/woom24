@@ -194,7 +194,18 @@ pub unsafe extern "C" fn action_brain_spit(mo: *mut mobj_t)
     // th_misc, so the call is a thread no-op here; the flag transfer is
     // the observable half. Reduces to the vanilla shape below the MBF
     // tier.
-    (*newmobj).flags = ((*newmobj).flags & !MF_FRIEND) | ((*mo).flags & MF_FRIEND);
+{
+    // ! The copy rides the mbf_friends() tier gate: below the MBF tier
+    // ! dsda's FRIEND (bit 34 of its 64-bit word) is never set and the
+    // ! transfer is a no-op -- but our i32 FRIEND aliases MF_TRANSLUCENT
+    // ! (bit 30), so a raw copy would visibly reroute that bit (it is
+    // ! hashed) for any WAD with a translucent source. At the Mbf+ tiers
+    // ! bit 30 IS the friend bit and this is the reference's verbatim copy.
+    if crate::doom::compat::queries::mbf_friends()
+    {
+        (*newmobj).flags = ((*newmobj).flags & !MF_FRIEND) | ((*mo).flags & MF_FRIEND);
+    }
+}
     crate::doom::p_enemy::friends::mbf_rethread(newmobj);
     S_StartSound(std::ptr::null_mut::<c_void>(), Sfx::Bospit as c_int);
 }
@@ -243,7 +254,18 @@ pub unsafe extern "C" fn action_spawn_fly(mo: *mut mobj_t)
     // the cube to the spawned monster, then the `P_UpdateThinker`
     // re-thread by the monster's new classification. Reduces to the
     // vanilla shape below the MBF tier.
-    (*newmobj).flags = ((*newmobj).flags & !MF_FRIEND) | ((*mo).flags & MF_FRIEND);
+{
+    // ! The copy rides the mbf_friends() tier gate: below the MBF tier
+    // ! dsda's FRIEND (bit 34 of its 64-bit word) is never set and the
+    // ! transfer is a no-op -- but our i32 FRIEND aliases MF_TRANSLUCENT
+    // ! (bit 30), so a raw copy would visibly reroute that bit (it is
+    // ! hashed) for any WAD with a translucent source. At the Mbf+ tiers
+    // ! bit 30 IS the friend bit and this is the reference's verbatim copy.
+    if crate::doom::compat::queries::mbf_friends()
+    {
+        (*newmobj).flags = ((*newmobj).flags & !MF_FRIEND) | ((*mo).flags & MF_FRIEND);
+    }
+}
     crate::doom::p_enemy::friends::mbf_rethread(newmobj);
     // killough 9/4/98 (mbf p_enemy.c:2451): the spawned monster's first
     // target search runs through `P_LookForTargets`' friend/enemy dispatch
