@@ -1199,6 +1199,158 @@ the synthetic-patch initializer at `:444-445`), `WI_loadData`'s
 `NUMCMAPS = 32` at `:1713`; port mirror
 `room/src/doom/wi_stuff/drawutil.rs:draw_level_finished`.
 
+## 15. Boom blockmap: killough int expansion + rebuild (complete)
+
+### DOS-era root cause
+
+Vanilla `P_LoadBlockMap` reads the BLOCKMAP lump verbatim into
+`blockmaplump` as **signed shorts** and indexes blocklists through those
+offsets. Two defect classes follow: (a) on maps whose blocklist offsets
+land above 32767 the sign extension turns them negative and
+`P_BlockLinesIterator` walks wild memory (the luall-1917 tic-9766
+misaligned-pointer crash is exactly this); (b) WAD-shipped blockmaps can
+be truncated/tiny (killough: "some PWADs have busted BLOCKMAPs"),
+producing missed collisions and no-clip monsters. Boom (killough
+3/1/98) fixed both: the lump is expanded into an int array with the
+offsets zero-extended (they are unsigned 16-bit map quantities), and a
+missing/tiny/over-limit lump is REBUILT from the linedefs by
+`P_CreateBlockMap`.
+
+### What the trample observably affected
+
+On doom2.exe, large maps (offsets >= 0x8000) or broken blockmap lumps
+desync collisions -- things pass through lines, or the engine crashes.
+Boom-era demos (complevel 202) are recorded against the FIXED behavior;
+a vanilla-exact loader desyncs the first collision that crosses a
+high offset or a rebuilt cell.
+
+### Where we emulate it
+
+`room/src/doom/p_setup/loaders.rs:expand_blockmap` (the zero-extension:
+header origin stays signed, dimensions masked to their unsigned 16
+bits, offsets except the -1 delimiter read as unsigned) +
+`room/src/doom/p_setup/create_blockmap.rs:create_blockmap` (the
+rebuild, dsda `p_setup.c:2643-2905` verbatim), dispatched from
+`load_blockmap` on `count < 8 || count >= 0x10000`. The `blockmap` /
+`blockmaplump` globals are `*mut c_int`. Regression:
+`expand_blockmap_zero_extends_offsets` +
+`verify_blockmap_matrix` in the same module.
+
+### Semantics
+
+The expansion is bit-exact with dsda's killough expansion (verified by
+the rebuilt-lump digest equality on Lunatic MAP03 during the campaign).
+The rebuild reproduces `P_CreateBlockMap`'s column/row sweeps and the
+0th-vertex limit-scan init. The `count >= 0x10000` rebuild threshold
+also covers Boom's limit removal for gigantic maps. No census hook
+(reference-parity behavior, not a trample event).
+
+### Status
+
+`complete`.
+
+### Reference derivation
+
+dsda `p_setup.c:2983-3012` (`P_LoadBlockMap`), `:2643-2905`
+(`P_CreateBlockMap`), killough 3/1/98; port mirrors
+`p_setup/loaders.rs:load_blockmap` / `p_setup/create_blockmap.rs`.
+
+## 16. Boom lost-soul floor-bounce placement (complete)
+
+### DOS-era root cause
+
+Vanilla 1.9's `P_ZMovement` bounced a lost soul off the floor AFTER the
+`momz < 0` zero arm -- the bounce code saw `momz == 0` and never fired
+(the cph-documented dead bounce; souls stuck into floors). Vanilla 1.10
+/ Ultimate moved the bounce BEFORE the zero arm, and Boom 2.02 carries
+the fixed placement unconditionally (`boom p_mobj.c:346-347`).
+
+### What the trample observably affected
+
+On the 1.9 executable the soul's `momz = -momz` reflection is dead
+code; at Boom the reflection is live and demo-visible (the luall-1917
+tic-22488 hash divergence was exactly a soul bounce our vanilla-shaped
+arm swallowed).
+
+### Where we emulate it
+
+`room/src/doom/p_mobj/movement.rs` (`P_ZMovement`'s floor arm): the
+bounce-before-zero placement rides `compat::queries::soul_bounce_fixed()`
+(`Feature::BoomSoulFix`, live at Boom/Mbf/Mbf21); Vanilla keeps the
+gameversion-gated placement (1.9 dead form / 1.10 live form).
+
+### Semantics
+
+Tier-gated placement select, byte-exact with the reference at every
+shipped tier. No census hook (placement select, not a trample event).
+
+### Status
+
+`complete`.
+
+### Reference derivation
+
+boom `p_mobj.c:346-347` (unconditional pre-zero bounce), vanilla
+`p_mobj.c` 1.9 vs 1.10 placement (the gameversion gate); port mirror
+`p_mobj/movement.rs` + `compat/queries.rs:soul_bounce_fixed`.
+
+## 17. reentrant sight walk (`los_t` + sslines) at Boom tiers (complete)
+
+### DOS-era root cause
+
+Vanilla's `P_CrossBSPNode` is a RECURSIVE BSP walk over the sight ray;
+its per-call C stack frames are unbounded in map-BSP depth, and the DOS
+binary's small real-mode stack made deep BSPs crash (the defect
+prboom's reentrant rewrite targets). The prboom-era engine replaced it
+with the `los_t` static-state walk (`P_CrossBSPNode_PrBoom`) and the
+per-subsector dedup'd line table (`sslines`, `P_InitSubsectorsLines`);
+the Boom-family subsector reader is `P_CrossSubsector_Boom` (selected
+by the function-pointer dispatcher, e6y.c:695-711), which keeps the
+`ML_BLOCKEVERYTHING | ML_BLOCKSIGHT` solid test and the closed-door
+quick test and drops the lxdoom-gated maxz/minz reject.
+
+### What the trample observably affected
+
+On the DOS binary: sight-path stack crashes on deep-BSP maps. For demo
+sync the OBSERVABLE difference is narrower: the reentrant walk's
+line-dedup (one visit per linedef per validcount pass via the sslines
+table) and the Boom subsector reader's test ORDER change sight verdicts
+on exactly the boundary rays -- the luall-1917 tic-28463 divergence was
+one of those.
+
+### Where we emulate it
+
+`room/src/doom/p_sight/prboom.rs` (the whole module: `los_t`, the
+`x == node->y` horizontal-arm quirk of `P_DivlineSide` at
+`< prboom_4`, `init_subsectors_lines`, `cross_subsector_prboom`,
+`cross_bsp_node_prboom`, `check_sight_prboom`), dispatched by
+`compat::queries::prboom_sight()` (`Feature::BoomPrBoomSight`, live at
+Boom/Mbf/Mbf21); vanilla keeps the recursive BSP walk
+(`p_sight/bsp.rs`). The build hook is `p_setup/level.rs` (after
+`load_reject`).
+
+### Semantics
+
+Byte-exact with dsda 0.29.4 at the Boom-family tiers, including the
+bbox slot permutation between the port's TOP/BOTTOM/LEFT/RIGHT `BBox`
+order and the C LEFT/RIGHT/BOTTOM/TOP order the ssline builder copies
+in. The `heightsec` (special 242) fake-floor arm is NOT ported (no
+`heightsec` field) -- it lands with the special-242 port; the
+same-subsector shortcut (`>= mbf`) lands with the MBF campaign. No
+census hook (reference parity).
+
+### Status
+
+`complete` (with the two documented MBF-campaign residues above).
+
+### Reference derivation
+
+dsda `p_sight.c:429-451` (`los_t`, `P_DivlineSide`), `:738-845`
+(`P_CrossSubsector_Boom`), `:870-891` (`P_CrossBSPNode_PrBoom`),
+`:909-1000` (`P_CheckSight`), `p_setup.c:3851`
+(`P_InitSubsectorsLines`), e6y.c:695-711 (the dispatcher); port mirror
+`p_sight/prboom.rs`.
+
 ## Known gaps / intake
 
 Intake rules: an audit item becomes a full entry only when (a) the vanilla
@@ -1287,6 +1439,45 @@ of them and no guard was stripped. Per-guard rationale:
 - Guarded spechit store + bounded drains (`p_map/move.rs:226-228`, `:472`,
   `p_enemy/chase.rs:220-225`) -- KEEP: they are entry 1's emulation surface itself;
   stripping them would reintroduce the G2 silent trampler.
+
+- **The i32 `flags` FRIEND/TRANSLUCENT alias and the `is_friend` tier gate**
+  (`room/src/doom/info.rs:529` (`MF_FRIEND = 0x40000000`), `compat/translucency.rs:39`
+  (`MF_TRANSLUCENT = 0x4000_0000`), `compat/queries.rs:is_friend`).
+  dsda holds the MBF flag block at bits 32-34 of a 64-bit `flags` field
+  (`dsda p_mobj.h:217-219`) and gives bit 30 to prboom's
+  `MF_TRANSLUCENT`; this port's i32 `flags` preserves the MBF 2.03
+  32-bit layout (`mbf p_mobj.h:203`), where FRIEND shares bit 30 with
+  TRANSLUCENT. Every `flags & MF_FRIEND` read below the Mbf tier goes
+  through `is_friend` (false there by construction), so a
+  WAD-translucent thing (MT_PLASMA's info row carries the bit; dehacked
+  can set it) never aliases into the friend ladder -- the
+  luall-1917 tic-28946 desync (an exploded ball passing an
+  `ML_BLOCKMONSTERS` line) was exactly this aliasing. The MBF campaign
+  replaces the i32 field with the 64-bit layout and retires the gate.
+  This is a PORT-layout artifact, not a vanilla-bug emulation.
+
+- **`P_CreateSecNodeList`'s Boom-tier `tmthing` leak**
+  (`room/src/doom/p_map/secnodes.rs:P_CreateSecNodeList`).
+  The membership scan reads the shared `tmthing`/`tmbbox` collision
+  scratchpad; cph's restore is deliberately SKIPPED at Boom/MBF
+  complevels ("for Boom/MBF demos we have to preserve the buggy
+  behavior", dsda `p_map.c:3553-3561`) so the global stays re-pointed at
+  whatever the nested link (spawn chains reachable from
+  `PIT_CheckThing`'s slam/damage arms) left there -- the luall-1917
+  tic-35054 divergence (a skull's slam tail landing on a freshly spawned
+  clip) is that preserved bug. The restore runs at Vanilla only. A
+  REFERENCE-preserved defect, not a vanilla DOOM bug.
+
+- **The gcc-release wrapping posture for WAD input**
+  (the `// !` wrapping sites: `p_setup/dtmc.rs` clamp_block,
+  `p_setup/grouplines.rs`, `p_maputl/dtmc.rs`,
+  `p_mobj/movement.rs:ptry`, `p_map/move.rs` tmbbox/block ranges,
+  `r_main/geometry.rs` angle deltas, `p_pspr/weapons.rs:A_BFGSpray`
+  cone arithmetic). DOS gcc release builds wrap silently at i32/u32;
+  the family rule is that debug builds must not panic on WAD input, so
+  every expression the reference reaches with extreme/WAD-authored
+  values wraps explicitly with the same bit result. Site-by-site
+  campaign findings, not vanilla defects.
 
 ## Out of scope
 
