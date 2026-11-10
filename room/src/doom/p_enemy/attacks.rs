@@ -13,6 +13,7 @@ use crate::doom::info::{
     MF_AMBUSH, MF_SHADOW, MobjInfo, MT_ARACHPLAZ, MT_BRUISERSHOT, MT_HEADSHOT, MT_ROCKET,
     MT_TROOPSHOT,
 };
+
 use crate::doom::m_fixed::fixed_t;
 use crate::doom::m_random::{P_Random_class, PrClass};
 use crate::doom::p_inter::P_DamageMobj;
@@ -203,9 +204,10 @@ pub unsafe extern "C" fn action_spid_refire(actor: *mut mobj_t)
 {
     action_face_target(actor);
     if P_Random_class(PrClass::SpidRefire) < 10 as c_int { return; }
+    let sight = P_CheckSight(actor, (*actor).target);
     if(*actor).target.is_null() ||
         (*(*actor).target).health <= 0 as c_int ||
-        P_CheckSight(actor, (*actor).target) == 0
+        sight == 0
         {
             P_SetMobjState(
                 actor,

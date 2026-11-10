@@ -27,3 +27,4 @@ shells/web/scripts/scenarios/out/
 
 # working specs/plans are local-only (never committed; see AGENTS.md Documentation Standards)
 /docs/specs/
+.kv_temp/
