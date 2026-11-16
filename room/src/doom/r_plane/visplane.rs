@@ -552,6 +552,8 @@ mod tests
 
             restore(s);
         }
+        // restore the process-default tier: this test's set must not leak
+        set_live_complevel(Complevel::Vanilla);
     }
 
     //* The growth fixup: the in-flight plane pointers r_bsp/r_segs hold
@@ -603,6 +605,8 @@ mod tests
 
             restore(s);
         }
+        // restore the process-default tier: this test's set must not leak
+        set_live_complevel(Complevel::Vanilla);
     }
 
     //* The Vanilla arm keeps the M2 shape verbatim: claims come from the
@@ -704,5 +708,7 @@ mod tests
 
             restore(s);
         }
+        // restore the process-default tier: this test's set must not leak
+        set_live_complevel(Complevel::Vanilla);
     }
 }

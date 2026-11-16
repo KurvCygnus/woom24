@@ -37,6 +37,13 @@
 
 // TODO: Add `# Safety` documentation to all unsafe functions.
 #![allow(clippy::missing_safety_doc)]
+// ! The C2Rust port shares the engine's simulation state through `static
+// ! mut` globals (the vanilla `.bss` model). The 2024-edition
+// ! `static_mut_refs` lint flags every access; rewriting them all to raw
+// ! pointers is churn across the frozen sim modules, and the aliasing the
+// ! lint guards against cannot occur -- the engine is single-threaded by
+// ! design (determinism is a product constraint).
+#![allow(static_mut_refs)]
 // This crate is a C-to-Rust port. Many symbols are defined for FFI completeness
 // but not yet called from Rust code; libc functions are redeclared with
 // compatible-but-different types; and internal pointer types are intentionally
@@ -53,8 +60,11 @@
 #![allow(clippy::needless_range_loop, clippy::explicit_counter_loop)]
 
 pub mod audio;
+
 pub mod doom;
+
 pub mod headless;
+
 pub mod types;
 
 /// No-op doomgeneric platform callbacks for the unit-test binary.
@@ -70,14 +80,19 @@ mod dg_test_stubs
 {
     #[no_mangle]
     extern "C" fn DG_Init() {}
+
     #[no_mangle]
     extern "C" fn DG_DrawFrame() {}
+
     #[no_mangle]
     extern "C" fn DG_SleepMs(_ms: u32) {}
+
     #[no_mangle]
     extern "C" fn DG_GetTicksMs() -> u32 { 0 }
+
     #[no_mangle]
     extern "C" fn DG_GetKey(_pressed: *mut i32, _doom_key: *mut u8) -> i32 { 0 }
+
     #[no_mangle]
     extern "C" fn DG_SetWindowTitle(_title: *const std::ffi::c_char) {}
 }

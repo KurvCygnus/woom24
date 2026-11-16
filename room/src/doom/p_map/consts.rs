@@ -32,33 +32,33 @@ pub(super) const MAXRADIUS: c_int = 32 * FRACUNIT;
 pub(super) const USERANGE: c_int = 64 * FRACUNIT;
 
 /// Map-object flag: the thing is a special pickup item.
-pub(super) const MF_SPECIAL: c_int = 1;
+pub(super) const MF_SPECIAL: i64 = 1;
 /// Map-object flag: the thing blocks movement (solid).
-pub(super) const MF_SOLID: c_int = 2;
+pub(super) const MF_SOLID: i64 = 2;
 /// Map-object flag: the thing can be damaged by hitscan or projectile attacks.
-pub(super) const MF_SHOOTABLE: c_int = 4;
+pub(super) const MF_SHOOTABLE: i64 = 4;
 /// Map-object flag: the thing is not added to the sector thing list.
-pub(super) const MF_NOSECTOR: c_int = 8;
+pub(super) const MF_NOSECTOR: i64 = 8;
 /// Map-object flag: the thing is not added to the blockmap.
-pub(super) const MF_NOBLOCKMAP: c_int = 16;
+pub(super) const MF_NOBLOCKMAP: i64 = 16;
 /// Map-object flag: the thing is a projectile (missile).
-pub(super) const MF_MISSILE: c_int = 65536;
+pub(super) const MF_MISSILE: i64 = 65536;
 /// Map-object flag: the thing can walk off ledges.
-pub(super) const MF_DROPOFF: c_int = 1024;
+pub(super) const MF_DROPOFF: i64 = 1024;
 /// Map-object flag: the thing ignores clipping (no-clip cheat).
-pub(super) const MF_NOCLIP: c_int = 4096;
+pub(super) const MF_NOCLIP: i64 = 4096;
 /// Map-object flag: the thing can fly vertically (floats in air).
-pub(super) const MF_FLOAT: c_int = 16384;
+pub(super) const MF_FLOAT: i64 = 16384;
 /// Map-object flag: the thing is mid-teleport and bypasses step/dropoff checks.
-pub(super) const MF_TELEPORT: c_int = 32768;
+pub(super) const MF_TELEPORT: i64 = 32768;
 /// Map-object flag: a Lost Soul currently in charge-flight mode.
-pub(super) const MF_SKULLFLY: c_int = 16777216;
+pub(super) const MF_SKULLFLY: i64 = 16777216;
 /// Map-object flag: the thing picks up items on contact.
-pub(super) const MF_PICKUP: c_int = 2048;
+pub(super) const MF_PICKUP: i64 = 2048;
 /// Map-object flag: the thing does not bleed when damaged (spawns puff instead).
-pub(super) const MF_NOBLOOD: c_int = 524288;
+pub(super) const MF_NOBLOOD: i64 = 524288;
 /// Map-object flag: the thing was dropped by a monster and should be removed when crushed.
-pub(super) const MF_DROPPED: c_int = 131072;
+pub(super) const MF_DROPPED: i64 = 131072;
 
 /// Thing-type index for the player.
 pub(super) const MT_PLAYER: c_int = 0;

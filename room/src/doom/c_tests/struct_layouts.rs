@@ -145,7 +145,7 @@ fn intercept_t_offsets() {
 /// two appends past the vanilla 224-byte word).
 #[test]
 fn mobj_t_size() {
-    assert_eq!(size_of::<mobj_t>(), 240);
+    assert_eq!(size_of::<mobj_t>(), 244);
 }
 
 /// `mobj_t` field offsets — `x`/`y`/`z` start at 24 (after the thinker prefix);
@@ -161,12 +161,12 @@ fn mobj_t_offsets() {
     assert_eq!(offset_of!(mobj_t, type_), 128);
     assert_eq!(offset_of!(mobj_t, state), 152);
     assert_eq!(offset_of!(mobj_t, flags), 160);
-    assert_eq!(offset_of!(mobj_t, health), 164);
-    assert_eq!(offset_of!(mobj_t, reactiontime), 184);
-    assert_eq!(offset_of!(mobj_t, player), 192);
+    assert_eq!(offset_of!(mobj_t, health), 168);
+    assert_eq!(offset_of!(mobj_t, reactiontime), 188);
+    assert_eq!(offset_of!(mobj_t, player), 196);
     assert_eq!(offset_of!(mobj_t, tracer), 216);
     assert_eq!(offset_of!(mobj_t, flags2), 224);
-    assert_eq!(offset_of!(mobj_t, touching_sectorlist), 232);
+    assert_eq!(offset_of!(mobj_t, touching_sectorlist), 236);
 }
 
 // ---------------------------------------------------------------------------

@@ -557,7 +557,7 @@ unsafe extern "C" fn pit_friction_thing(thing: *mut mobj_t) -> c_uint
     // "Assign the friction value to players on the floor, non-floating,
     // and clipped" (`:2841-2843`).
     if (*thing).player.is_null()
-        || (*thing).flags as c_int & (MF_NOGRAVITY | MF_NOCLIP) != 0
+        || (*thing).flags & (MF_NOGRAVITY | MF_NOCLIP) != 0
         || (*thing).z > (*sec).floorheight
     {
         return 1;
@@ -736,21 +736,32 @@ pub(crate) unsafe fn get_friction(mo: *mut mobj_t, frictionfactor: *mut c_int) -
     let mut friction = ORIG_FRICTION;
     let mut movefactor = ORIG_FRICTION_FACTOR;
 
-    if (*mo).flags as c_int & (MF_NOCLIP | MF_NOGRAVITY) == 0
+    if (*mo).flags & (MF_NOCLIP | MF_NOGRAVITY) == 0
         && mbf_engine_fixes()
         && variable_friction()
         && MAP_HAS_FRICTION
     {
-        SWEEP_ACC_FRICTION = ORIG_FRICTION;
-        SWEEP_ACC_FACTOR = ORIG_FRICTION_FACTOR;
+        // ! The reference walks the thing's msecnode
+        // ! `touching_sectorlist` (dsda `p_map.c:212-229`) -- the list is
+        // ! STALE between real moves: it still names the sectors of the
+        // ! LAST linked position. The stateless membership sweep this
+        // ! site once used folds the qualification over the CURRENT
+        // ! coordinates instead -- and after the ice-momentum arm's
+        // ! coordinate-only undo (dsda `p_enemy.c:395-400`: the thing
+        // ! stays linked at the try target while its fields sit at the
+        // ! origin) the two enumerations disagree: the reference keeps
+        // ! sampling the TRY TARGET's sectors, the sweep re-samples the
+        // ! origin's (HR tic 16696: a demon straddling a friction
+        // ! boundary walked off its ledge in one engine and not the
+        // ! other). The msecnode IS the enumeration oracle.
         SWEEP_MO = mo;
-        SWEEP_TARGET_SECTOR = ptr::null_mut();
-        sweep_visit_sectors((*mo).x, (*mo).y, (*mo).radius);
-
-        // The point sector is part of the touched set (`:1904`); the
-        // min fold is order-insensitive, so folding it after the sweep
-        // matches the reference's add-it-last list shape.
-        friction_visit((*(*mo).subsector.cast::<subsector_t>()).sector as *mut SectorT);
+        let mut node = (*mo).touching_sectorlist
+            as *mut crate::doom::p_map::secnodes::msecnode_t;
+        while !node.is_null()
+        {
+            friction_visit((*node).m_sector as *mut SectorT);
+            node = (*node).m_tnext;
+        }
 
         friction = SWEEP_ACC_FRICTION;
         movefactor = SWEEP_ACC_FACTOR;
@@ -810,7 +821,7 @@ pub(crate) unsafe fn get_move_factor_boom(mo: *mut mobj_t) -> c_int
 
     if !boom_bug_compat()
         && variable_friction()
-        && (*mo).flags as c_int & (MF_NOGRAVITY | MF_NOCLIP) == 0
+        && (*mo).flags & (MF_NOGRAVITY | MF_NOCLIP) == 0
     {
         let friction = thing_friction(mo);
         if friction == ORIG_FRICTION
@@ -857,9 +868,9 @@ pub(crate) unsafe fn get_move_factor_boom(mo: *mut mobj_t) -> c_int
 /// recorded a blocker).
 pub(crate) unsafe fn mbf_ice_wall_bounce(mo: *mut mobj_t, blockline: *mut line_t) -> bool
 {
-    (*mo).flags as c_int & MF_MISSILE == 0
+    (*mo).flags & MF_MISSILE == 0
         && mbf_engine_fixes()
-        && ((*mo).flags as c_int & MF_BOUNCES != 0
+        && ((*mo).flags & MF_BOUNCES != 0
             || ((*mo).player.is_null()
                 && !blockline.is_null()
                 && variable_friction()
@@ -1204,13 +1215,22 @@ mod tests
             let thrust_after_reset = get_move_factor_boom(&mut thing);
 
             // -- MBF: the same sector through P_GetFriction, no reset --
+            // The MBF enumeration walks the thing's msecnode
+            // touching_sectorlist (the campaign's tic-16696 ruling), so
+            // the test hands the thing a one-node list over sector 1.
             set_live_complevel(Complevel::Mbf);
             latch_boom_demo_state(
                 false,
                 BoomOptions { variable_friction: 1, ..Default::default() }
             );
+            let mut touch_node: crate::doom::p_map::secnodes::msecnode_t =
+                std::mem::zeroed();
+            touch_node.m_sector = sectors.offset(1) as *mut _;
+            let ts_before = thing.touching_sectorlist;
+            thing.touching_sectorlist = &mut touch_node as *mut _ as *mut std::ffi::c_void;
             let (fr, mf) = get_move_factor_mbf(&mut thing);
             let friction_after_factor_reset = thing_friction(&mut thing);
+            thing.touching_sectorlist = ts_before;
 
             // -- Vanilla: the frozen arms (no engine, no assignment) --
             // The wipe first: the Boom leg's cache entry lingers by

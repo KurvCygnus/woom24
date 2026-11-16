@@ -56,9 +56,21 @@ pub extern "C" fn P_CalcHeight(player: *mut PlayerT)
             Some(o) => o.player_bobbing != 0,
             None => true,
         };
+        // killough 10/98 (mbf p_user.c:220-227): at the MBF tiers the bob
+        // amplitude reads the PLAYER momentum fields (the player-applied
+        // thrust accumulated by P_Bob) rather than the mobj's true
+        // momentum -- conveyors and ice no longer bob the view. The
+        // `player_bobbing` byte decides at both tiers.
         let mut bob: fixed_t = if bobbing
         {
-            bob_amplitude((*mo).momx, (*mo).momy)
+            if crate::doom::compat::queries::mbf_engine_fixes()
+            {
+                bob_amplitude((*player).momx, (*player).momy)
+            }
+            else
+            {
+                bob_amplitude((*mo).momx, (*mo).momy)
+            }
         }
         else
         {

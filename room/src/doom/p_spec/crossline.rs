@@ -4,8 +4,6 @@
 //! the `P_CrossSpecialLine` / `P_ShootSpecialLine` half of
 //! `vendor/doomgeneric/p_spec.c`.
 
-use std::ffi::c_int;
-
 use crate::doom::c_ffi::{line_t, mobj_t};
 use crate::doom::g_game::{G_ExitLevel, G_SecretExitLevel};
 use crate::doom::info::{MT_BFG, MT_BRUISERSHOT, MT_HEADSHOT, MT_PLASMA, MT_ROCKET, MT_TROOPSHOT};
@@ -17,20 +15,22 @@ use crate::doom::p_plats::{EV_DoPlat, EV_StopPlat};
 use crate::doom::p_setup::lines;
 use crate::doom::p_switch::P_ChangeSwitchTexture;
 use crate::doom::p_telept::EV_Teleport;
-
+use std::ffi::c_int;
 use super::consts::{
     blazeDWUS, build8, crushAndRaise, downWaitUpStay, fastCrushAndRaise, lowerAndChange,
     lowerAndCrush, lowerFloor, lowerFloorToLowest, perpetualRaise, raiseFloor, raiseFloor24,
     raiseFloor24AndChange, raiseFloorCrush, raiseFloorToNearest, raiseFloorTurbo, raiseToHighest,
     raiseToNearestAndChange, raiseToTexture, silentCrushAndRaise, turbo16, turboLower,
     vld_blazeClose, vld_blazeOpen, vld_blazeRaise, vld_close, vld_close30ThenOpen, vld_normal,
-    vld_open,
+    vld_open
 };
 
 /// `line_t` as seen by `p_lights` - `#[repr(C)]` layout identical to `c_ffi::line_t`.
 type LightsLine = crate::doom::p_lights::line_t;
+
 /// `line_t` as seen by `p_telept` - `#[repr(C)]` layout identical to `c_ffi::line_t`.
 type TeleptLine = crate::doom::p_telept::line_t;
+
 /// `mobj_t` as seen by `p_telept` - `#[repr(C)]` layout identical to `c_ffi::mobj_t`.
 type TeleptMobj = crate::doom::p_telept::mobj_t;
 
@@ -46,7 +46,9 @@ type TeleptMobj = crate::doom::p_telept::mobj_t;
 pub unsafe fn check_tag(line: *const line_t) -> bool
 {
     if !crate::doom::compat::queries::zero_tags() { return true; }
+
     if (*line).tag != 0 { return true; }
+
     matches!(
         (*line).special as c_int,
         // Manual doors
@@ -118,11 +120,13 @@ pub unsafe extern "C" fn cross_special_line(linenum: c_int, side: c_int, thing: 
     if (*thing).player.is_null()
     {
         let mut ok = 0;
+
         match (*line).special as c_int
         {
             39 | 97 | 125 | 126 | 4 | 10 | 88 => ok = 1,
             _ => {}
         }
+
         if ok == 0 { return; }
     }
 
@@ -134,98 +138,136 @@ pub unsafe extern "C" fn cross_special_line(linenum: c_int, side: c_int, thing: 
     {
         2 =>
         {
-            EV_DoDoor(line as *mut LightsLine, vld_open);
-            (*line).special = 0;
+            if EV_DoDoor(line as *mut LightsLine, vld_open) != 0 || demo_compatibility()
+            {
+                (*line).special = 0;
+            }
         }
         3 =>
         {
-            EV_DoDoor(line as *mut LightsLine, vld_close);
-            (*line).special = 0;
+            if EV_DoDoor(line as *mut LightsLine, vld_close) != 0 || demo_compatibility()
+            {
+                (*line).special = 0;
+            }
         }
         4 =>
         {
-            EV_DoDoor(line as *mut LightsLine, vld_normal);
-            (*line).special = 0;
+            if EV_DoDoor(line as *mut LightsLine, vld_normal) != 0 || demo_compatibility()
+            {
+                (*line).special = 0;
+            }
         }
         5 =>
         {
-            EV_DoFloor(line as *mut LightsLine, raiseFloor);
-            (*line).special = 0;
+            if EV_DoFloor(line as *mut LightsLine, raiseFloor) != 0 || demo_compatibility()
+            {
+                (*line).special = 0;
+            }
         }
         6 =>
         {
-            EV_DoCeiling(line as *mut LightsLine, fastCrushAndRaise);
-            (*line).special = 0;
+            if EV_DoCeiling(line as *mut LightsLine, fastCrushAndRaise) != 0 || demo_compatibility()
+            {
+                (*line).special = 0;
+            }
         }
         8 =>
         {
-            EV_BuildStairs(line as *mut LightsLine, build8);
-            (*line).special = 0;
+            if EV_BuildStairs(line as *mut LightsLine, build8) != 0 || demo_compatibility()
+            {
+                (*line).special = 0;
+            }
         }
         10 =>
         {
-            EV_DoPlat(line as *mut LightsLine, downWaitUpStay, 0);
-            (*line).special = 0;
+            if EV_DoPlat(line as *mut LightsLine, downWaitUpStay, 0) != 0 || demo_compatibility()
+            {
+                (*line).special = 0;
+            }
         }
         12 =>
         {
-            EV_LightTurnOn(line as *mut LightsLine, 0);
-            (*line).special = 0;
+            if EV_LightTurnOn(line as *mut LightsLine, 0) != 0 || demo_compatibility()
+            {
+                (*line).special = 0;
+            }
         }
         13 =>
         {
-            EV_LightTurnOn(line as *mut LightsLine, 255);
-            (*line).special = 0;
+            if EV_LightTurnOn(line as *mut LightsLine, 255) != 0 || demo_compatibility()
+            {
+                (*line).special = 0;
+            }
         }
         16 =>
         {
-            EV_DoDoor(line as *mut LightsLine, vld_close30ThenOpen);
-            (*line).special = 0;
+            if EV_DoDoor(line as *mut LightsLine, vld_close30ThenOpen) != 0 || demo_compatibility()
+            {
+                (*line).special = 0;
+            }
         }
         17 =>
         {
-            EV_StartLightStrobing(line as *mut LightsLine);
-            (*line).special = 0;
+            if EV_StartLightStrobing(line as *mut LightsLine) != 0 || demo_compatibility()
+            {
+                (*line).special = 0;
+            }
         }
         19 =>
         {
-            EV_DoFloor(line as *mut LightsLine, lowerFloor);
-            (*line).special = 0;
+            if EV_DoFloor(line as *mut LightsLine, lowerFloor) != 0 || demo_compatibility()
+            {
+                (*line).special = 0;
+            }
         }
         22 =>
         {
-            EV_DoPlat(line as *mut LightsLine, raiseToNearestAndChange, 0);
-            (*line).special = 0;
+            if EV_DoPlat(line as *mut LightsLine, raiseToNearestAndChange, 0) != 0 || demo_compatibility()
+            {
+                (*line).special = 0;
+            }
         }
         25 =>
         {
-            EV_DoCeiling(line as *mut LightsLine, crushAndRaise);
-            (*line).special = 0;
+            if EV_DoCeiling(line as *mut LightsLine, crushAndRaise) != 0 || demo_compatibility()
+            {
+                (*line).special = 0;
+            }
         }
         30 =>
         {
-            EV_DoFloor(line as *mut LightsLine, raiseToTexture);
-            (*line).special = 0;
+            if EV_DoFloor(line as *mut LightsLine, raiseToTexture) != 0 || demo_compatibility()
+            {
+                (*line).special = 0;
+            }
         }
         35 =>
         {
-            EV_LightTurnOn(line as *mut LightsLine, 35);
-            (*line).special = 0;
+            if EV_LightTurnOn(line as *mut LightsLine, 35) != 0 || demo_compatibility()
+            {
+                (*line).special = 0;
+            }
         }
         36 =>
         {
-            EV_DoFloor(line as *mut LightsLine, turboLower);
-            (*line).special = 0;
+            if EV_DoFloor(line as *mut LightsLine, turboLower) != 0 || demo_compatibility()
+            {
+                (*line).special = 0;
+            }
         }
         37 =>
         {
-            EV_DoFloor(line as *mut LightsLine, lowerAndChange);
-            (*line).special = 0;
+            if EV_DoFloor(line as *mut LightsLine, lowerAndChange) != 0 || demo_compatibility()
+            {
+                (*line).special = 0;
+            }
         }
         38 =>
         {
-            EV_DoFloor(line as *mut LightsLine, lowerFloorToLowest);
-            (*line).special = 0;
+            if EV_DoFloor(line as *mut LightsLine, lowerFloorToLowest) != 0 || demo_compatibility()
+            {
+                (*line).special = 0;
+            }
         }
         39 =>
         {
@@ -234,80 +276,120 @@ pub unsafe extern "C" fn cross_special_line(linenum: c_int, side: c_int, thing: 
         }
         40 =>
         {
-            EV_DoCeiling(line as *mut LightsLine, raiseToHighest);
-            EV_DoFloor(line as *mut LightsLine, lowerFloorToLowest);
-            (*line).special = 0;
+            // jff 02/12/98 (dsda p_spec.c:1918-1929): the vanilla-compat
+            // arm runs both movers and clears unconditionally; the Boom+
+            // arm clears only when the ceiling mover actually acted.
+            if demo_compatibility()
+            {
+                EV_DoCeiling(line as *mut LightsLine, raiseToHighest);
+                if EV_DoFloor(line as *mut LightsLine, lowerFloorToLowest) != 0 || demo_compatibility()
+            {
+                (*line).special = 0;
+            }
+            }
+            else if EV_DoCeiling(line as *mut LightsLine, raiseToHighest) != 0
+            {
+                (*line).special = 0;
+            }
         }
         44 =>
         {
-            EV_DoCeiling(line as *mut LightsLine, lowerAndCrush);
-            (*line).special = 0;
+            if EV_DoCeiling(line as *mut LightsLine, lowerAndCrush) != 0 || demo_compatibility()
+            {
+                (*line).special = 0;
+            }
         }
         52 => { G_ExitLevel(); }
         53 =>
         {
-            EV_DoPlat(line as *mut LightsLine, perpetualRaise, 0);
-            (*line).special = 0;
+            if EV_DoPlat(line as *mut LightsLine, perpetualRaise, 0) != 0 || demo_compatibility()
+            {
+                (*line).special = 0;
+            }
         }
         54 =>
         {
-            EV_StopPlat(line as *mut LightsLine);
-            (*line).special = 0;
+            if EV_StopPlat(line as *mut LightsLine) != 0 || demo_compatibility()
+            {
+                (*line).special = 0;
+            }
         }
         56 =>
         {
-            EV_DoFloor(line as *mut LightsLine, raiseFloorCrush);
-            (*line).special = 0;
+            if EV_DoFloor(line as *mut LightsLine, raiseFloorCrush) != 0 || demo_compatibility()
+            {
+                (*line).special = 0;
+            }
         }
         57 =>
         {
-            EV_CeilingCrushStop(line as *mut LightsLine);
-            (*line).special = 0;
+            if EV_CeilingCrushStop(line as *mut LightsLine) != 0 || demo_compatibility()
+            {
+                (*line).special = 0;
+            }
         }
         58 =>
         {
-            EV_DoFloor(line as *mut LightsLine, raiseFloor24);
-            (*line).special = 0;
+            if EV_DoFloor(line as *mut LightsLine, raiseFloor24) != 0 || demo_compatibility()
+            {
+                (*line).special = 0;
+            }
         }
         59 =>
         {
-            EV_DoFloor(line as *mut LightsLine, raiseFloor24AndChange);
-            (*line).special = 0;
+            if EV_DoFloor(line as *mut LightsLine, raiseFloor24AndChange) != 0 || demo_compatibility()
+            {
+                (*line).special = 0;
+            }
         }
         104 =>
         {
-            EV_TurnTagLightsOff(line as *mut LightsLine);
-            (*line).special = 0;
+            if EV_TurnTagLightsOff(line as *mut LightsLine) != 0 || demo_compatibility()
+            {
+                (*line).special = 0;
+            }
         }
         108 =>
         {
-            EV_DoDoor(line as *mut LightsLine, vld_blazeRaise);
-            (*line).special = 0;
+            if EV_DoDoor(line as *mut LightsLine, vld_blazeRaise) != 0 || demo_compatibility()
+            {
+                (*line).special = 0;
+            }
         }
         109 =>
         {
-            EV_DoDoor(line as *mut LightsLine, vld_blazeOpen);
-            (*line).special = 0;
+            if EV_DoDoor(line as *mut LightsLine, vld_blazeOpen) != 0 || demo_compatibility()
+            {
+                (*line).special = 0;
+            }
         }
         100 =>
         {
-            EV_BuildStairs(line as *mut LightsLine, turbo16);
-            (*line).special = 0;
+            if EV_BuildStairs(line as *mut LightsLine, turbo16) != 0 || demo_compatibility()
+            {
+                (*line).special = 0;
+            }
         }
         110 =>
         {
-            EV_DoDoor(line as *mut LightsLine, vld_blazeClose);
-            (*line).special = 0;
+            if EV_DoDoor(line as *mut LightsLine, vld_blazeClose) != 0 || demo_compatibility()
+            {
+                (*line).special = 0;
+            }
         }
         119 =>
         {
-            EV_DoFloor(line as *mut LightsLine, raiseFloorToNearest);
-            (*line).special = 0;
+            if EV_DoFloor(line as *mut LightsLine, raiseFloorToNearest) != 0 || demo_compatibility()
+            {
+                (*line).special = 0;
+            }
         }
         121 =>
         {
-            EV_DoPlat(line as *mut LightsLine, blazeDWUS, 0);
-            (*line).special = 0;
+            if EV_DoPlat(line as *mut LightsLine, blazeDWUS, 0) != 0 || demo_compatibility()
+            {
+                (*line).special = 0;
+            }
         }
         124 => { G_SecretExitLevel(); }
         125 if (*thing).player.is_null() =>
@@ -317,13 +399,17 @@ pub unsafe extern "C" fn cross_special_line(linenum: c_int, side: c_int, thing: 
         }
         130 =>
         {
-            EV_DoFloor(line as *mut LightsLine, raiseFloorTurbo);
-            (*line).special = 0;
+            if EV_DoFloor(line as *mut LightsLine, raiseFloorTurbo) != 0 || demo_compatibility()
+            {
+                (*line).special = 0;
+            }
         }
         141 =>
         {
-            EV_DoCeiling(line as *mut LightsLine, silentCrushAndRaise);
-            (*line).special = 0;
+            if EV_DoCeiling(line as *mut LightsLine, silentCrushAndRaise) != 0 || demo_compatibility()
+            {
+                (*line).special = 0;
+            }
         }
         // RETRIGGERS
         72 => { EV_DoCeiling(line as *mut LightsLine, lowerAndCrush); }
@@ -395,7 +481,9 @@ pub unsafe extern "C" fn shoot_special_line(thing: *mut mobj_t, line: *mut line_
     if (*thing).player.is_null()
     {
         let mut ok = 0;
-        if(*line).special as c_int == 46 { ok = 1 }
+
+        if (*line).special as c_int == 46 { ok = 1 }
+
         if ok == 0 { return; }
     }
 
@@ -428,9 +516,13 @@ pub unsafe extern "C" fn shoot_special_line(thing: *mut mobj_t, line: *mut line_
 mod tests
 {
     use super::check_tag;
+
     use crate::doom::compat::complevel::{set_live_complevel, Complevel};
+
     use crate::doom::compat::demo::{clear_boom_demo_state, latch_boom_demo_state};
+
     use crate::doom::c_ffi::line_t;
+
     use crate::doom::violations::ENGINE_STATICS_TEST_LOCK;
 
     /// boom p_spec.c:964-1023 at the branch level: vanilla lets every
@@ -441,19 +533,23 @@ mod tests
     #[test]
     fn zero_tag_gate_follows_the_reference_lists()
     {
-        let _g = ENGINE_STATICS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-
+        let _g                     = ENGINE_STATICS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let mut restricted: line_t = unsafe { std::mem::zeroed() };
-        restricted.tag = 0;
+
+        restricted.tag =     0;
         restricted.special = 2; // W1 open door: NOT on the zero-tag list
+
         let mut allowed: line_t = unsafe { std::mem::zeroed() };
-        allowed.tag = 0;
+
+        allowed.tag =     0;
         allowed.special = 11; // S1 exit: on the list
+
         let mut tagged: line_t = unsafe { std::mem::zeroed() };
-        tagged.tag = 7;
+
+        tagged.tag =     7;
         tagged.special = 2;
 
-        unsafe
+        unsafe 
         {
             // Vanilla: no gate at all.
             set_live_complevel(Complevel::Vanilla);
@@ -478,3 +574,14 @@ mod tests
         }
     }
 }
+
+// dsda `doomstat.h:71`: `demo_compatibility` = compatibility_level <
+// boom_compatibility_compatibility -- true only for genuine vanilla
+// demos. The jff 02/12/98 W1-clear fix (`dsda p_spec.c:1858-2040`,
+// mirrored here) qualifies every walk-over `line->special = 0` with it:
+// at the Boom+ tiers a failed EV_ (the sector already at target or the
+// mover already active) leaves the special ARMED, so the line keeps
+// feeding the spechit push site (`ld->special != 0`) that P_Move's
+// fail path reads (`dsda p_enemy.c:470-472`) -- the HR tic-16696
+// numspechit 1-vs-0 divergence.
+fn demo_compatibility() -> bool { crate::doom::compat::complevel::live_complevel() == crate::doom::compat::complevel::Complevel::Vanilla }

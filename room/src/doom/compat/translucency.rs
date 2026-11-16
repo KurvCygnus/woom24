@@ -36,7 +36,7 @@ use super::queries::boom_translucency;
 /// different constant in the reference family; this tree models the
 /// dsda shape because the compatibility pass is dsda's mechanism and
 /// the renderer here has no translucent arm for either value.
-pub const MF_TRANSLUCENT: c_int = 0x4000_0000;
+pub const MF_TRANSLUCENT: i64 = 0x4000_0000;
 
 /// The 17 predefined types (`d_deh.c:1592-1596`), in reference order:
 /// `MT_FIRE, MT_SMOKE, MT_FATSHOT, MT_BRUISERSHOT, MT_SPAWNFIRE,
@@ -109,14 +109,14 @@ mod tests
     // edited-bits set; the table is otherwise engine-boot data.
     struct TranslucencyGuard
     {
-        saved: Vec<(usize, i32)>,
+        saved: Vec<(usize, i64)>,
     }
 
     impl TranslucencyGuard
     {
         unsafe fn take() -> Self
         {
-            let saved = PREDEFINED_TRANSLUCENCY.iter().map(|&t| (t as usize, mobjinfo[t as usize].flags)).collect();
+            let saved = PREDEFINED_TRANSLUCENCY.iter().map(|&t| (t as usize, mobjinfo[t as usize].flags)).collect::<Vec<(usize, i64)>>();
             // Deh-applier tests elsewhere in the binary mark edited bits
             // on the shared statics; this module's premises need the
             // clean boot state.
@@ -192,6 +192,8 @@ mod tests
                 assert_eq!(mobjinfo[index].flags & MF_TRANSLUCENT, 0, "type {} is outside the predefined set", index);
             }
         }
+        // restore the process-default tier: this test's set must not leak
+        set_live_complevel(Complevel::Vanilla);
     }
 
     #[test]
@@ -217,5 +219,7 @@ mod tests
                 assert_ne!(mobjinfo[t as usize].flags & MF_TRANSLUCENT, 0, "type {} still carries the bit", t);
             }
         }
+        // restore the process-default tier: this test's set must not leak
+        set_live_complevel(Complevel::Vanilla);
     }
 }

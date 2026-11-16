@@ -99,21 +99,19 @@ pub unsafe extern "C" fn spawn_player(mthing: *mut mapthing_t)
 
     let p = &mut players[(mthing.r#type - 1) as usize] as *mut PlayerT;
 
-    eprintln!("SPAWNPLAYER before reborn");
     if(*p).playerstate == PST_REBORN { G_PlayerReborn(mthing.r#type as c_int - 1); }
-    eprintln!("SPAWNPLAYER after reborn");
 
     let x = (mthing.x as c_int) << FRACBITS;
     let y = (mthing.y as c_int) << FRACBITS;
     let z = ONFLOORZ;
-    eprintln!("SPAWNPLAYER before mobj");
     let mobj = spawn_mobj(x, y, z, MT_PLAYER);
-    eprintln!("SPAWNPLAYER after mobj");
 
-    if mthing.r#type > 1 { (*mobj).flags |= ((mthing.r#type - 1) as c_int) << MF_TRANSSHIFT; }
+    if mthing.r#type > 1 { (*mobj).flags |= ((mthing.r#type - 1) as i64) << MF_TRANSSHIFT; }
 
     (*mobj).angle = mapthing_angle_quantize(mthing.angle as u32);
     (*mobj).player = p as *mut crate::doom::p_telept::player_s;
+    // dsda `p_mobj.c:2165`: the spawn seeds the view-smooth prev angle.
+    (*p).prev_viewangle = (*mobj).angle;
     (*mobj).health = (*p).health;
 
     (*p).mo = mobj as *mut crate::doom::d_player::mobj_t;
@@ -125,19 +123,19 @@ pub unsafe extern "C" fn spawn_player(mthing: *mut mapthing_t)
     (*p).extralight = 0;
     (*p).fixedcolormap = 0;
     (*p).viewheight = VIEWHEIGHT;
+    // killough 10/98 (dsda `p_mobj.c:2186`): initialize the bobbing
+    // momentum to 0 at every spawn.
+    (*p).momx = 0;
+    (*p).momy = 0;
 
-    eprintln!("SPAWNPLAYER before psprites");
     P_SetupPsprites(p);
-    eprintln!("SPAWNPLAYER after psprites");
 
     if deathmatch != 0 { for i in 0..crate::doom::d_player::NUMCARDS { (*p).cards[i] = 1; } }
 
     if mthing.r#type as c_int - 1 == consoleplayer
     {
-        eprintln!("SPAWNPLAYER before ST/HU");
         ST_Start();
         HU_Start();
-        eprintln!("SPAWNPLAYER after ST/HU");
     }
 }
 
@@ -181,9 +179,6 @@ pub unsafe extern "C" fn spawn_map_thing(mthing: *mut mapthing_t)
 {
     let mthing = &mut *mthing;
     let mut i: usize;
-    let dbg_type = mthing.r#type;
-    let dbg_opt = mthing.options;
-    eprintln!("SPAWNTHING type={} opt={}", dbg_type, dbg_opt);
 
     if mthing.r#type as c_int == 11
     {

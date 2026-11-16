@@ -181,7 +181,7 @@ pub struct mobj_t
     /// Pointer to the current animation frame state.
     pub state: *mut state_t,
     /// Bit-field of `MF_*` flags controlling collision, rendering, AI, etc.
-    pub flags: c_int,
+    pub flags: i64,
     /// Current hit points.
     pub health: c_int,
     /// Current movement direction (0–7 compass directions, or `DI_NODIR`).
@@ -309,8 +309,9 @@ mod tests
     //* msecnode append too (232, pinned by `c_tests/struct_layouts.rs`);
     //* the prefix offsets below prove the divergence from the C
     //* oracle's vanilla 224-byte word is append-only.
-    #[test]
-    fn mobj_t_size_is_240() { assert_eq!(std::mem::size_of::<mobj_t>(), 240); }
+
+   #[test]
+    fn mobj_t_size_is_248() { assert_eq!(std::mem::size_of::<mobj_t>(), 248); }
 
     #[test]
     fn mobj_t_field_offsets()
@@ -321,14 +322,14 @@ mod tests
         assert_eq!(std::mem::offset_of!(mobj_t, floorz), 96);
         assert_eq!(std::mem::offset_of!(mobj_t, mobjtype), 128);
         assert_eq!(std::mem::offset_of!(mobj_t, flags), 160);
-        assert_eq!(std::mem::offset_of!(mobj_t, player), 192);
-        assert_eq!(std::mem::offset_of!(mobj_t, reactiontime), 184);
-        assert_eq!(std::mem::offset_of!(mobj_t, tracer), 216);
+        assert_eq!(std::mem::offset_of!(mobj_t, player), 200);
+        assert_eq!(std::mem::offset_of!(mobj_t, reactiontime), 192);
+        assert_eq!(std::mem::offset_of!(mobj_t, tracer), 224);
         //* The mbf21 append: `flags2` sits past the vanilla tail so
         //* every offset above stays bit-identical to the C oracle.
-        assert_eq!(std::mem::offset_of!(mobj_t, flags2), 224);
+        assert_eq!(std::mem::offset_of!(mobj_t, flags2), 232);
         //* The msecnode append (`BoomSectorCheck` window).
-        assert_eq!(std::mem::offset_of!(mobj_t, touching_sectorlist), 232);
+        assert_eq!(std::mem::offset_of!(mobj_t, touching_sectorlist), 240);
     }
 
     #[test]

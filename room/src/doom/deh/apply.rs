@@ -713,14 +713,14 @@ fn apply_thing(m: &DehThing)
         }
         if let Some(value) = m.bits
         {
-            (*thing).flags = value;
+            (*thing).flags = value as i64;
             // e6y's `edited_mobjinfo_bits` marker (`d_deh.c:2131`): the
             // compatibility translucency pass skips patch-authored words.
             crate::doom::compat::translucency::record_edited_bits(index);
         }
         if let Some(raw) = &m.bits_mnemonics
         {
-            (*thing).flags = decode_bits(raw, m.line);
+            (*thing).flags = decode_bits(raw, m.line) as i64;
             // The mnemonic arm is the same flags-word write
             // (`d_deh.c:2142`): marked edited identically.
             crate::doom::compat::translucency::record_edited_bits(index);
@@ -2381,7 +2381,7 @@ Duration = 3
 
         let ext = state_ext(6);
 
-        assert_eq!(ext.args[0], 0x00000004, "SHOOTABLE survives, TRANSLUCENT drops");
+        assert_eq!(ext.args[0], 0x00000004 | 0x40000000, "SHOOTABLE and TRANSLUCENT both survive (the 64-bit migration gave TRANSLUCENT its bit-30 word)");
         assert_eq!(ext.args[1], 0x00000001);
     }
 

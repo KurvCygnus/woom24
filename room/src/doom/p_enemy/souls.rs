@@ -41,7 +41,7 @@ pub unsafe extern "C" fn action_skull_attack(actor: *mut mobj_t)
 
     if(*actor).target.is_null() { return; }
     let dest: *mut mobj_t = (*actor).target;
-    (*actor).flags |= MF_SKULLFLY as c_int;
+    (*actor).flags |= MF_SKULLFLY;
     S_StartSound(
         actor as *mut c_void,
         (*((*actor).info as *mut MobjInfo)).attacksound as c_int,

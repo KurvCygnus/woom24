@@ -217,7 +217,7 @@ pub struct mobj_t {
     pub tics: c_int,
     _pad3: [u8; 4],
     pub state: *mut state_t,
-    pub flags: c_int,
+    pub flags: i64,
     pub health: c_int,
     pub movedir: c_int,
     pub movecount: c_int,

@@ -438,95 +438,106 @@ pub use crate::doom::statenum::*;
 
 /// `MF_SPECIAL`: pick-up item that gives the toucher something (ammo,
 /// keys, weapons, ...). `P_TouchSpecialThing` reacts to this flag.
-pub const MF_SPECIAL: c_int = 0x00000001;
+pub const MF_SPECIAL: i64 = 0x00000001;
 /// `MF_SOLID`: blocks other things from passing through. Most actors set
 /// this; bullets, fog and gibs do not.
-pub const MF_SOLID: c_int = 0x00000002;
+pub const MF_SOLID: i64 = 0x00000002;
 /// `MF_SHOOTABLE`: can be damaged. Monsters, players, and barrels set
 /// this; props and projectiles do not.
-pub const MF_SHOOTABLE: c_int = 0x00000004;
+pub const MF_SHOOTABLE: i64 = 0x00000004;
 /// `MF_NOSECTOR`: don't link into the sector's thing list. Used by
 /// non-interactive sprites (fog, splashes) to skip subsector traversal
 /// during collision detection.
-pub const MF_NOSECTOR: c_int = 0x00000008;
+pub const MF_NOSECTOR: i64 = 0x00000008;
 /// `MF_NOBLOCKMAP`: don't link into the blockmap. Combined with
 /// `MF_NOSECTOR` this hides the actor from every spatial query.
-pub const MF_NOBLOCKMAP: c_int = 0x00000010;
+pub const MF_NOBLOCKMAP: i64 = 0x00000010;
 /// `MF_AMBUSH`: monster will not wake from far-away gunfire (deaf flag
 /// from the WAD thing flags).
-pub const MF_AMBUSH: c_int = 0x00000020;
+pub const MF_AMBUSH: i64 = 0x00000020;
 /// `MF_JUSTHIT`: monster was just hit and will retaliate on its next
 /// think. Cleared after one tick.
-pub const MF_JUSTHIT: c_int = 0x00000040;
+pub const MF_JUSTHIT: i64 = 0x00000040;
 /// `MF_JUSTATTACKED`: monster just attacked and should pause one tic
 /// before chasing again (anti-zigzag).
-pub const MF_JUSTATTACKED: c_int = 0x00000080;
+pub const MF_JUSTATTACKED: i64 = 0x00000080;
 /// `MF_SPAWNCEILING`: hangs from the ceiling instead of resting on the
 /// floor. Used by hanging-corpse decorations.
-pub const MF_SPAWNCEILING: c_int = 0x00000100;
+pub const MF_SPAWNCEILING: i64 = 0x00000100;
 /// `MF_NOGRAVITY`: does not fall. Set on projectiles, lost souls, fog.
-pub const MF_NOGRAVITY: c_int = 0x00000200;
+pub const MF_NOGRAVITY: i64 = 0x00000200;
 /// `MF_DROPOFF`: allowed to walk off ledges that are normally
 /// off-limits to monsters.
-pub const MF_DROPOFF: c_int = 0x00000400;
+pub const MF_DROPOFF: i64 = 0x00000400;
 /// `MF_PICKUP`: this is the *player*; touching an `MF_SPECIAL` will
 /// pick it up.
-pub const MF_PICKUP: c_int = 0x00000800;
+pub const MF_PICKUP: i64 = 0x00000800;
 /// `MF_NOCLIP`: ignores all collision (debug / IDCLIP cheat).
-pub const MF_NOCLIP: c_int = 0x00001000;
+pub const MF_NOCLIP: i64 = 0x00001000;
 /// `MF_SLIDE`: slide along walls instead of stopping (player only).
-pub const MF_SLIDE: c_int = 0x00002000;
+pub const MF_SLIDE: i64 = 0x00002000;
 /// `MF_FLOAT`: actor can move vertically (Cacodemons, Lost Souls).
-pub const MF_FLOAT: c_int = 0x00004000;
+pub const MF_FLOAT: i64 = 0x00004000;
 /// `MF_TELEPORT`: don't cross teleport lines while moving (avoid
 /// reentry loops).
-pub const MF_TELEPORT: c_int = 0x00008000;
+pub const MF_TELEPORT: i64 = 0x00008000;
 /// `MF_MISSILE`: this is a projectile. Affects damage rules and
 /// collision response.
-pub const MF_MISSILE: c_int = 0x00010000;
+pub const MF_MISSILE: i64 = 0x00010000;
 /// `MF_DROPPED`: was dropped by a dying monster (so it does not
 /// respawn and gives half-ammo).
-pub const MF_DROPPED: c_int = 0x00020000;
+pub const MF_DROPPED: i64 = 0x00020000;
 /// `MF_SHADOW`: drawn fuzzy (Spectre / partial-invisibility).
-pub const MF_SHADOW: c_int = 0x00040000;
+pub const MF_SHADOW: i64 = 0x00040000;
 /// `MF_NOBLOOD`: does not bleed when hit (decorations, barrels).
-pub const MF_NOBLOOD: c_int = 0x00080000;
+pub const MF_NOBLOOD: i64 = 0x00080000;
 /// `MF_CORPSE`: lies flat on the ground; ignored by most collision
 /// checks.
-pub const MF_CORPSE: c_int = 0x00100000;
+pub const MF_CORPSE: i64 = 0x00100000;
+
+/// e6y's resurrection mark (`dsda p_mobj.h:221`,
+/// `MF_RESSURECTED 0x0000001000000000ull`): set on every monster the
+/// engine brings back to life (the Archvile heal tail, `p_enemy.c:2077`,
+/// and the map-thing respawn body, `p_mobj.c:1229`). Living sim state --
+/// it rides the mobj `flags` hash word; the `ALIVE()` consumer
+/// (`p_mobj.h:237`) is render-side only.
+pub const MF_RESSURECTED: i64 = 0x0000_0010_0000_0000;
 /// `MF_INFLOAT`: currently floating up or down to a target's altitude.
 /// Suppresses gravity for one tic.
-pub const MF_INFLOAT: c_int = 0x00200000;
+pub const MF_INFLOAT: i64 = 0x00200000;
 /// `MF_COUNTKILL`: counts toward the level's kill total on death.
-pub const MF_COUNTKILL: c_int = 0x00400000;
+pub const MF_COUNTKILL: i64 = 0x00400000;
 /// `MF_COUNTITEM`: counts toward the level's item total on pickup.
-pub const MF_COUNTITEM: c_int = 0x00800000;
+pub const MF_COUNTITEM: i64 = 0x00800000;
 /// `MF_SKULLFLY`: Lost Soul mid-charge. Disables gravity and damages
 /// on contact.
-pub const MF_SKULLFLY: c_int = 0x01000000;
+pub const MF_SKULLFLY: i64 = 0x01000000;
 /// `MF_NOTDMATCH`: don't spawn in deathmatch (key cards).
-pub const MF_NOTDMATCH: c_int = 0x02000000;
+pub const MF_NOTDMATCH: i64 = 0x02000000;
 /// `MF_TRANSLATION`: two-bit player colour translation mask
 /// (`MF_TRANSSHIFT`).
-pub const MF_TRANSLATION: c_int = 0x0c000000;
+pub const MF_TRANSLATION: i64 = 0x0c000000;
 /// Bit position of the [`MF_TRANSLATION`] field within `flags`.
 pub const MF_TRANSSHIFT: c_int = 26;
 /// `MF_TOUCHY`: dies when solids touch it (killough 11/98, `mbf
 /// p_mobj.h:201`). MBF-tier flag; no source sets it in this tree (the
 /// DEH thing-flag window) -- held so the spawn-time old-demo clear
 /// (`mbf p_mobj.c:676-677`) can name all three bits.
-pub const MF_TOUCHY: c_int = 0x10000000;
+pub const MF_TOUCHY: i64 = 0x1_00000000;
 /// `MF_BOUNCES`: beta BFG fireballs bounce (killough 7/11/98, `mbf
 /// p_mobj.h:202`). MBF-tier flag; same DEH-window status as
 /// [`MF_TOUCHY`].
-pub const MF_BOUNCES: c_int = 0x20000000;
+pub const MF_BOUNCES: i64 = 0x2_00000000;
 /// `MF_FRIEND`: friendly monster (killough 7/18/98, `mbf p_mobj.h:203`).
 /// Never present in the `mobjinfo` tables (vanilla tier is flag-clean by
 /// construction); set only at the MBF tier -- players at spawn (`mbf
 /// p_mobj.c:679-680`), `MTF_FRIEND` mapthings (`mbf p_mobj.c:1066-1072`),
 /// and the MBF inheritance sites (`mbf p_enemy.c:1627-1628`,
 /// `p_mobj.c:589`, `p_enemy.c:1954`, `p_enemy.c:2376`).
-pub const MF_FRIEND: c_int = 0x40000000;
+pub const MF_FRIEND: i64 = 0x4_00000000;
+/// Heretic-only (the doom rows never carry it); the P_MovePlayer
+/// ground-gate disjunct reads it for the cite.
+pub const MF_FLY: i64 = 0x2_0000000000;
 
 // Mobj type indices (from info.h mobjtype_t enum).
 /// `MT_PLAYER` (the player actor).
@@ -926,13 +937,13 @@ pub struct MobjInfo {
     /// Sound played periodically while the monster is wandering.
     pub activesound: Sfx,
     /// Bitmask of [`MF_*`](MF_SPECIAL) flags applied at spawn.
-    pub flags: c_int,
+    pub flags: i64,
     /// `S_*` index of the resurrection state (used by the Archvile),
     /// or `S_NULL` if the actor cannot be raised.
     pub raisestate: c_int,
 }
 
-const _: () = assert!(std::mem::size_of::<MobjInfo>() == 92);
+const _: () = assert!(std::mem::size_of::<MobjInfo>() == 104);
 const _: () = assert!(std::mem::offset_of!(MobjInfo, speed) == 60);
 
 // Layout guards for `state_t`. Field arithmetic, both models:
@@ -14214,9 +14225,9 @@ mod tests {
                     let name = parts[0].trim();
                     let val_str = parts[1].trim().trim_end_matches(',');
                     let expected = if val_str.starts_with("0x") {
-                        c_int::from_str_radix(&val_str[2..], 16).unwrap()
+                        i64::from_str_radix(&val_str[2..], 16).unwrap()
                     } else {
-                        val_str.parse::<c_int>().unwrap()
+                        val_str.parse::<i64>().unwrap()
                     };
                     let actual = match name {
                         "MF_SPECIAL" => MF_SPECIAL,
@@ -14246,7 +14257,7 @@ mod tests {
                         "MF_SKULLFLY" => MF_SKULLFLY,
                         "MF_NOTDMATCH" => MF_NOTDMATCH,
                         "MF_TRANSLATION" => MF_TRANSLATION,
-                        "MF_TRANSSHIFT" => MF_TRANSSHIFT,
+                        "MF_TRANSSHIFT" => MF_TRANSSHIFT as i64,
                         _ => panic!("unknown flag: {}", name),
                     };
                     assert_eq!(actual, expected, "{} mismatch against p_mobj.h", name);

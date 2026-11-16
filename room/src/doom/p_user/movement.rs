@@ -87,20 +87,94 @@ pub extern "C" fn P_MovePlayer(player: *mut PlayerT)
             2048
         };
 
-        if cmd.forwardmove != 0 && onground != 0 { P_Thrust(player, (*mo).angle, cmd.forwardmove as fixed_t * movefactor); }
-
-        if cmd.sidemove != 0 && onground != 0
+        // killough 10/98 (mbf p_user.c:389-437): the thrust and the bob
+        // are applied separately. The gate splits: below the Mbf tier the
+        // vanilla shape stands (thrust per axis with the onground check);
+        // at the Mbf tier the whole block gates on the command pair, the
+        // ground gate widens to BOUNCES|FLY, `P_Bob` accumulates the
+        // player momentum at `bobfactor` while the thrust uses
+        // `movefactor`, and the run-state switch lives inside the gate.
+        if crate::doom::compat::queries::mbf_engine_fixes()
         {
-            P_Thrust(
-                player,
-                (*mo).angle.wrapping_sub(ANG90),
-                cmd.sidemove as fixed_t * movefactor,
-            );
-        }
+            if cmd.forwardmove != 0 || cmd.sidemove != 0
+            {
+                if onground != 0
+                    || (*mo).flags & crate::doom::info::MF_BOUNCES != 0
+                    || (*mo).flags & crate::doom::info::MF_FLY != 0
+                {
+                    let movefactor: fixed_t =
+                        crate::doom::p_spec::friction::get_move_factor_mbf(mo).1 as fixed_t;
+                    // On sludge, bobbing depends on efficiency; on ice, on
+                    // effort (killough 11/98).
+                    let bobfactor: fixed_t = if crate::doom::p_spec::friction::get_friction(
+                        mo,
+                        std::ptr::null_mut(),
+                    ) < crate::doom::p_spec::friction::ORIG_FRICTION
+                    {
+                        movefactor
+                    }
+                    else
+                    {
+                        crate::doom::p_spec::friction::ORIG_FRICTION_FACTOR as fixed_t
+                    };
 
-        // C: player->mo->state == &states[S_PLAY]
-        let p_play = std::ptr::addr_of!(states[S_PLAY as usize]) as *const u8;
-        if(cmd.forwardmove != 0 || cmd.sidemove != 0) && (*mo).state as *const u8 == p_play { P_SetMobjState(mo, S_PLAY_RUN1); }
+                    if cmd.forwardmove != 0
+                    {
+                        // P_Bob: the player-applied momentum accumulation.
+                        let angle = ((*mo).angle >> ANGLETOFINESHIFT) as usize;
+                        (*player).momx += FixedMul(
+                            cmd.forwardmove as fixed_t * bobfactor,
+                            *finecosine.0.add(angle),
+                        );
+                        (*player).momy += FixedMul(
+                            cmd.forwardmove as fixed_t * bobfactor,
+                            finesine[angle],
+                        );
+                        P_Thrust(player, (*mo).angle, cmd.forwardmove as fixed_t * movefactor);
+                    }
+
+                    if cmd.sidemove != 0
+                    {
+                        // P_Bob at ANG90 off the view angle.
+                        let angle = ((*mo).angle.wrapping_sub(ANG90) >> ANGLETOFINESHIFT) as usize;
+                        (*player).momx += FixedMul(
+                            cmd.sidemove as fixed_t * bobfactor,
+                            *finecosine.0.add(angle),
+                        );
+                        (*player).momy += FixedMul(
+                            cmd.sidemove as fixed_t * bobfactor,
+                            finesine[angle],
+                        );
+                        P_Thrust(
+                            player,
+                            (*mo).angle.wrapping_sub(ANG90),
+                            cmd.sidemove as fixed_t * movefactor,
+                        );
+                    }
+                }
+
+                // C: player->mo->state == &states[S_PLAY]
+                let p_play = std::ptr::addr_of!(states[S_PLAY as usize]) as *const u8;
+                if (*mo).state as *const u8 == p_play { P_SetMobjState(mo, S_PLAY_RUN1); }
+            }
+        }
+        else
+        {
+            if cmd.forwardmove != 0 && onground != 0 { P_Thrust(player, (*mo).angle, cmd.forwardmove as fixed_t * movefactor); }
+
+            if cmd.sidemove != 0 && onground != 0
+            {
+                P_Thrust(
+                    player,
+                    (*mo).angle.wrapping_sub(ANG90),
+                    cmd.sidemove as fixed_t * movefactor,
+                );
+            }
+
+            // C: player->mo->state == &states[S_PLAY]
+            let p_play = std::ptr::addr_of!(states[S_PLAY as usize]) as *const u8;
+            if(cmd.forwardmove != 0 || cmd.sidemove != 0) && (*mo).state as *const u8 == p_play { P_SetMobjState(mo, S_PLAY_RUN1); }
+        }
     }
 }
 

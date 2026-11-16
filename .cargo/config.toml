@@ -1,0 +1,9 @@
+# The engine test suite runs against process-global statics (the
+# complevel latch, the boom demo state, the MBF21 options store, the
+# zone heap, the thinker caps) -- the engine itself is single-threaded
+# by design (determinism is a product constraint), and the parallel
+# harness races those statics across workers: one moving victim per
+# run, order-dependent. Serialize the harness; the suite is tiny and
+# determinism beats the parallel speedup.
+[env]
+RUST_TEST_THREADS = "1"

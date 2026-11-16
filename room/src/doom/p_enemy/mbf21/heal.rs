@@ -76,7 +76,7 @@ static mut HEAL_RADIUS: c_int = 0;
 /// [`vileobj`] and [`HEAL_RADIUS`] must have been set by [`heal_corpse`].
 unsafe extern "C" fn pit_mbf21_heal_check(thing: *mut mobj_t) -> Boolean
 {
-    if (*thing).flags & MF_CORPSE as c_int == 0 { return Boolean::TRUE; }
+    if (*thing).flags & MF_CORPSE == 0 { return Boolean::TRUE; }
 
     if (*thing).tics != -1 { return Boolean::TRUE; }
 
@@ -101,7 +101,7 @@ unsafe extern "C" fn pit_mbf21_heal_check(thing: *mut mobj_t) -> Boolean
 
         (*corpsehit).height = (*((*corpsehit).info as *mut MobjInfo)).height;
         (*corpsehit).radius = (*((*corpsehit).info as *mut MobjInfo)).radius;
-        (*corpsehit).flags |= MF_SOLID as c_int;
+        (*corpsehit).flags |= MF_SOLID;
 
         let check = Boolean::from_raw(
             P_CheckPosition(
@@ -113,7 +113,7 @@ unsafe extern "C" fn pit_mbf21_heal_check(thing: *mut mobj_t) -> Boolean
 
         (*corpsehit).height = height;
         (*corpsehit).radius = radius;
-        (*corpsehit).flags &= !MF_SOLID as c_int;
+        (*corpsehit).flags &= !MF_SOLID;
         check
     }
     else
@@ -243,6 +243,9 @@ unsafe fn heal_corpse(actor: *mut mobj_t, radius: c_int, healstate: c_int, heals
         // ! The exact below-Mbf value is therefore the plain info row.
         (*corpsehit).flags = (*info).flags;
     }
+    // e6y's resurrection mark (dsda `p_enemy.c:2077`) -- living flags
+    // state, hashed; see [`crate::doom::info::MF_RESSURECTED`].
+    (*corpsehit).flags |= crate::doom::info::MF_RESSURECTED;
 }
                     (*corpsehit).health = (*info).spawnhealth;
                     (*corpsehit).target = std::ptr::null_mut();
@@ -407,7 +410,13 @@ mod tests
             // info dimensions, not the vanilla `height <<= 2`.
             assert_eq!((*corpse).height, 56 * FRACUNIT, "raised at info height");
             assert_eq!((*corpse).radius, 16 * FRACUNIT, "raised at info radius");
-            assert_eq!((*corpse).flags, MF_COUNTKILL, "info flags, no FRIEND transfered");
+            // e6y's resurrection mark rides the same write (dsda
+            // `p_enemy.c:2077`, `flags |= MF_RESSURECTED`).
+            assert_eq!(
+                (*corpse).flags,
+                MF_COUNTKILL | crate::doom::info::MF_RESSURECTED,
+                "info flags, no FRIEND transfered, resurrection marked"
+            );
             assert_eq!((*corpse).health, 20, "raised at spawn health");
             assert!((*corpse).target.is_null(), "the raised corpse has no target");
             assert_eq!((*actor).reactiontime, 5, "the heal replaced A_Chase");

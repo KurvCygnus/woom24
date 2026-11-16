@@ -20,7 +20,7 @@ use crate::doom::d_mode::{commercial, shareware};
 use crate::doom::d_player::{PlayerT, PspdefT, NUMPSPRITES};
 use crate::doom::doomstat::gamemode;
 use crate::doom::info::{self, State, S_PLAY_ATK1};
-use crate::doom::m_fixed::{FixedMul, FRACBITS};
+use crate::doom::m_fixed::{FixedMul, FRACBITS, FRACUNIT};
 use crate::doom::p_enemy::P_NoiseAlert;
 use crate::doom::p_mobj::P_SetMobjState;
 use crate::doom::p_telept::mobj_t;
@@ -186,7 +186,18 @@ pub unsafe extern "C" fn P_BringUpWeapon(player: *mut PlayerT)
     let newstate = weaponinfo[(*player).pendingweapon as usize].upstate;
 
     (*player).pendingweapon = wp_nochange;
-    (*player).psprites[0].sy = WEAPONBOTTOM;
+    // killough 12/98 (dsda `p_pspr.c`, P_BringUpWeapon tail): at the MBF
+    // tiers the weapon starts raising from TWO units below the screen
+    // bottom so the pistol never draws visibly at the low point; the
+    // vanilla start stays byte-frozen below.
+    (*player).psprites[0].sy = if crate::doom::compat::queries::mbf_engine_fixes()
+    {
+        WEAPONBOTTOM + 2 * FRACUNIT
+    }
+    else
+    {
+        WEAPONBOTTOM
+    };
 
     P_SetPsprite(player, 0, newstate);
 }

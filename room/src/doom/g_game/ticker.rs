@@ -11,8 +11,6 @@
 
 #![allow(non_upper_case_globals, non_snake_case)]
 
-use std::ffi::{c_char, c_int};
-
 use crate::doom::am_map::AM_Ticker;
 use crate::doom::crt::c_snprintf1;
 use crate::doom::d_loop::{gametic, ticdup};
@@ -30,28 +28,27 @@ use crate::doom::s_sound::{S_PauseSound, S_ResumeSound};
 use crate::doom::st_stuff::ST_Ticker;
 use crate::doom::v_video::V_ScreenShot;
 use crate::doom::wi_stuff::{WI_End, WI_Ticker};
-
+use std::ffi::{c_char, c_int};
 use super::actions::{
     do_completed as G_DoCompleted, do_load_level as G_DoLoadLevel, do_new_game as G_DoNewGame,
-    do_world_done as G_DoWorldDone,
+    do_world_done as G_DoWorldDone
+};
+use super::consts::{
+    ga_completed, ga_loadgame, ga_loadlevel, ga_newgame, ga_nothing, ga_playdemo, ga_savegame,
+    ga_screenshot, ga_victory, ga_worlddone, BTS_PAUSE, BTS_SAVEGAME, BTS_SAVEMASK, BTS_SAVESHIFT,
+    BT_SPECIAL, BT_SPECIALMASK, GS_DEMOSCREEN, GS_FINALE, GS_INTERMISSION, GS_LEVEL, PST_REBORN
 };
 use super::demo::{
     do_play_demo as G_DoPlayDemo, read_demo_ticcmd as G_ReadDemoTiccmd,
-    write_demo_ticcmd as G_WriteDemoTiccmd,
+    write_demo_ticcmd as G_WriteDemoTiccmd
 };
 use super::responder::deh_string;
 use super::savegentry::{do_load_game as G_DoLoadGame, do_save_game as G_DoSaveGame};
 use super::spawn::do_reborn as G_DoReborn;
-
-use super::consts::{
-    ga_completed, ga_loadgame, ga_loadlevel, ga_newgame, ga_nothing, ga_playdemo, ga_savegame,
-    ga_screenshot, ga_victory, ga_worlddone, BTS_PAUSE, BTS_SAVEGAME, BTS_SAVEMASK, BTS_SAVESHIFT,
-    BT_SPECIAL, BT_SPECIALMASK, GS_DEMOSCREEN, GS_FINALE, GS_INTERMISSION, GS_LEVEL, PST_REBORN,
-};
 use super::state::{
     consoleplayer, consistancy, demoplayback, demorecording, gameaction, gamestate,
     mbf_pause_basetic_increment, netdemo, netgame, oldgamestate, paused, playeringame, players,
-    turbodetected, SAVEDESCRIPTION, SAVEGAMESLOT,
+    turbodetected, SAVEDESCRIPTION, SAVEGAMESLOT
 };
 
 // ---------------------------------------------------------------------------
@@ -143,6 +140,7 @@ pub unsafe extern "C" fn ticker()
             std::ptr::copy_nonoverlapping(netcmds.add(i), cmd, 1);
 
             if demoplayback != 0 { G_ReadDemoTiccmd(cmd); }
+
             if demorecording != 0 { G_WriteDemoTiccmd(cmd); }
 
             // Turbo detection
@@ -151,9 +149,12 @@ pub unsafe extern "C" fn ticker()
             //* The nested `M_snprintf_clamp(..., c_snprintf1(...))` looks
             //* wrong and is parity-correct -- vanilla's nested snprintf had
             //* the same shape. Never "fix" it (pre-split g_game.rs:1546-1555).
-            if(gametic & 31) == 0 &&
-                ((gametic >> 5) % MAXPLAYERS as c_int) == i as c_int &&
-                turbodetected[i] != 0
+            if (gametic & 31) ==
+                0 &&
+                ((gametic >> 5) % MAXPLAYERS as c_int) ==
+                i as c_int &&
+                turbodetected[i] !=
+                0
                 {
                     M_snprintf_clamp(
                         std::ptr::addr_of_mut!(TURBOMESSAGE[0]),
@@ -162,17 +163,20 @@ pub unsafe extern "C" fn ticker()
                             std::ptr::addr_of_mut!(TURBOMESSAGE[0]),
                             80,
                             c"%s is turbo!".as_ptr(),
-                            player_names[i],
-                        ),
+                            player_names[i]
+                        )
                     );
                     players[consoleplayer as usize].message = std::ptr::addr_of_mut!(TURBOMESSAGE[0]);
-                    turbodetected[i] = 0;
+                    turbodetected[i] =                        0;
                 }
 
             if netgame != 0 && netdemo == 0 && (gametic % ticdup) == 0
             {
-                if gametic > BACKUPTICS as c_int && consistancy[i][buf] != (*cmd).consistancy { I_Error(c"consistency failure (%i should be %i)".as_ptr()); }
+                if gametic > BACKUPTICS as c_int && consistancy[i][buf] != (*cmd).consistancy
+                    { I_Error(c"consistency failure (%i should be %i)".as_ptr()); }
+
                 let mo = players[i].mo as *mut mobj_t;
+
                 if !mo.is_null() { consistancy[i][buf] = (*mo).x as u8; }
                 else { consistancy[i][buf] = rndindex as u8; }
             }
@@ -185,6 +189,7 @@ pub unsafe extern "C" fn ticker()
         if playeringame[i] != 0
         {
             let buttons = players[i].cmd.buttons;
+
             if buttons & BT_SPECIAL != 0
             {
                 match buttons & BT_SPECIALMASK
@@ -216,6 +221,7 @@ pub unsafe extern "C" fn ticker()
 
     // Check if intermission screen just ended
     if oldgamestate == GS_INTERMISSION && gamestate != GS_INTERMISSION { WI_End(); }
+
     oldgamestate = gamestate;
 
     // Main game-state dispatch

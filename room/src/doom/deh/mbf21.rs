@@ -453,10 +453,10 @@ pub const STANDARD_MOBJ_FLAG_MNEMONICS: &[(&str, u64)] =
     ("NOTDMATCH", 0x02000000),
     ("TRANSLATION1", 0x04000000),
     ("TRANSLATION2", 0x08000000),
-    ("TOUCHY", 0x10000000),
-    ("BOUNCES", 0x20000000),
-    ("FRIEND", 0x40000000),
-    ("TRANSLUCENT", 0)
+    ("TOUCHY", 0x1_00000000),
+    ("BOUNCES", 0x2_00000000),
+    ("FRIEND", 0x4_00000000),
+    ("TRANSLUCENT", 0x40000000)
 ];
 
 /// `deh_translate_bits` (`d_deh.c:1169-1183`): a numeric patch value is
@@ -726,33 +726,34 @@ mod tests
 
         let mask_of = |name: &str| STANDARD_MOBJ_FLAG_MNEMONICS.iter().find(|(n, _)| *n == name).unwrap().1;
 
-        assert_eq!(mask_of("SPECIAL") as i32, MF_SPECIAL);
-        assert_eq!(mask_of("SHOOTABLE") as i32, MF_SHOOTABLE);
-        assert_eq!(mask_of("TOUCHY") as i32, MF_TOUCHY);
-        assert_eq!(mask_of("BOUNCES") as i32, MF_BOUNCES);
-        assert_eq!(mask_of("FRIEND") as i32, MF_FRIEND);
+        assert_eq!(mask_of("SPECIAL") as i64, MF_SPECIAL);
+        assert_eq!(mask_of("SHOOTABLE") as i64, MF_SHOOTABLE);
+        assert_eq!(mask_of("TOUCHY") as i64, MF_TOUCHY);
+        assert_eq!(mask_of("BOUNCES") as i64, MF_BOUNCES);
+        assert_eq!(mask_of("FRIEND") as i64, MF_FRIEND);
         // Positional encoding must agree with dsda's row ORDER: bit 30 = FRIEND.
-        assert_eq!(translate_bits(1 << 30, STANDARD_MOBJ_FLAG_MNEMONICS), 0x40000000);
-        // The TRANSLUCENT gap, pinned: patch bit 31 decodes to nothing.
-        assert_eq!(translate_bits(1 << 31, STANDARD_MOBJ_FLAG_MNEMONICS), 0,
-            "TRANSLUCENT has no engine bit in this tree");
+        assert_eq!(translate_bits(1 << 30, STANDARD_MOBJ_FLAG_MNEMONICS), 0x4_00000000);
+        // Patch bit 31 = TRANSLUCENT: the boom-era translucency bit
+        // (position 31 -> mask 0x40000000 at bit 30).
+        assert_eq!(translate_bits(1 << 31, STANDARD_MOBJ_FLAG_MNEMONICS), 0x40000000);
     }
 
     #[test]
-    fn inert_mnemonics_surface_distinct_from_unknown()
+    fn unknown_mnemonics_surface_distinct_from_live()
     {
-        // A matched 0-mask row is not an unknown token: the row WAS
-        // found, so the reference's "Could not find MBF21 bit mnemonic"
-        // text would be a lie. TRANSLUCENT is the standard table's only
-        // inert row; the caller turns the third vector into its warning.
+        // A matched 0-mask row would not be an unknown token -- but the
+        // 64-bit migration gave every standard row a live mask (the
+        // boom-era inert TRANSLUCENT row now carries its bit-30 word),
+        // so this table has no inert rows left. The caller's warning
+        // vector stays empty for fully-recognized spellings.
         let (value, unknown, inert) = decode_mnemonic_bits(
             "SHOOTABLE+TRANSLUCENT+BOGUS",
             STANDARD_MOBJ_FLAG_MNEMONICS
         );
 
-        assert_eq!(value, 0x00000004);
+        assert_eq!(value, 0x00000004 | 0x40000000);
         assert_eq!(unknown, vec!["BOGUS"]);
-        assert_eq!(inert, vec!["TRANSLUCENT"]);
+        assert_eq!(inert, vec![] as Vec<&str>);
     }
 
     #[test]

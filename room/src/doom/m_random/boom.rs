@@ -54,15 +54,11 @@
 //! basetic now instead of levelstarttic"): at the Mbf tier the insured
 //! draw adds `(gametic - basetic) * 7`, gated on the `MbfRngClasses`
 //! capability so the graduated module never matches the tier.
-use std::ffi::c_int;
-
-use super::state::{prndindex, rndindex};
-
 use crate::doom::d_loop::gametic;
-
 use crate::doom::g_game::basetic;
-
 use crate::doom::g_game::levelstarttic;
+use std::ffi::c_int;
+use super::state::{prndindex, rndindex};
 
 /// The RNG classes, in Boom's FROZEN enum order
 /// (`reference/boom/src/m_random.h:58-113`), extended by MBF's 12
@@ -271,86 +267,87 @@ pub enum PrClass
 /// dsda's 3-class tail (`dsda m_random.h:126-129`, `NUMPRCLASS` = 65
 /// there). The growth is purely additive: `reseed`'s chain just runs 3
 /// steps further, leaving seeds 0..62 byte-identical to the M4-T2 tree.
-pub const NUM_PR_CLASS: usize = 65;
+pub const NUM_PR_CLASS: usize              = 65;
 
 /// Every class in frozen order -- the tests' iteration spine (the array
 /// order is itself asserted against the discriminants, so the enum and
 /// the table cannot drift apart).
 #[cfg(test)]
-const ALL_CLASSES: [PrClass; NUM_PR_CLASS] = [
-    PrClass::SkullFly,
-    PrClass::Damage,
-    PrClass::Crush,
-    PrClass::GenLift,
-    PrClass::Killtics,
-    PrClass::DamageMobj,
-    PrClass::PainChance,
-    PrClass::Lights,
-    PrClass::Explode,
-    PrClass::Respawn,
-    PrClass::LastLook,
-    PrClass::SpawnThing,
-    PrClass::SpawnPuff,
-    PrClass::SpawnBlood,
-    PrClass::Missile,
-    PrClass::Shadow,
-    PrClass::Plats,
-    PrClass::Punch,
-    PrClass::PunchAngle,
-    PrClass::Saw,
-    PrClass::Plasma,
-    PrClass::GunShot,
-    PrClass::Misfire,
-    PrClass::Shotgun,
-    PrClass::Bfg,
-    PrClass::SlimeHurt,
-    PrClass::DmSpawn,
-    PrClass::MissRange,
-    PrClass::TryWalk,
-    PrClass::NewChase,
-    PrClass::NewChaseDir,
-    PrClass::See,
-    PrClass::FaceTarget,
-    PrClass::PosAttack,
-    PrClass::SPosAttack,
-    PrClass::CPosAttack,
-    PrClass::SpidRefire,
-    PrClass::TroopAttack,
-    PrClass::SargAttack,
-    PrClass::HeadAttack,
-    PrClass::BruisAttack,
-    PrClass::Tracer,
-    PrClass::SkelFist,
-    PrClass::Scream,
-    PrClass::BrainScream,
-    PrClass::CPosRefire,
-    PrClass::BrainExp,
-    PrClass::SpawnFly,
-    PrClass::Misc,
-    PrClass::AllInOne,
-    //* MBF's 12 appended (`mbf m_random.h:110-121`), frozen order.
-    PrClass::OpenDoor,
-    PrClass::TargetSearch,
-    PrClass::Friends,
-    PrClass::Threshold,
-    PrClass::SkipTarget,
-    PrClass::EnemyStrafe,
-    PrClass::AvoidCrush,
-    PrClass::StayOnLift,
-    PrClass::HelpFriend,
-    PrClass::Dropoff,
-    PrClass::RandomJump,
-    PrClass::Defect,
-    //* dsda's 3-class tail (`dsda m_random.h:126-129`), frozen order.
-    PrClass::Heretic,
-    PrClass::Mbf21,
-    PrClass::Hexen,
-];
+const ALL_CLASSES: [PrClass; NUM_PR_CLASS] =
+    [
+        PrClass::SkullFly,
+        PrClass::Damage,
+        PrClass::Crush,
+        PrClass::GenLift,
+        PrClass::Killtics,
+        PrClass::DamageMobj,
+        PrClass::PainChance,
+        PrClass::Lights,
+        PrClass::Explode,
+        PrClass::Respawn,
+        PrClass::LastLook,
+        PrClass::SpawnThing,
+        PrClass::SpawnPuff,
+        PrClass::SpawnBlood,
+        PrClass::Missile,
+        PrClass::Shadow,
+        PrClass::Plats,
+        PrClass::Punch,
+        PrClass::PunchAngle,
+        PrClass::Saw,
+        PrClass::Plasma,
+        PrClass::GunShot,
+        PrClass::Misfire,
+        PrClass::Shotgun,
+        PrClass::Bfg,
+        PrClass::SlimeHurt,
+        PrClass::DmSpawn,
+        PrClass::MissRange,
+        PrClass::TryWalk,
+        PrClass::NewChase,
+        PrClass::NewChaseDir,
+        PrClass::See,
+        PrClass::FaceTarget,
+        PrClass::PosAttack,
+        PrClass::SPosAttack,
+        PrClass::CPosAttack,
+        PrClass::SpidRefire,
+        PrClass::TroopAttack,
+        PrClass::SargAttack,
+        PrClass::HeadAttack,
+        PrClass::BruisAttack,
+        PrClass::Tracer,
+        PrClass::SkelFist,
+        PrClass::Scream,
+        PrClass::BrainScream,
+        PrClass::CPosRefire,
+        PrClass::BrainExp,
+        PrClass::SpawnFly,
+        PrClass::Misc,
+        PrClass::AllInOne,
+        //* MBF's 12 appended (`mbf m_random.h:110-121`), frozen order.
+        PrClass::OpenDoor,
+        PrClass::TargetSearch,
+        PrClass::Friends,
+        PrClass::Threshold,
+        PrClass::SkipTarget,
+        PrClass::EnemyStrafe,
+        PrClass::AvoidCrush,
+        PrClass::StayOnLift,
+        PrClass::HelpFriend,
+        PrClass::Dropoff,
+        PrClass::RandomJump,
+        PrClass::Defect,
+        //* dsda's 3-class tail (`dsda m_random.h:126-129`), frozen order.
+        PrClass::Heretic,
+        PrClass::Mbf21,
+        PrClass::Hexen
+    ];
 
 /// Boom's compiled-in default seed (`boom m_random.c:71`) -- what a fresh
 /// (non-demo) Boom-tier session runs with; the cfg seed plumbing is not
 /// ported in F2-M3.
-const DEFAULT_RNG_SEED: u32 = 1993;
+const DEFAULT_RNG_SEED: u32                = 1993;
 
 /// The engine's Boom seed default, shared with the recording writer
 /// (F2-M3-T6): the value a fresh Boom-tier session reseeds from and the
@@ -381,11 +378,11 @@ pub fn reseed()
 {
     let mut s = rngseed().wrapping_mul(2).wrapping_add(1);
 
-    unsafe
+    unsafe 
     {
         for i in 0..NUM_PR_CLASS
         {
-            s = s.wrapping_mul(69069);
+            s =            s.wrapping_mul(69069);
             BOOM_SEED[i] = s;
         }
     }
@@ -415,22 +412,21 @@ pub fn reseed()
 /// in `random.rs`'s `P_Random`, unchanged.
 pub fn draw(class: PrClass) -> c_int
 {
-    unsafe
+    unsafe 
     {
-        if class == PrClass::Misc
-        {
-            prndindex = prndindex.wrapping_add(1) & 0xff;
-        }
-        else
-        {
-            rndindex = rndindex.wrapping_add(1) & 0xff;
-        }
-        let insured = demo_insurance() != 0;
-        let seed_class = if class != PrClass::Misc && !insured { PrClass::AllInOne } else { class };
-        let slot = seed_class as usize;
-        let boom = BOOM_SEED[slot];
+        if class == PrClass::Misc { prndindex = prndindex.wrapping_add(1) & 0xFF; }
+        else { rndindex = rndindex.wrapping_add(1) & 0xFF; }
+
+        let insured    = demo_insurance() != 0;
+        let seed_class = if class != PrClass::Misc && !insured { PrClass::AllInOne }
+            else { class };
+        let slot       = seed_class as usize;
+        let boom       = BOOM_SEED[slot];
+
         BOOM_SEED[slot] = boom.wrapping_mul(1664525).wrapping_add(221297).wrapping_add((slot as u32) * 2);
+
         let mut r = boom >> 20;
+
         if insured
         {
             //* MBF swapped the shuffle's tic anchor: killough's `basetic`
@@ -442,16 +438,12 @@ pub fn draw(class: PrClass) -> c_int
             //* writers in `g_game::state` (demo load `mbf g_game.c:947`,
             //* new game `:1909`, pause compensation `:1464-1472`; F2-M4
             //* wave review M1); the RNG tests drive it directly.
-            let base = if crate::doom::compat::queries::mbf_rng_classes()
-            {
-                basetic
-            }
-            else
-            {
-                levelstarttic
-            };
+            let base = if crate::doom::compat::queries::mbf_rng_classes() { basetic }
+                else { levelstarttic };
+
             r = r.wrapping_add(gametic.wrapping_sub(base).wrapping_mul(7) as u32);
         }
+
         (r & 255) as c_int
     }
 }
@@ -489,24 +481,19 @@ mod tests
         clear_boom_demo_state();
         set_live_complevel(Complevel::Boom);
 
-        unsafe
+        unsafe 
         {
-            prndindex = 0;
-            rndindex = 0;
-            gametic = 0;
+            prndindex =     0;
+            rndindex =      0;
+            gametic =       0;
             levelstarttic = 0;
-            basetic = 0;
+            basetic =       0;
         }
     }
 
     /// Latches demo options with the given seed / insurance byte.
     fn latch_options(rngseed: u32, demo_insurance: u8)
-    {
-        latch_boom_demo_state(
-            false,
-            BoomOptions { rngseed, demo_insurance, ..Default::default() }
-        );
-    }
+        { latch_boom_demo_state(false, BoomOptions { rngseed, demo_insurance, ..Default::default() }); }
 
     /// Clears the Boom demo latch and restores the Vanilla tier when the
     /// test exits. The latched options block is global state other tests
@@ -551,7 +538,7 @@ mod tests
         assert_eq!(PrClass::Hexen as usize, 64);
         assert_eq!(NUM_PR_CLASS, 65);
 
-        for(i, class) in ALL_CLASSES.iter().enumerate()
+        for (i, class) in ALL_CLASSES.iter().enumerate()
         {
             assert_eq!(*class as usize, i, "ALL_CLASSES[{i}] drifted off the frozen ordinal");
         }
@@ -571,13 +558,13 @@ mod tests
     #[test]
     fn reseed_follows_the_reference_chain()
     {
-        let _g = ENGINE_STATICS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _g          = ENGINE_STATICS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let _boom_latch = ClearBoomLatch;
 
         reset_rng_state();
         reseed();
 
-        unsafe
+        unsafe 
         {
             assert_eq!(super::BOOM_SEED[0], 0x1069_EFB7);
             assert_eq!(super::BOOM_SEED[1], 0x75B8_408B);
@@ -599,7 +586,7 @@ mod tests
     #[test]
     fn uninsured_classes_collapse_onto_all_in_one()
     {
-        let _g = ENGINE_STATICS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _g          = ENGINE_STATICS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let _boom_latch = ClearBoomLatch;
 
         reset_rng_state();
@@ -607,10 +594,10 @@ mod tests
 
         let expected: [c_int; 10] = [36, 10, 193, 98, 219, 53, 91, 132, 22, 212];
 
-        for(i, want) in expected.iter().enumerate()
+        for (i, want) in expected.iter().enumerate()
         {
             let class = if i % 2 == 0 { PrClass::Damage }
-            else { PrClass::Saw };
+                else { PrClass::Saw };
 
             assert_eq!(draw(class), *want, "collapsed draw {i}");
         }
@@ -621,7 +608,7 @@ mod tests
     #[test]
     fn misc_class_keeps_its_own_seed()
     {
-        let _g = ENGINE_STATICS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _g          = ENGINE_STATICS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let _boom_latch = ClearBoomLatch;
 
         reset_rng_state();
@@ -629,7 +616,10 @@ mod tests
 
         let expected: [c_int; 6] = [219, 223, 101, 18, 59, 213];
 
-        for(i, want) in expected.iter().enumerate() { assert_eq!(draw(PrClass::Misc), *want, "misc draw {i}"); }
+        for (i, want) in expected.iter().enumerate()
+        {
+            assert_eq!(draw(PrClass::Misc), *want, "misc draw {i}");
+        }
     }
 
     /// Insurance keeps every class on its own seed: with the tic shuffle
@@ -642,22 +632,71 @@ mod tests
     #[test]
     fn insured_per_class_first_draws_match_the_reference()
     {
-        let _g = ENGINE_STATICS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _g          = ENGINE_STATICS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let _boom_latch = ClearBoomLatch;
 
         reset_rng_state();
         latch_options(1993, 2);
         reseed();
 
-        let expected: [c_int; 50] = [
-            6, 91, 5, 192, 62, 76, 132, 29, 133, 108,
-            11, 74, 199, 55, 101, 249, 58, 167, 192, 72,
-            138, 215, 54, 218, 126, 87, 64, 32, 0, 46,
-            30, 217, 161, 143, 50, 183, 135, 58, 66, 65,
-            203, 144, 176, 216, 72, 85, 163, 243, 219, 36
-        ];
+        let expected: [c_int; 50] =
+            [
+                6,
+                91,
+                5,
+                192,
+                62,
+                76,
+                132,
+                29,
+                133,
+                108,
+                11,
+                74,
+                199,
+                55,
+                101,
+                249,
+                58,
+                167,
+                192,
+                72,
+                138,
+                215,
+                54,
+                218,
+                126,
+                87,
+                64,
+                32,
+                0,
+                46,
+                30,
+                217,
+                161,
+                143,
+                50,
+                183,
+                135,
+                58,
+                66,
+                65,
+                203,
+                144,
+                176,
+                216,
+                72,
+                85,
+                163,
+                243,
+                219,
+                36
+            ];
 
-        for(cls, want) in expected.iter().enumerate() { assert_eq!(draw(ALL_CLASSES[cls]), *want, "class {cls} first draw"); }
+        for (cls, want) in expected.iter().enumerate()
+        {
+            assert_eq!(draw(ALL_CLASSES[cls]), *want, "class {cls} first draw");
+        }
     }
 
     /// The insured level-start shuffle: each draw adds
@@ -670,23 +709,26 @@ mod tests
     #[test]
     fn insurance_adds_the_tic_shuffle()
     {
-        let _g = ENGINE_STATICS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _g          = ENGINE_STATICS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let _boom_latch = ClearBoomLatch;
-        let probe = |delta_tics: i32|
-        {
-            reset_rng_state();
-            latch_options(1993, 2);
-            reseed();
-
-            unsafe
+        let probe       =
+            |
+                delta_tics: i32
+            | 
             {
-                levelstarttic = 100;
-                gametic = 100 + delta_tics;
-            }
+                reset_rng_state();
+                latch_options(1993, 2);
+                reseed();
 
-            draw(PrClass::Damage)
-        };
-        let base = probe(0);
+                unsafe 
+                {
+                    levelstarttic = 100;
+                    gametic =       100 + delta_tics;
+                }
+
+                draw(PrClass::Damage)
+            };
+        let base        = probe(0);
 
         assert_eq!(base, 91);
         assert_eq!(probe(3), (base + 21) & 255);
@@ -699,7 +741,7 @@ mod tests
     #[test]
     fn cursor_split_mirrors_boom()
     {
-        let _g = ENGINE_STATICS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _g          = ENGINE_STATICS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let _boom_latch = ClearBoomLatch;
 
         reset_rng_state();
@@ -727,31 +769,33 @@ mod tests
     #[test]
     fn fixed_seed_replays_identically()
     {
-        let _g = ENGINE_STATICS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        let _boom_latch = ClearBoomLatch;
-        let script: [PrClass; 12] = [
-            PrClass::SpawnFly,
-            PrClass::Punch,
-            PrClass::FaceTarget,
-            PrClass::See,
-            PrClass::Shotgun,
-            PrClass::Bfg,
-            PrClass::Misc,
-            PrClass::Crush,
-            PrClass::Lights,
-            PrClass::Respawn,
-            PrClass::SpawnThing,
-            PrClass::MissRange
-        ];
-        let run = | |
+        let _g                    = ENGINE_STATICS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _boom_latch           = ClearBoomLatch;
+        let script: [PrClass; 12] =
+            [
+                PrClass::SpawnFly,
+                PrClass::Punch,
+                PrClass::FaceTarget,
+                PrClass::See,
+                PrClass::Shotgun,
+                PrClass::Bfg,
+                PrClass::Misc,
+                PrClass::Crush,
+                PrClass::Lights,
+                PrClass::Respawn,
+                PrClass::SpawnThing,
+                PrClass::MissRange
+            ];
+        let run                   = |
+        | 
         {
             reset_rng_state();
             latch_options(0xDEAD_BEEF, 0);
             reseed();
             script.map(draw)
         };
-        let first  = run();
-        let second = run();
+        let first                 = run();
+        let second                = run();
 
         assert_eq!(first, second);
         assert_eq!(first, [49, 34, 177, 215, 235, 6, 0, 240, 173, 127, 239, 187]);
@@ -770,7 +814,7 @@ mod tests
     #[test]
     fn mbf_classes_first_draws_match_the_reference()
     {
-        let _g = ENGINE_STATICS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _g          = ENGINE_STATICS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let _boom_latch = ClearBoomLatch;
 
         reset_rng_state();
@@ -780,7 +824,13 @@ mod tests
 
         let expected: [c_int; 12] = [31, 142, 16, 146, 6, 192, 68, 2, 22, 137, 51, 35];
 
-        for(i, want) in expected.iter().enumerate() { assert_eq!(draw(ALL_CLASSES[50 + i]), *want, "MBF class {} first draw", 50 + i); }
+        for (i, want) in expected.iter().enumerate()
+        {
+            assert_eq!(draw(ALL_CLASSES[50 + i]), *want, "MBF class {} first draw", 50 + i);
+        }
+
+        // restore the process-default tier: this test's set must not leak
+        set_live_complevel(Complevel::Vanilla);
     }
 
     /// Multi-draw sequences hand-computed from the reference LCG
@@ -796,7 +846,7 @@ mod tests
     #[test]
     fn mbf_class_sequences_hand_computed()
     {
-        let _g = ENGINE_STATICS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _g          = ENGINE_STATICS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let _boom_latch = ClearBoomLatch;
 
         reset_rng_state();
@@ -806,15 +856,27 @@ mod tests
 
         let opendoor: [c_int; 6] = [31, 75, 169, 221, 84, 192];
 
-        for(i, want) in opendoor.iter().enumerate() { assert_eq!(draw(PrClass::OpenDoor), *want, "opendoor draw {i}"); }
+        for (i, want) in opendoor.iter().enumerate()
+        {
+            assert_eq!(draw(PrClass::OpenDoor), *want, "opendoor draw {i}");
+        }
 
         let friends: [c_int; 6] = [16, 29, 83, 116, 42, 249];
 
-        for(i, want) in friends.iter().enumerate() { assert_eq!(draw(PrClass::Friends), *want, "friends draw {i}"); }
+        for (i, want) in friends.iter().enumerate()
+        {
+            assert_eq!(draw(PrClass::Friends), *want, "friends draw {i}");
+        }
 
         let defect: [c_int; 6] = [35, 57, 115, 200, 223, 207];
 
-        for(i, want) in defect.iter().enumerate() { assert_eq!(draw(PrClass::Defect), *want, "defect draw {i}"); }
+        for (i, want) in defect.iter().enumerate()
+        {
+            assert_eq!(draw(PrClass::Defect), *want, "defect draw {i}");
+        }
+
+        // restore the process-default tier: this test's set must not leak
+        set_live_complevel(Complevel::Vanilla);
     }
 
     //* --- dsda tail (F3-C C3-T3d-A): the 3 appended classes. ---
@@ -831,7 +893,7 @@ mod tests
     #[test]
     fn dsda_tail_classes_first_draws_match_the_reference()
     {
-        let _g = ENGINE_STATICS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _g          = ENGINE_STATICS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let _boom_latch = ClearBoomLatch;
 
         reset_rng_state();
@@ -840,7 +902,7 @@ mod tests
 
         let expected: [c_int; 3] = [203, 205, 244];
 
-        for(i, want) in expected.iter().enumerate()
+        for (i, want) in expected.iter().enumerate()
         {
             assert_eq!(draw(ALL_CLASSES[62 + i]), *want, "dsda tail class {} first draw", 62 + i);
         }
@@ -858,7 +920,7 @@ mod tests
     #[test]
     fn dsda_tail_class_sequences_hand_computed()
     {
-        let _g = ENGINE_STATICS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _g          = ENGINE_STATICS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let _boom_latch = ClearBoomLatch;
 
         reset_rng_state();
@@ -867,15 +929,24 @@ mod tests
 
         let heretic: [c_int; 6] = [203, 38, 140, 44, 190, 126];
 
-        for(i, want) in heretic.iter().enumerate() { assert_eq!(draw(PrClass::Heretic), *want, "heretic draw {i}"); }
+        for (i, want) in heretic.iter().enumerate()
+        {
+            assert_eq!(draw(PrClass::Heretic), *want, "heretic draw {i}");
+        }
 
         let mbf21: [c_int; 6] = [205, 71, 162, 230, 26, 71];
 
-        for(i, want) in mbf21.iter().enumerate() { assert_eq!(draw(PrClass::Mbf21), *want, "mbf21 draw {i}"); }
+        for (i, want) in mbf21.iter().enumerate()
+        {
+            assert_eq!(draw(PrClass::Mbf21), *want, "mbf21 draw {i}");
+        }
 
         let hexen: [c_int; 6] = [244, 67, 10, 44, 27, 240];
 
-        for(i, want) in hexen.iter().enumerate() { assert_eq!(draw(PrClass::Hexen), *want, "hexen draw {i}"); }
+        for (i, want) in hexen.iter().enumerate()
+        {
+            assert_eq!(draw(PrClass::Hexen), *want, "hexen draw {i}");
+        }
     }
 
     /// THE prefix-stability pin (F2-M4-T2): extending the class set
@@ -891,39 +962,46 @@ mod tests
     #[test]
     fn boom_sequences_are_prefix_stable_across_the_mbf_extension()
     {
-        let _g = ENGINE_STATICS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        let _boom_latch = ClearBoomLatch;
+        let _g                   = ENGINE_STATICS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _boom_latch          = ClearBoomLatch;
         let script: Vec<PrClass> = ALL_CLASSES[..50].iter().copied().chain(ALL_CLASSES[..50].iter().copied()).collect();
-
-        let run_uninsured = |tier: Complevel|
-        {
-            reset_rng_state();
-            latch_options(0xDEAD_BEEF, 0);
-            set_live_complevel(tier);
-            reseed();
-            script.iter().copied().map(draw).collect::<Vec<_>>()
-        };
+        let run_uninsured        =
+            |
+                tier: Complevel
+            | 
+            {
+                reset_rng_state();
+                latch_options(0xDEAD_BEEF, 0);
+                set_live_complevel(tier);
+                reseed();
+                script.iter().copied().map(draw).collect::<Vec<_>>()
+            };
 
         assert_eq!(run_uninsured(Complevel::Boom), run_uninsured(Complevel::Mbf));
 
-        let run_insured = |tier: Complevel|
-        {
-            reset_rng_state();
-            latch_options(1993, 2);
-            set_live_complevel(tier);
-
-            unsafe
+        let run_insured =
+            |
+                tier: Complevel
+            | 
             {
-                levelstarttic = 100;
-                basetic = 100;
-                gametic = 137;
-            }
+                reset_rng_state();
+                latch_options(1993, 2);
+                set_live_complevel(tier);
 
-            reseed();
-            script.iter().copied().map(draw).collect::<Vec<_>>()
-        };
+                unsafe 
+                {
+                    levelstarttic = 100;
+                    basetic =       100;
+                    gametic =       137;
+                }
+
+                reseed();
+                script.iter().copied().map(draw).collect::<Vec<_>>()
+            };
 
         assert_eq!(run_insured(Complevel::Boom), run_insured(Complevel::Mbf));
+        // restore the process-default tier: this test's set must not leak
+        set_live_complevel(Complevel::Vanilla);
     }
 
     /// The MBF insurance switch: the insured shuffle reads `basetic` at
@@ -939,24 +1017,29 @@ mod tests
     #[test]
     fn insurance_tic_source_switches_with_the_tier()
     {
-        let _g = ENGINE_STATICS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _g          = ENGINE_STATICS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let _boom_latch = ClearBoomLatch;
-        let probe = |tier: Complevel, level_tic: i32, base_tic: i32|
-        {
-            reset_rng_state();
-            latch_options(1993, 2);
-            set_live_complevel(tier);
-            reseed();
-
-            unsafe
+        let probe       =
+            |
+                tier: Complevel,
+                level_tic: i32,
+                base_tic: i32
+            | 
             {
-                levelstarttic = level_tic;
-                basetic = base_tic;
-                gametic = 200;
-            }
+                reset_rng_state();
+                latch_options(1993, 2);
+                set_live_complevel(tier);
+                reseed();
 
-            draw(PrClass::Damage)
-        };
+                unsafe 
+                {
+                    levelstarttic = level_tic;
+                    basetic =       base_tic;
+                    gametic =       200;
+                }
+
+                draw(PrClass::Damage)
+            };
 
         reset_rng_state();
         assert!(!mbf_rng_classes(), "the switch is off below Mbf");
@@ -964,7 +1047,7 @@ mod tests
         assert!(mbf_rng_classes(), "the switch is on at Mbf");
 
         let boom_base = probe(Complevel::Boom, 100, 100);
-        let mbf_base = probe(Complevel::Mbf, 100, 100);
+        let mbf_base  = probe(Complevel::Mbf, 100, 100);
 
         assert_eq!(boom_base, mbf_base, "equal anchors: identical insured streams");
 
@@ -972,6 +1055,8 @@ mod tests
         assert_eq!(probe(Complevel::Boom, 100, 103), boom_base, "boom is blind to basetic");
         assert_eq!(probe(Complevel::Mbf, 100, 103), (mbf_base - 21) & 255, "mbf reads basetic");
         assert_eq!(probe(Complevel::Mbf, 103, 100), mbf_base, "mbf is blind to levelstarttic");
+        // restore the process-default tier: this test's set must not leak
+        set_live_complevel(Complevel::Vanilla);
     }
 
     //* --- dsda tail (F3-C C3-T3d-A): the frozen pre-append pin. ---
@@ -993,64 +1078,291 @@ mod tests
     #[test]
     fn existing_class_sequences_are_frozen_through_the_dsda_tail()
     {
-        let _g = ENGINE_STATICS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        let _boom_latch = ClearBoomLatch;
-        let script: Vec<PrClass> = ALL_CLASSES[..62].iter().copied().chain(ALL_CLASSES[..62].iter().copied()).collect();
-
-        let run_uninsured = | |
-        {
-            reset_rng_state();
-            latch_options(0xDEAD_BEEF, 0);
-            reseed();
-            script.iter().copied().map(draw).collect::<Vec<_>>()
-        };
-        let expected_uninsured: [c_int; 124] = [
-            49, 34, 177, 215, 235, 6, 240, 173, 127, 239,
-            187, 26, 92, 16, 13, 27, 38, 55, 4, 181,
-            11, 108, 125, 194, 138, 115, 79, 58, 232, 118,
-            86, 76, 163, 19, 146, 111, 12, 9, 153, 190,
-            100, 205, 161, 213, 159, 69, 88, 121, 0, 36,
-            223, 214, 52, 190, 88, 222, 73, 3, 90, 183,
-            29, 106, 72, 215, 107, 88, 105, 161, 120, 102,
-            184, 121, 145, 18, 153, 108, 7, 41, 177, 170,
-            241, 37, 34, 23, 243, 189, 107, 43, 71, 238,
-            45, 109, 78, 175, 20, 189, 224, 160, 31, 176,
-            161, 240, 152, 74, 160, 169, 222, 62, 112, 194,
-            229, 105, 14, 13, 23, 27, 57, 195, 158, 73,
-            190, 85, 8, 152
-        ];
+        let _g                               = ENGINE_STATICS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _boom_latch                      = ClearBoomLatch;
+        let script: Vec<PrClass>             = ALL_CLASSES[..62].iter().copied().chain(ALL_CLASSES[..62].iter().copied()).collect();
+        let run_uninsured                    =
+            |
+            | 
+            {
+                reset_rng_state();
+                latch_options(0xDEAD_BEEF, 0);
+                reseed();
+                script.iter().copied().map(draw).collect::<Vec<_>>()
+            };
+        let expected_uninsured: [c_int; 124] =
+            [
+                49,
+                34,
+                177,
+                215,
+                235,
+                6,
+                240,
+                173,
+                127,
+                239,
+                187,
+                26,
+                92,
+                16,
+                13,
+                27,
+                38,
+                55,
+                4,
+                181,
+                11,
+                108,
+                125,
+                194,
+                138,
+                115,
+                79,
+                58,
+                232,
+                118,
+                86,
+                76,
+                163,
+                19,
+                146,
+                111,
+                12,
+                9,
+                153,
+                190,
+                100,
+                205,
+                161,
+                213,
+                159,
+                69,
+                88,
+                121,
+                0,
+                36,
+                223,
+                214,
+                52,
+                190,
+                88,
+                222,
+                73,
+                3,
+                90,
+                183,
+                29,
+                106,
+                72,
+                215,
+                107,
+                88,
+                105,
+                161,
+                120,
+                102,
+                184,
+                121,
+                145,
+                18,
+                153,
+                108,
+                7,
+                41,
+                177,
+                170,
+                241,
+                37,
+                34,
+                23,
+                243,
+                189,
+                107,
+                43,
+                71,
+                238,
+                45,
+                109,
+                78,
+                175,
+                20,
+                189,
+                224,
+                160,
+                31,
+                176,
+                161,
+                240,
+                152,
+                74,
+                160,
+                169,
+                222,
+                62,
+                112,
+                194,
+                229,
+                105,
+                14,
+                13,
+                23,
+                27,
+                57,
+                195,
+                158,
+                73,
+                190,
+                85,
+                8,
+                152
+            ];
 
         assert_eq!(run_uninsured(), expected_uninsured, "uninsured 62-class script moved");
 
-        let run_insured = | |
-        {
-            reset_rng_state();
-            latch_options(1993, 2);
-
-            unsafe
+        let run_insured                    =
+            |
+            | 
             {
-                levelstarttic = 100;
-                gametic = 137;
-            }
+                reset_rng_state();
+                latch_options(1993, 2);
 
-            reseed();
-            script.iter().copied().map(draw).collect::<Vec<_>>()
-        };
-        let expected_insured: [c_int; 124] = [
-            9, 94, 8, 195, 65, 79, 135, 32, 136, 111,
-            14, 77, 202, 58, 104, 252, 61, 170, 195, 75,
-            141, 218, 57, 221, 129, 90, 67, 35, 3, 49,
-            33, 220, 164, 146, 53, 186, 138, 61, 69, 68,
-            206, 147, 179, 219, 75, 88, 166, 246, 222, 39,
-            34, 145, 19, 149, 9, 195, 71, 5, 25, 140,
-            54, 38, 63, 29, 72, 13, 66, 88, 185, 102,
-            103, 27, 128, 235, 191, 117, 29, 84, 185, 5,
-            183, 220, 126, 65, 246, 164, 12, 172, 14, 126,
-            241, 251, 250, 45, 196, 47, 233, 22, 67, 155,
-            213, 92, 45, 219, 80, 114, 189, 187, 130, 21,
-            226, 13, 78, 196, 32, 115, 178, 148, 37, 19,
-            80, 136, 10, 60
-        ];
+                unsafe 
+                {
+                    levelstarttic = 100;
+                    gametic =       137;
+                }
+
+                reseed();
+                script.iter().copied().map(draw).collect::<Vec<_>>()
+            };
+        let expected_insured: [c_int; 124] =
+            [
+                9,
+                94,
+                8,
+                195,
+                65,
+                79,
+                135,
+                32,
+                136,
+                111,
+                14,
+                77,
+                202,
+                58,
+                104,
+                252,
+                61,
+                170,
+                195,
+                75,
+                141,
+                218,
+                57,
+                221,
+                129,
+                90,
+                67,
+                35,
+                3,
+                49,
+                33,
+                220,
+                164,
+                146,
+                53,
+                186,
+                138,
+                61,
+                69,
+                68,
+                206,
+                147,
+                179,
+                219,
+                75,
+                88,
+                166,
+                246,
+                222,
+                39,
+                34,
+                145,
+                19,
+                149,
+                9,
+                195,
+                71,
+                5,
+                25,
+                140,
+                54,
+                38,
+                63,
+                29,
+                72,
+                13,
+                66,
+                88,
+                185,
+                102,
+                103,
+                27,
+                128,
+                235,
+                191,
+                117,
+                29,
+                84,
+                185,
+                5,
+                183,
+                220,
+                126,
+                65,
+                246,
+                164,
+                12,
+                172,
+                14,
+                126,
+                241,
+                251,
+                250,
+                45,
+                196,
+                47,
+                233,
+                22,
+                67,
+                155,
+                213,
+                92,
+                45,
+                219,
+                80,
+                114,
+                189,
+                187,
+                130,
+                21,
+                226,
+                13,
+                78,
+                196,
+                32,
+                115,
+                178,
+                148,
+                37,
+                19,
+                80,
+                136,
+                10,
+                60
+            ];
 
         assert_eq!(run_insured(), expected_insured, "insured 62-class script moved");
     }
@@ -1070,14 +1382,14 @@ mod tests
     #[test]
     fn hitscan_int_cast_wraps_like_gcc()
     {
-        let _g = ENGINE_STATICS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _g          = ENGINE_STATICS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let _boom_latch = ClearBoomLatch;
 
         reset_rng_state();
         latch_options(1993, 2);
         reseed();
 
-        unsafe
+        unsafe 
         {
             super::BOOM_SEED[PrClass::Mbf21 as usize] = 0x03B0_0000;
         }
@@ -1090,7 +1402,7 @@ mod tests
         latch_options(1993, 2);
         reseed();
 
-        unsafe
+        unsafe 
         {
             super::BOOM_SEED[PrClass::Mbf21 as usize] = 0x03B0_0000;
         }
@@ -1119,14 +1431,14 @@ mod tests
     #[test]
     fn hitscan_slope_guard_survives_the_exact_neg_ang90_boundary()
     {
-        let _g = ENGINE_STATICS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _g          = ENGINE_STATICS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let _boom_latch = ClearBoomLatch;
 
         reset_rng_state();
         latch_options(1993, 2);
         reseed();
 
-        unsafe
+        unsafe 
         {
             super::BOOM_SEED[PrClass::Mbf21 as usize] = 0x0BF0_0030;
         }
@@ -1139,7 +1451,7 @@ mod tests
         latch_options(1993, 2);
         reseed();
 
-        unsafe
+        unsafe 
         {
             super::BOOM_SEED[PrClass::Mbf21 as usize] = 0x0BF0_0030;
         }

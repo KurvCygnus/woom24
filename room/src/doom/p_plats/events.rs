@@ -208,7 +208,7 @@ pub extern "C" fn P_ActivateInStasis(tag: c_int)
 ///
 /// `line` must be a valid, non-null pointer.
 #[no_mangle]
-pub extern "C" fn EV_StopPlat(line: *mut line_t)
+pub extern "C" fn EV_StopPlat(line: *mut line_t) -> c_int
 {
     unsafe
     {
@@ -223,6 +223,7 @@ pub extern "C" fn EV_StopPlat(line: *mut line_t)
             }
         }
     }
+    1
 }
 
 /// Register `plat` in the first available slot of the active-plat table.

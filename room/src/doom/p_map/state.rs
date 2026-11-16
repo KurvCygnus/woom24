@@ -39,7 +39,7 @@ pub static mut tmthing: *mut mobj_t = ptr::null_mut();
 ///
 /// Avoids repeated pointer dereferences inside tight blockmap loops.
 #[no_mangle]
-pub static mut tmflags: c_int = 0;
+pub(crate) static mut tmflags: i64 = 0;
 
 /// Destination x-coordinate being tested in the current position check.
 #[no_mangle]

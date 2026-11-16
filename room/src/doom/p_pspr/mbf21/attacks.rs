@@ -80,7 +80,18 @@ use super::{state_args, weapon_pointer_context_ok};
 pub(crate) unsafe fn bullet_slope_masked_mbf21(mo: *mut mobj_t)
 {
     let mut angle = (*mo).angle;
-    let mut mask = MF_FRIEND;
+    // The mask rides `mbf_features` (dsda `p_pspr.c:1023`: `mbf_features
+    // ? MF_FRIEND : 0`) -- this helper is P_BulletSlope's ONE shared
+    // route at EVERY tier, not just mbf21; below Mbf the mask is 0 and
+    // the do-while degenerates to the vanilla cone.
+    let mut mask = if crate::doom::compat::queries::mbf_friends()
+    {
+        MF_FRIEND
+    }
+    else
+    {
+        0
+    };
 
     loop
     {

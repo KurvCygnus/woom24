@@ -9,18 +9,15 @@
 
 #![allow(non_snake_case)]
 
-use std::ffi::c_void;
-use std::os::raw::c_int;
-
 use crate::doom::c_ffi::mobj_t as CffiMobj;
 use crate::doom::d_items::weaponinfo;
 use crate::doom::d_player::{PlayerT, PspdefT};
-#[cfg(test)]
-use crate::doom::info::{MT_PUFF, S_BFGEXP, S_BFGSHOT, S_PLASBALL, S_ROCKET};
 use crate::doom::info::{
     self, State, MF_FRIEND, MF_JUSTATTACKED, MT_BFG, MT_EXTRABFG, MT_PLASMA, MT_ROCKET, S_CHAIN1,
-    S_PLAY_ATK2,
+    S_PLAY_ATK2
 };
+#[cfg(test)]
+use crate::doom::info::{MT_PUFF, S_BFGEXP, S_BFGSHOT, S_PLASBALL, S_ROCKET};
 use crate::doom::m_fixed::FRACUNIT;
 use crate::doom::m_random::{P_Random_class, PrClass};
 use crate::doom::p_inter::P_DamageMobj;
@@ -30,14 +27,14 @@ use crate::doom::p_telept::mobj_t;
 use crate::doom::r_main::R_PointToAngle2;
 use crate::doom::s_sound::S_StartSound;
 use crate::doom::sounds::Sfx;
-
+use std::ffi::c_void;
+use std::os::raw::c_int;
 use super::actions::DecreaseAmmo;
-use super::engine::P_SetPsprite;
 use super::dtmc;
+use super::engine::P_SetPsprite;
 use super::state::{
-    bulletslope, deh_bfg_cells_per_shot, pw_strength, MELEERANGE, MISSILERANGE, ANG180, ANG90,
+    bulletslope, deh_bfg_cells_per_shot, pw_strength, MELEERANGE, MISSILERANGE, ANG180, ANG90
 };
-
 
 /// Weapon action: perform a fist punch in the player's facing direction.
 ///
@@ -51,12 +48,13 @@ use super::state::{
 #[no_mangle]
 pub unsafe extern "C" fn A_Punch(player: *mut PlayerT, _psp: *mut PspdefT)
 {
-    let mo = (*player).mo as *mut mobj_t;
-
+    let mo         = (*player).mo as *mut mobj_t;
     let mut damage = dtmc::melee_roll(P_Random_class(PrClass::Punch));
-    if(*player).powers[pw_strength] != 0 { damage *= 10; }
+
+    if (*player).powers[pw_strength] != 0 { damage *= 10; }
 
     let mut angle = (*mo).angle;
+
     angle = angle.wrapping_add(dtmc::spread_angle(P_Random_class(PrClass::PunchAngle), P_Random_class(PrClass::PunchAngle), 18));
 
     // mbf21 (dsda `p_pspr.c:827-833`): the range reads the player
@@ -68,30 +66,29 @@ pub unsafe extern "C" fn A_Punch(player: *mut PlayerT, _psp: *mut PspdefT)
     // `A_WeaponMeleeAttack` shape). `// !` dsda gates the mask at
     // `mbf_features` (mbf p_pspr.c A_Punch); this tree adopts both
     // arms at mbf21 -- the landed lower tiers stay byte-frozen.
-    let (range, slope) = if crate::doom::compat::queries::mbf21_player_melee_aim()
-    {
-        let range = crate::doom::deh::mbf21::MOBJ_EXT[(*mo).mobjtype as usize].meleerange;
-        let slope = crate::doom::p_map::aim_line_attack_masked(
-            mo as *mut _ as *mut CffiMobj,
-            angle,
-            range,
-            MF_FRIEND,
-        );
-        let slope = if linetarget.is_null()
+    let (range, slope) =
+        if crate::doom::compat::queries::mbf21_player_melee_aim()
         {
-            P_AimLineAttack(mo as *mut _ as *mut CffiMobj, angle, range)
+            let range = crate::doom::deh::mbf21::MOBJ_EXT[(*mo).mobjtype as usize].meleerange;
+            let slope = crate::doom::p_map::aim_line_attack_masked(
+                mo as *mut _ as *mut CffiMobj,
+                angle,
+                range,
+                MF_FRIEND
+            );
+            let slope = if linetarget.is_null() { P_AimLineAttack(mo as *mut _ as *mut CffiMobj, angle, range) }
+                else { slope };
+
+            (range, slope)
         }
-        else { slope };
-        (range, slope)
-    }
-    else { (MELEERANGE, P_AimLineAttack(mo as *mut _ as *mut CffiMobj, angle, MELEERANGE)) };
+        else { (MELEERANGE, P_AimLineAttack(mo as *mut _ as *mut CffiMobj, angle, MELEERANGE)) };
 
     P_LineAttack(
         mo as *mut _ as *mut CffiMobj,
         angle,
         range,
         slope,
-        damage,
+        damage
     );
 
     // Turn to face target.
@@ -114,10 +111,10 @@ pub unsafe extern "C" fn A_Punch(player: *mut PlayerT, _psp: *mut PspdefT)
 #[no_mangle]
 pub unsafe extern "C" fn A_Saw(player: *mut PlayerT, _psp: *mut PspdefT)
 {
-    let mo = (*player).mo as *mut mobj_t;
-
-    let damage = dtmc::melee_roll(P_Random_class(PrClass::Saw));
+    let mo        = (*player).mo as *mut mobj_t;
+    let damage    = dtmc::melee_roll(P_Random_class(PrClass::Saw));
     let mut angle = (*mo).angle;
+
     angle = angle.wrapping_add(dtmc::spread_angle(P_Random_class(PrClass::Saw), P_Random_class(PrClass::Saw), 18));
 
     // mbf21 (dsda `p_pspr.c:868-874`): the punch's column read and the
@@ -129,37 +126,29 @@ pub unsafe extern "C" fn A_Saw(player: *mut PlayerT, _psp: *mut PspdefT)
     // bound): the +1 wraps explicitly -- gcc's release wrap, bit-exact
     // for every in-range column (the T3d hardening posture; WAD input
     // must not panic a debug build).
-    let (range, slope) = if crate::doom::compat::queries::mbf21_player_melee_aim()
-    {
-        let range =
-            crate::doom::deh::mbf21::MOBJ_EXT[(*mo).mobjtype as usize].meleerange.wrapping_add(1);
-        let slope = crate::doom::p_map::aim_line_attack_masked(
-            mo as *mut _ as *mut CffiMobj,
-            angle,
-            range,
-            MF_FRIEND,
-        );
-        let slope = if linetarget.is_null()
+    let (range, slope) =
+        if crate::doom::compat::queries::mbf21_player_melee_aim()
         {
-            P_AimLineAttack(mo as *mut _ as *mut CffiMobj, angle, range)
+            let range = crate::doom::deh::mbf21::MOBJ_EXT[(*mo).mobjtype as usize].meleerange.wrapping_add(1);
+            let slope = crate::doom::p_map::aim_line_attack_masked(
+                mo as *mut _ as *mut CffiMobj,
+                angle,
+                range,
+                MF_FRIEND
+            );
+            let slope = if linetarget.is_null() { P_AimLineAttack(mo as *mut _ as *mut CffiMobj, angle, range) }
+                else { slope };
+
+            (range, slope)
         }
-        else { slope };
-        (range, slope)
-    }
-    else
-    {
-        (
-            MELEERANGE + 1,
-            P_AimLineAttack(mo as *mut _ as *mut CffiMobj, angle, MELEERANGE + 1),
-        )
-    };
+        else { (MELEERANGE + 1, P_AimLineAttack(mo as *mut _ as *mut CffiMobj, angle, MELEERANGE + 1)) };
 
     P_LineAttack(
         mo as *mut _ as *mut CffiMobj,
         angle,
         range,
         slope,
-        damage,
+        damage
     );
 
     if linetarget.is_null()
@@ -167,22 +156,23 @@ pub unsafe extern "C" fn A_Saw(player: *mut PlayerT, _psp: *mut PspdefT)
         S_StartSound(mo as *mut c_void, Sfx::Sawful as c_int);
         return;
     }
+
     S_StartSound(mo as *mut c_void, Sfx::Sawhit as c_int);
 
     // Turn to face target.
     let angle = R_PointToAngle2((*mo).x, (*mo).y, (*linetarget).x, (*linetarget).y);
     let delta = angle.wrapping_sub((*mo).angle);
+
     if delta > ANG180
     {
         let signed_delta = delta as i32;
+
         if signed_delta < -(ANG90 as i32) / 20 { (*mo).angle = angle.wrapping_add(ANG90 / 21); }
         else { (*mo).angle = (*mo).angle.wrapping_sub(ANG90 / 20); }
     }
-    else
-    {
-        if delta > ANG90 / 20 { (*mo).angle = angle.wrapping_sub(ANG90 / 21); }
-        else { (*mo).angle = (*mo).angle.wrapping_add(ANG90 / 20); }
-    }
+    else if delta > ANG90 / 20 { (*mo).angle = angle.wrapping_sub(ANG90 / 21); }
+    else { (*mo).angle = (*mo).angle.wrapping_add(ANG90 / 20); }
+
     (*mo).flags |= MF_JUSTATTACKED;
 }
 
@@ -196,6 +186,7 @@ pub unsafe extern "C" fn A_Saw(player: *mut PlayerT, _psp: *mut PspdefT)
 pub unsafe extern "C" fn A_FireMissile(player: *mut PlayerT, _psp: *mut PspdefT)
 {
     let mo = (*player).mo as *mut mobj_t;
+
     DecreaseAmmo(player, weaponinfo[(*player).readyweapon as usize].ammo, 1);
     P_SpawnPlayerMissile(mo, MT_ROCKET);
 }
@@ -211,10 +202,11 @@ pub unsafe extern "C" fn A_FireMissile(player: *mut PlayerT, _psp: *mut PspdefT)
 pub unsafe extern "C" fn A_FireBFG(player: *mut PlayerT, _psp: *mut PspdefT)
 {
     let mo = (*player).mo as *mut mobj_t;
+
     DecreaseAmmo(
         player,
         weaponinfo[(*player).readyweapon as usize].ammo,
-        deh_bfg_cells_per_shot,
+        deh_bfg_cells_per_shot
     );
     P_SpawnPlayerMissile(mo, MT_BFG);
 }
@@ -230,12 +222,13 @@ pub unsafe extern "C" fn A_FireBFG(player: *mut PlayerT, _psp: *mut PspdefT)
 pub unsafe extern "C" fn A_FirePlasma(player: *mut PlayerT, _psp: *mut PspdefT)
 {
     let mo = (*player).mo as *mut mobj_t;
+
     DecreaseAmmo(player, weaponinfo[(*player).readyweapon as usize].ammo, 1);
 
     P_SetPsprite(
         player,
         1,
-        weaponinfo[(*player).readyweapon as usize].flashstate + (P_Random_class(PrClass::Plasma) & 1),
+        weaponinfo[(*player).readyweapon as usize].flashstate + (P_Random_class(PrClass::Plasma) & 1)
     );
 
     P_SpawnPlayerMissile(mo, MT_PLASMA);
@@ -268,25 +261,18 @@ pub unsafe extern "C" fn A_FirePlasma(player: *mut PlayerT, _psp: *mut PspdefT)
 #[no_mangle]
 pub unsafe extern "C" fn P_BulletSlope(mo: *mut mobj_t)
 {
-    if crate::doom::compat::queries::mbf21_masked_fire_aim()
-    {
-        super::mbf21::bullet_slope_masked_mbf21(mo);
-        return;
-    }
-
-    let mut an = (*mo).angle;
-    bulletslope = P_AimLineAttack(mo as *mut _ as *mut CffiMobj, an, 16 * 64 * FRACUNIT);
-
-    if linetarget.is_null()
-    {
-        an = an.wrapping_add(1 << 26);
-        bulletslope = P_AimLineAttack(mo as *mut _ as *mut CffiMobj, an, 16 * 64 * FRACUNIT);
-        if linetarget.is_null()
-        {
-            an = an.wrapping_sub(2 << 26);
-            bulletslope = P_AimLineAttack(mo as *mut _ as *mut CffiMobj, an, 16 * 64 * FRACUNIT);
-        }
-    }
+    // The ONE shared aim spot (dsda `p_pspr.c:1019-1026`): every tier
+    // routes through the killough 8/2/98 ladder (`dsda_PlayerAimBad`,
+    // `dsda/aim.c:90-123`) -- the mask is `mbf_features ? MF_FRIEND : 0`,
+    // so below Mbf the do-while degenerates to the byte-frozen vanilla
+    // cone (+1<<26, then -2<<26 net -1<<26, no second pass), while the
+    // Mbf+ tiers aim friend-masked first and re-run the whole ladder
+    // mask-free once, with the probe angle WALKED OFF between the
+    // passes (no reset arm; dsda commit `962cf9719`). The pre-landing
+    // shape split the vanilla ladder from the mbf21 helper and missed
+    // the walked-off second pass at the Mbf tier -- the HR MAP05 tic-
+    // 6103 puff desync.
+    super::mbf21::bullet_slope_masked_mbf21(mo);
 }
 
 /// Fire a single hitscan bullet from `mo`, using the pre-computed
@@ -301,17 +287,18 @@ pub unsafe extern "C" fn P_BulletSlope(mo: *mut mobj_t)
 #[no_mangle]
 pub unsafe extern "C" fn P_GunShot(mo: *mut mobj_t, accurate: c_int)
 {
-    let damage = dtmc::gunshot_roll(P_Random_class(PrClass::GunShot));
+    let damage    = dtmc::gunshot_roll(P_Random_class(PrClass::GunShot));
     let mut angle = (*mo).angle;
 
-    if accurate == 0 { angle = angle.wrapping_add(dtmc::spread_angle(P_Random_class(PrClass::Misfire), P_Random_class(PrClass::Misfire), 18)); }
+    if accurate == 0
+        { angle = angle.wrapping_add(dtmc::spread_angle(P_Random_class(PrClass::Misfire), P_Random_class(PrClass::Misfire), 18)); }
 
     P_LineAttack(
         mo as *mut _ as *mut CffiMobj,
         angle,
         MISSILERANGE,
         bulletslope,
-        damage,
+        damage
     );
 }
 
@@ -325,6 +312,7 @@ pub unsafe extern "C" fn P_GunShot(mo: *mut mobj_t, accurate: c_int)
 pub unsafe extern "C" fn A_FirePistol(player: *mut PlayerT, _psp: *mut PspdefT)
 {
     let mo = (*player).mo as *mut mobj_t;
+
     S_StartSound(mo as *mut c_void, Sfx::Pistol as c_int);
 
     P_SetMobjState(mo, S_PLAY_ATK2);
@@ -333,7 +321,7 @@ pub unsafe extern "C" fn A_FirePistol(player: *mut PlayerT, _psp: *mut PspdefT)
     P_SetPsprite(
         player,
         1,
-        weaponinfo[(*player).readyweapon as usize].flashstate,
+        weaponinfo[(*player).readyweapon as usize].flashstate
     );
 
     P_BulletSlope(mo);
@@ -350,6 +338,7 @@ pub unsafe extern "C" fn A_FirePistol(player: *mut PlayerT, _psp: *mut PspdefT)
 pub unsafe extern "C" fn A_FireShotgun(player: *mut PlayerT, _psp: *mut PspdefT)
 {
     let mo = (*player).mo as *mut mobj_t;
+
     S_StartSound(mo as *mut c_void, Sfx::Shotgn as c_int);
     P_SetMobjState(mo, S_PLAY_ATK2);
 
@@ -358,7 +347,7 @@ pub unsafe extern "C" fn A_FireShotgun(player: *mut PlayerT, _psp: *mut PspdefT)
     P_SetPsprite(
         player,
         1,
-        weaponinfo[(*player).readyweapon as usize].flashstate,
+        weaponinfo[(*player).readyweapon as usize].flashstate
     );
 
     P_BulletSlope(mo);
@@ -377,6 +366,7 @@ pub unsafe extern "C" fn A_FireShotgun(player: *mut PlayerT, _psp: *mut PspdefT)
 pub unsafe extern "C" fn A_FireShotgun2(player: *mut PlayerT, _psp: *mut PspdefT)
 {
     let mo = (*player).mo as *mut mobj_t;
+
     S_StartSound(mo as *mut c_void, Sfx::Dshtgn as c_int);
     P_SetMobjState(mo, S_PLAY_ATK2);
 
@@ -385,22 +375,23 @@ pub unsafe extern "C" fn A_FireShotgun2(player: *mut PlayerT, _psp: *mut PspdefT
     P_SetPsprite(
         player,
         1,
-        weaponinfo[(*player).readyweapon as usize].flashstate,
+        weaponinfo[(*player).readyweapon as usize].flashstate
     );
 
     P_BulletSlope(mo);
 
     for _ in 0..20
     {
-        let damage = dtmc::gunshot_roll(P_Random_class(PrClass::Shotgun));
+        let damage    = dtmc::gunshot_roll(P_Random_class(PrClass::Shotgun));
         let mut angle = (*mo).angle;
+
         angle = angle.wrapping_add(dtmc::spread_angle(P_Random_class(PrClass::Shotgun), P_Random_class(PrClass::Shotgun), 19));
         P_LineAttack(
             mo as *mut _ as *mut CffiMobj,
             angle,
             MISSILERANGE,
             bulletslope + (((P_Random_class(PrClass::Shotgun) - P_Random_class(PrClass::Shotgun)) as c_int) << 5),
-            damage,
+            damage
         );
     }
 }
@@ -418,18 +409,20 @@ pub unsafe extern "C" fn A_FireShotgun2(player: *mut PlayerT, _psp: *mut PspdefT
 pub unsafe extern "C" fn A_FireCGun(player: *mut PlayerT, psp: *mut PspdefT)
 {
     let mo = (*player).mo as *mut mobj_t;
+
     S_StartSound(mo as *mut c_void, Sfx::Pistol as c_int);
 
-    if(*player).ammo[weaponinfo[(*player).readyweapon as usize].ammo as usize] == 0 { return; }
+    if (*player).ammo[weaponinfo[(*player).readyweapon as usize].ammo as usize] == 0 { return; }
 
     P_SetMobjState(mo, S_PLAY_ATK2);
     DecreaseAmmo(player, weaponinfo[(*player).readyweapon as usize].ammo, 1);
 
-    let flashstate = weaponinfo[(*player).readyweapon as usize].flashstate;
-    let state_offset = (*psp)
-        .state
-        .cast::<State>()
-        .offset_from(&info::states[S_CHAIN1 as usize]);
+    let flashstate   = weaponinfo[(*player).readyweapon as usize].flashstate;
+    let state_offset = (*psp).
+        state.
+        cast::<State>().
+        offset_from(&info::states[S_CHAIN1 as usize]);
+
     P_SetPsprite(player, 1, flashstate + state_offset as c_int);
 
     P_BulletSlope(mo);
@@ -455,15 +448,15 @@ pub unsafe extern "C" fn A_BFGSpray(mo: *mut mobj_t)
         // ! that underflow the u32 and the reference's gcc build wraps
         // ! silently (angle_t arithmetic mod 2^32 is the cone's actual
         // ! geometry). Debug builds must not panic on it.
-        let an = (*mo)
-            .angle
-            .wrapping_sub(ANG90 / 2)
-            .wrapping_add((ANG90 / 40).wrapping_mul(i as u32));
+        let an = (*mo).
+            angle.
+            wrapping_sub(ANG90 / 2).
+            wrapping_add((ANG90 / 40).wrapping_mul(i as u32));
 
         P_AimLineAttack(
             (*mo).target as *mut _ as *mut CffiMobj,
             an,
-            16 * 64 * FRACUNIT,
+            16 * 64 * FRACUNIT
         );
 
         if linetarget.is_null() { continue; }
@@ -472,10 +465,11 @@ pub unsafe extern "C" fn A_BFGSpray(mo: *mut mobj_t)
             (*linetarget).x,
             (*linetarget).y,
             (*linetarget).z + ((*linetarget).height >> 2),
-            MT_EXTRABFG,
+            MT_EXTRABFG
         );
 
         let mut damage = 0;
+
         //* The 15-draw ladder bound has no unit vector (a hit target needs
         //* a blockmap world); it is guarded by the demo goldens alone -- do
         //* not retune `0..15` casually.
@@ -485,7 +479,7 @@ pub unsafe extern "C" fn A_BFGSpray(mo: *mut mobj_t)
             linetarget as *mut mobj_t,
             (*mo).target,
             (*mo).target,
-            damage,
+            damage
         );
     }
 }
@@ -515,7 +509,7 @@ mod tests
     #[test]
     fn projectile_mobjinfo_entries()
     {
-        unsafe
+        unsafe 
         {
             assert_eq!(
                 info::mobjinfo[MT_ROCKET as usize].spawnstate,

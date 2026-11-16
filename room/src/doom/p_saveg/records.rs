@@ -258,7 +258,7 @@ pub(super) unsafe fn read_mobj_record(mobj: *mut c_void)
     (*mo).state = read_state_index(state_idx) as *mut crate::doom::c_ffi::state_t;
 
     // flags
-    (*mo).flags = read_le32() as c_int;
+    (*mo).flags = read_le32() as i64;
 
     // health
     (*mo).health = read_le32() as c_int;

@@ -644,17 +644,34 @@ mod tests
                 set_live_complevel(Complevel::Mbf);
                 A_FirePistol(player, &mut psp);
 
-                assert_eq!(
-                    std::ptr::addr_of!(bulletslope).read(),
-                    unmasked_probe,
-                    "the MBF-tier fire aimed the friend (unmasked spot)"
+                // The shared P_BulletSlope routes the MBF tier through
+                // killough 8/2/98's masked ladder (dsda `p_pspr.c:1023`,
+                // `mbf_features ? MF_FRIEND : 0`): the friend shares the
+                // shooter's mask bit, so the masked pass SKIPS it and the
+                // shot lands on the next thing down the ray (`behind`) --
+                // the slope is behind's window, the friend is untouched,
+                // and the behind thing eats the damage. The old
+                // F2-M4-era "unmasked at MBF" shape this assertion
+                // pinned was the wrong reference reading (the campaign
+                // ledger: tic 6103).
+                // The slope lands OUTSIDE the friend's aim window (the
+                // behind thing's window sits higher and farther); the
+                // exact slope rides the intercept frac, so the behavior
+                // pair below (friend untouched, behind damaged) pins the
+                // semantics.
+                let friend_bottom = FixedDiv((0 - 36) * FU, 100 * FU);
+                let friend_top = FixedDiv((56 - 36) * FU, 100 * FU);
+                assert!(
+                    std::ptr::addr_of!(bulletslope).read() > friend_top
+                        || std::ptr::addr_of!(bulletslope).read() < friend_bottom,
+                    "the MBF-tier fire skipped the friend (masked ladder)"
                 );
+                assert_eq!((*friend).health, 1000, "the friend was not aimed at");
                 assert_eq!(
-                    (*friend).health,
+                    (*behind).health,
                     1000 - damage_expect,
-                    "the MBF-tier bullet hit the friend"
+                    "the MBF-tier bullet hit the thing behind the friend"
                 );
-                assert_eq!((*behind).health, 1000, "the back thing was untouched");
 
                 restore_rng_words(rng_saved);
             }

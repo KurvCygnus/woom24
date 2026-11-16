@@ -3,19 +3,12 @@
 //! -- split out of the mbf21 campaign module (F10 per-mechanism
 //! anatomy).
 
-use std::os::raw::c_int;
-
 use crate::doom::compat::queries::mbf21_codepointers;
-
 use crate::doom::info::{MF_NOBLOCKMAP, MF_NOSECTOR};
-
 use crate::doom::p_maputl::{P_SetThingPosition, P_UnsetThingPosition};
-
 use crate::doom::p_telept::mobj_t;
-
-use super::super::consts::CffiMobj;
-
 use super::state_args;
+use super::super::consts::CffiMobj;
 
 //* --- Batch 3: the flag mutators -------------------------------------------
 //* `A_AddFlags` / `A_RemoveFlags` (dsda `p_enemy.c:3624-3686`, spec.md:365 /
@@ -56,15 +49,21 @@ pub unsafe extern "C" fn action_add_flags(actor: *mut mobj_t)
 {
     if !mbf21_codepointers() || actor.is_null() { return; }
 
-    let args = state_args(actor);
+    let args        = state_args(actor);
     let flags: u64  = args[0] as u64;
     let flags2: u64 = args[1] as u64;
 
     // The reference's own update_blockmap expression (p_enemy.c:3643-3644):
     // relink only when a hide-from-spatial-query flag is newly ADDED.
     let update_blockmap =
-        (flags & MF_NOBLOCKMAP as u64) != 0 && ((*actor).flags as u64 & MF_NOBLOCKMAP as u64) == 0 ||
-        (flags & MF_NOSECTOR as u64) != 0 && ((*actor).flags as u64 & MF_NOSECTOR as u64) == 0;
+        (flags & MF_NOBLOCKMAP as u64) !=
+            0 &&
+            ((*actor).flags as u64 & MF_NOBLOCKMAP as u64) ==
+            0 ||
+            (flags & MF_NOSECTOR as u64) !=
+            0 &&
+            ((*actor).flags as u64 & MF_NOSECTOR as u64) ==
+            0;
 
     if update_blockmap { P_UnsetThingPosition(actor as *mut CffiMobj); }
 
@@ -72,7 +71,7 @@ pub unsafe extern "C" fn action_add_flags(actor: *mut mobj_t)
     // into the 32-bit store (p_enemy.c:3649); the post-pass masks top
     // out at bit 30 (`STANDARD_MOBJ_FLAG_MNEMONICS` -> FRIEND
     // 0x40000000), so the truncating cast is exact.
-    (*actor).flags |= flags as c_int;
+    (*actor).flags |= flags as i64;
     (*actor).flags2 |= flags2;
 
     if update_blockmap { P_SetThingPosition(actor as *mut CffiMobj); }
@@ -95,21 +94,27 @@ pub unsafe extern "C" fn action_remove_flags(actor: *mut mobj_t)
 {
     if !mbf21_codepointers() || actor.is_null() { return; }
 
-    let args = state_args(actor);
+    let args        = state_args(actor);
     let flags: u64  = args[0] as u64;
     let flags2: u64 = args[1] as u64;
 
     // The reference's own update_blockmap expression (p_enemy.c:3675-3676):
     // relink only when a hide-from-spatial-query flag is newly REMOVED.
     let update_blockmap =
-        (flags & MF_NOBLOCKMAP as u64) != 0 && ((*actor).flags as u64 & MF_NOBLOCKMAP as u64) != 0 ||
-        (flags & MF_NOSECTOR as u64) != 0 && ((*actor).flags as u64 & MF_NOSECTOR as u64) != 0;
+        (flags & MF_NOBLOCKMAP as u64) !=
+            0 &&
+            ((*actor).flags as u64 & MF_NOBLOCKMAP as u64) !=
+            0 ||
+            (flags & MF_NOSECTOR as u64) !=
+            0 &&
+            ((*actor).flags as u64 & MF_NOSECTOR as u64) !=
+            0;
 
     if update_blockmap { P_UnsetThingPosition(actor as *mut CffiMobj); }
 
     // `actor->flags &= ~flags` in the reference (p_enemy.c:3681-3682);
     // same truncation reasoning as the add twin.
-    (*actor).flags &= !(flags as c_int);
+    (*actor).flags &= !(flags as i64);
     (*actor).flags2 &= !flags2;
 
     if update_blockmap { P_SetThingPosition(actor as *mut CffiMobj); }
@@ -126,7 +131,7 @@ mod tests
     use super::*;
 
     use super::super::test_support::{
-        arm_args, boot_spawn_engine_once, mobj, place_subsector, World,
+        arm_args, boot_spawn_engine_once, mobj, place_subsector, World
     };
 
     use crate::doom::compat::complevel::{set_live_complevel, Complevel};
@@ -148,10 +153,11 @@ mod tests
     {
         let _world = World::install();
 
-        unsafe
+        unsafe 
         {
             let a = mobj();
             let b = mobj();
+
             // Same type on both -- the old per-type read would have
             // leaked the mutation into `b` through the shared row.
             (*a).mobjtype = MT_TROOP;
@@ -174,9 +180,10 @@ mod tests
     {
         let mut world = World::install();
 
-        unsafe
+        unsafe 
         {
             let actor = mobj();
+
             place_subsector(actor, world._subsector_box.as_mut_ptr());
             world.link_thing(0, 0, actor);
             arm_args(
@@ -184,6 +191,7 @@ mod tests
                 S_VILE_HEAL1,
                 [MF_NOBLOCKMAP as i64, 0x1, 0, 0, 0, 0, 0, 0]
             );
+
             let flags_before = (*actor).flags;
 
             action_add_flags(actor);
@@ -213,7 +221,7 @@ mod tests
     {
         let _world = World::install();
 
-        unsafe
+        unsafe 
         {
             // A hidden thing (NOSECTOR pre-set, unlinked) gaining only
             // a visibility flag: with no hide-from-query flag in the
@@ -221,8 +229,10 @@ mod tests
             // (which would legitimately rewrite the cell head, dsda's
             // Unset-before-mutate order), no relink, no reposition.
             let actor = mobj();
+
             (*actor).flags = MF_NOSECTOR | MF_SHOOTABLE;
-            std::ptr::addr_of_mut!(*blocklinks).write(0xdead as *mut c_void);
+            std::ptr::addr_of_mut!(*blocklinks).
+                write(0xDEAD as *mut c_void);
             arm_args(actor, S_VILE_HEAL1, [MF_SHOOTABLE as i64, 0x1, 0, 0, 0, 0, 0, 0]);
 
             action_add_flags(actor);
@@ -250,11 +260,12 @@ mod tests
     {
         let mut world = World::install();
 
-        unsafe
+        unsafe 
         {
             let actor = mobj();
+
             place_subsector(actor, world._subsector_box.as_mut_ptr());
-            (*actor).flags = MF_NOBLOCKMAP;
+            (*actor).flags =  MF_NOBLOCKMAP;
             (*actor).flags2 = 0x1;
             arm_args(
                 actor,
@@ -285,11 +296,14 @@ mod tests
     {
         let _world = World::install();
 
-        unsafe
+        unsafe 
         {
             let actor = mobj();
-            std::ptr::addr_of_mut!(*blocklinks).write(0xbeef as *mut c_void);
+
+            std::ptr::addr_of_mut!(*blocklinks).
+                write(0xBEEF as *mut c_void);
             arm_args(actor, S_VILE_HEAL1, [MF_NOBLOCKMAP as i64, 0, 0, 0, 0, 0, 0, 0]);
+
             let links_before = (*actor).flags;
 
             action_remove_flags(actor);
@@ -313,13 +327,15 @@ mod tests
     {
         let mut world = World::install();
 
-        unsafe
+        unsafe 
         {
             let actor = mobj();
+
             place_subsector(actor, world._subsector_box.as_mut_ptr());
-            (*actor).flags = MF_SHOOTABLE;
+            (*actor).flags =  MF_SHOOTABLE;
             (*actor).flags2 = 0x2;
-            let flags_orig = (*actor).flags;
+
+            let flags_orig  = (*actor).flags;
             let flags2_orig = (*actor).flags2;
 
             arm_args(
@@ -355,9 +371,10 @@ mod tests
     {
         let _world = World::install();
 
-        unsafe
+        unsafe 
         {
             let add = mobj();
+
             (*add).flags = MF_SHOOTABLE;
             arm_args(add, S_VILE_HEAL1, [MF_SHOOTABLE as i64, 0x1, 0, 0, 0, 0, 0, 0]);
 
@@ -395,18 +412,18 @@ mod tests
         // Boom seed chain re-derives from the demo state, which the
         // World restore resets).
         let prnd_before = unsafe { crate::doom::m_random::prndindex };
-        let rnd_before = unsafe { crate::doom::m_random::rndindex };
+        let rnd_before  = unsafe { crate::doom::m_random::rndindex };
 
-        unsafe
+        unsafe 
         {
             // `ONFLOORZ` (`p_mobj/consts.rs:28`, `i32::MIN`) snaps z to
             // the sector floor of the World's fabricated sector.
-
             // The corrected dsda end state flows for an OVERRIDDEN type
             // untouched: Spider Mastermind's boot default is dsda's
             // global.c:294 row -- NORADIUSDMG|RANGEHALF|FULLVOLSOUNDS|
             // E3M8BOSS|E4M8BOSS = our positional 0x54048.
             let spider = crate::doom::p_mobj::P_SpawnMobj(0, 0, i32::MIN, MT_SPIDER);
+
             assert_eq!(
                 (*spider).flags2,
                 0x54048,
@@ -417,6 +434,7 @@ mod tests
 
             let a = crate::doom::p_mobj::P_SpawnMobj(0, 0, i32::MIN, MT_TROOP);
             let b = crate::doom::p_mobj::P_SpawnMobj(0, 0, i32::MIN, MT_TROOP);
+
             assert_eq!((*a).flags2, 0x21, "spawn copies the patched type default");
             assert_eq!((*b).flags2, 0x21, "every fresh spawn re-seeds");
 
@@ -430,14 +448,16 @@ mod tests
             // next spawn of the same type comes out unpatched (0 IS the
             // corrected trooper default -- no overridden type here).
             crate::doom::deh::mbf21::MOBJ_EXT[MT_TROOP as usize].flags2 = 0;
+
             let after = crate::doom::p_mobj::P_SpawnMobj(0, 0, i32::MIN, MT_TROOP);
+
             assert_eq!((*after).flags2, 0, "the default tracks the applier column");
         }
 
-        unsafe
+        unsafe 
         {
             crate::doom::m_random::prndindex = prnd_before;
-            crate::doom::m_random::rndindex = rnd_before;
+            crate::doom::m_random::rndindex =  rnd_before;
         }
     }
 
@@ -452,8 +472,7 @@ mod tests
     fn flags_mutators_after_the_full_patch_path()
     {
         let mut world = World::install();
-
-        let patch = "\
+        let patch     = "\
 Frame 6\n\
 Args1 = 16\n\
 Args2 = 512\n\
@@ -465,7 +484,7 @@ Args2 = 512\n\
 [CODEPTR]\n\
 FRAME 6 = A_AddFlags\n\
 FRAME 7 = A_RemoveFlags\n";
-        let doc = crate::doom::deh::parse_document("flags-e2e", patch.as_bytes());
+        let doc       = crate::doom::deh::parse_document("flags-e2e", patch.as_bytes());
 
         assert!(
             doc.mutations.iter().all(|m| !matches!(m, crate::doom::deh::DehMutation::Unknown(_))),
@@ -474,7 +493,7 @@ FRAME 7 = A_RemoveFlags\n";
         crate::doom::deh::apply_document(&doc, false, &mut |_file, _notext| false);
         crate::doom::deh::apply::post_process_deh();
 
-        unsafe
+        unsafe 
         {
             // The translations, both frames: numeric bit 4 -> the
             // standard NOBLOCKMAP mask, numeric bit 9 -> the mbf21 BOSS bit.
@@ -485,13 +504,13 @@ FRAME 7 = A_RemoveFlags\n";
             }
 
             // Resolution landed the pointers at apply time, tier-blind.
-            for (row, body) in
-                [
-                    (16usize, action_add_flags as unsafe extern "C" fn(*mut mobj_t)),
-                    (17, action_remove_flags as unsafe extern "C" fn(*mut mobj_t))
-                ]
+            for (row, body) in [
+                (16usize, action_add_flags as unsafe extern "C" fn(*mut mobj_t)),
+                (17, action_remove_flags as unsafe extern "C" fn(*mut mobj_t))
+            ]
             {
                 let resolved = crate::doom::deh::mbf21::MBF21_BEXPTRS[row].action;
+
                 assert!(
                     std::ptr::fn_addr_eq(resolved.unwrap(), body),
                     "row {row} resolved to the landed body"
@@ -501,9 +520,9 @@ FRAME 7 = A_RemoveFlags\n";
             // A_AddFlags on the actor in states[6] (the new NOBLOCKMAP
             // arms the blockmap dance, so the thing needs a position).
             let adder = mobj();
+
             place_subsector(adder, world._subsector_box.as_mut_ptr());
-            (*adder).state =
-                std::ptr::addr_of!(states[6]) as *mut crate::doom::p_telept::state_t;
+            (*adder).state = std::ptr::addr_of!(states[6]) as *mut crate::doom::p_telept::state_t;
             action_add_flags(adder);
             assert_eq!((*adder).flags, MF_NOBLOCKMAP, "the translated mask landed");
             assert_eq!((*adder).flags2, 0x200);
@@ -511,11 +530,11 @@ FRAME 7 = A_RemoveFlags\n";
             // A_RemoveFlags on the actor in states[7] (the newly
             // removed NOBLOCKMAP arms the relink).
             let remover = mobj();
+
             place_subsector(remover, world._subsector_box.as_mut_ptr());
-            (*remover).flags = MF_NOBLOCKMAP | MF_SHOOTABLE;
+            (*remover).flags =  MF_NOBLOCKMAP | MF_SHOOTABLE;
             (*remover).flags2 = 0x200;
-            (*remover).state =
-                std::ptr::addr_of!(states[7]) as *mut crate::doom::p_telept::state_t;
+            (*remover).state =  std::ptr::addr_of!(states[7]) as *mut crate::doom::p_telept::state_t;
             action_remove_flags(remover);
             assert_eq!((*remover).flags, MF_SHOOTABLE, "the translated mask cleared");
             assert_eq!((*remover).flags2, 0);

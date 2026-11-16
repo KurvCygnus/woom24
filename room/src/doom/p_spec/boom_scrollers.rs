@@ -18,10 +18,7 @@
 //! exactly as in the reference. Floor/ceiling texture offsets remain the
 //! visual-only gap noted above.
 
-use std::ffi::{c_int, c_void};
-use std::ptr;
-
-use crate::doom::c_ffi::{line_t, mobj_t, sector_t, side_t};
+use crate::doom::c_ffi::{line_t, sector_t, side_t};
 use crate::doom::compat::queries;
 use crate::doom::info::{MF_NOCLIP, MF_NOGRAVITY};
 use crate::doom::m_fixed::{fixed_t, FixedDiv, FixedMul, FRACUNIT};
@@ -31,10 +28,12 @@ use crate::doom::p_spec::P_FindSectorFromLineTag;
 use crate::doom::p_tick::{thinker_t, P_AddThinker};
 use crate::doom::tables::{finesine, tantoangle, ANG90, ANGLETOFINESHIFT};
 use crate::doom::z_zone::{PU_LEVSPEC, Z_Malloc};
+use std::ffi::{c_int, c_void};
+use std::ptr;
 
 /// `SCROLL_SHIFT` (`boom p_spec.c:2629`): the linedef delta is shifted
 /// right five bits to get the per-tic scroll speed.
-pub const SCROLL_SHIFT: u32 = 5;
+pub const SCROLL_SHIFT: u32    = 5;
 
 /// `CARRYFACTOR` (`boom p_spec.c:2634`): `FRACUNIT * 3 / 32`, scaling a
 /// floor scroll into the momentum added to carried things.
@@ -50,7 +49,7 @@ pub enum BoomScrollKind
     Side,
     /// Special 254: rotate the line delta against each tagged line's
     /// direction before adding a side scroller.
-    WallTag,
+    WallTag
 }
 
 /// One scroller to spawn (the pure form of Boom's `Add_Scroller` call).
@@ -63,7 +62,7 @@ pub struct BoomScrollSpec
     /// True for the 245-249/214-218 control-sector forms.
     pub control: bool,
     /// True for the 214-218 accelerative forms.
-    pub accel: bool,
+    pub accel: bool
 }
 
 /// The decode outcome for one linedef.
@@ -73,7 +72,7 @@ pub enum BoomScrollerPlan
     None,
     One(BoomScrollSpec),
     /// Special 253 emits the floor and carry scrollers as a pair.
-    FloorAndCarry { floor: BoomScrollSpec, carry: BoomScrollSpec },
+    FloorAndCarry { floor: BoomScrollSpec, carry: BoomScrollSpec }
 }
 
 /// Decode one Boom scroller linedef.
@@ -85,44 +84,44 @@ pub fn boom_scroller_plan(
     line_dx: fixed_t,
     line_dy: fixed_t,
     side_textureoffset: fixed_t,
-    side_rowoffset: fixed_t,
+    side_rowoffset: fixed_t
 ) -> BoomScrollerPlan
 {
-    let (base, control, accel) = match special
-    {
-        245..=249 => (special + (250 - 245), true, false),
-        214..=218 => (special + (250 - 214), true, true),
-        250..=255 => (special, false, false),
-        _ => return BoomScrollerPlan::None,
-    };
-
-    let dx = line_dx >> SCROLL_SHIFT;
-    let dy = line_dy >> SCROLL_SHIFT;
-
-    let floor = BoomScrollSpec
+    let (base, control, accel) =
+        match special
+        {
+            245..=249 => (special + (250 - 245), true, false),
+            214..=218 => (special + (250 - 214), true, true),
+            250..=255 => (special, false, false),
+            _ => return BoomScrollerPlan::None
+        };
+    let dx                     = line_dx >> SCROLL_SHIFT;
+    let dy                     = line_dy >> SCROLL_SHIFT;
+    let floor                  = BoomScrollSpec
     {
         kind: BoomScrollKind::Floor,
         dx: -dx,
         dy,
         control,
-        accel,
+        accel
     };
-    let ceiling = BoomScrollSpec
+    let ceiling                = BoomScrollSpec
     {
         kind: BoomScrollKind::Ceiling,
         dx: -dx,
         dy,
         control,
-        accel,
+        accel
     };
-    let carry = BoomScrollSpec
-    {
-        kind: BoomScrollKind::Carry,
-        dx: FixedMul(dx, CARRYFACTOR),
-        dy: FixedMul(dy, CARRYFACTOR),
-        control,
-        accel,
-    };
+    let carry                  =
+        BoomScrollSpec
+        {
+            kind: BoomScrollKind::Carry,
+            dx: FixedMul(dx, CARRYFACTOR),
+            dy: FixedMul(dy, CARRYFACTOR),
+            control,
+            accel
+        };
 
     match base
     {
@@ -136,7 +135,7 @@ pub fn boom_scroller_plan(
             dx,
             dy,
             control,
-            accel,
+            accel
         }),
         255 => BoomScrollerPlan::One(BoomScrollSpec
         {
@@ -144,18 +143,18 @@ pub fn boom_scroller_plan(
             dx: -side_textureoffset,
             dy: side_rowoffset,
             control,
-            accel,
+            accel
         }),
-        _ => BoomScrollerPlan::None,
+        _ => BoomScrollerPlan::None
     }
 }
 
 /// Boom's carry predicate (`boom p_spec.c:2588-2597`):
 /// not `MF_NOCLIP`, and on the floor (not floating / above the floor)
 /// or below the water height.
-pub fn carry_eligible(flags: c_int, z: fixed_t, floorheight: fixed_t, waterheight: fixed_t) -> bool
+pub fn carry_eligible(flags: i64, z: fixed_t, floorheight: fixed_t, waterheight: fixed_t) -> bool
 {
-    let noclip = flags & MF_NOCLIP != 0;
+    let noclip   = flags & MF_NOCLIP != 0;
     let floating = flags & MF_NOGRAVITY != 0;
 
     !noclip && (!(floating || z > floorheight) || z < waterheight)
@@ -164,9 +163,12 @@ pub fn carry_eligible(flags: c_int, z: fixed_t, floorheight: fixed_t, waterheigh
 /// `T_Scroll`'s kind tags; kept as `c_int` because this struct is
 /// allocated in the zone and never crosses the C ABI as a Rust enum.
 const KIND_CEILING: c_int = 0;
-const KIND_FLOOR: c_int = 1;
-const KIND_CARRY: c_int = 2;
-const KIND_SIDE: c_int = 3;
+
+const KIND_FLOOR: c_int   = 1;
+
+const KIND_CARRY: c_int   = 2;
+
+const KIND_SIDE: c_int    = 3;
 
 /// The Boom scroller thinker (`scroll_t` in Boom's `p_spec.c`), reduced to
 /// the fields consumed by this port. `flags` and the height/width fields
@@ -183,7 +185,7 @@ pub struct boom_scroll_t
     pub accel: c_int,
     pub last_height: fixed_t,
     pub vdx: fixed_t,
-    pub vdy: fixed_t,
+    pub vdy: fixed_t
 }
 
 /// `Add_Scroller` (`boom p_spec.c:2642-2664`): allocate a thinker, append it
@@ -199,37 +201,41 @@ unsafe fn add_scroller(
     dy: fixed_t,
     control: c_int,
     affectee: c_int,
-    accel: c_int,
+    accel: c_int
 )
 {
     let s = Z_Malloc(
         std::mem::size_of::<boom_scroll_t>() as c_int,
         PU_LEVSPEC,
-        ptr::null_mut(),
+        ptr::null_mut()
     ) as *mut boom_scroll_t;
 
     P_AddThinker(&mut (*s).thinker);
 
     // SAFETY: the transmute is the friction/control-scroll pattern; the
     // dispatcher hands the callback exactly this pointer type.
-    (*s).thinker.function.acp1 = Some(core::mem::transmute::<
-        unsafe extern "C" fn(*mut boom_scroll_t),
-        unsafe extern "C" fn(*mut c_void),
-    >(t_scroll));
+    (*s).thinker.function.acp1 = 
+        Some(
+            core::mem::transmute::<
+                unsafe extern "C" fn(*mut boom_scroll_t),
+                unsafe extern "C" fn(*mut c_void)
+            >(t_scroll)
+        );
 
-    (*s).kind = kind;
-    (*s).dx = dx;
-    (*s).dy = dy;
-    (*s).affectee = affectee;
-    (*s).control = control;
-    (*s).accel = accel;
-    (*s).vdx = 0;
-    (*s).vdy = 0;
+    (*s).kind =        kind;
+    (*s).dx =          dx;
+    (*s).dy =          dy;
+    (*s).affectee =    affectee;
+    (*s).control =     control;
+    (*s).accel =       accel;
+    (*s).vdx =         0;
+    (*s).vdy =         0;
     (*s).last_height = 0;
 
     if control != -1
     {
         let sec = sectors.offset(control as isize);
+
         (*s).last_height = (*sec).floorheight + (*sec).ceilingheight;
     }
 }
@@ -245,29 +251,26 @@ unsafe fn add_wall_scroller(
     dy: fixed_t,
     line: *mut line_t,
     control: c_int,
-    accel: c_int,
+    accel: c_int
 )
 {
     let mut x = (*line).dx.wrapping_abs();
     let mut y = (*line).dy.wrapping_abs();
 
-    if y > x
-    {
-        std::mem::swap(&mut x, &mut y);
-    }
+    if y > x { std::mem::swap(&mut x, &mut y); }
 
     // `DBITS` is the slope-bit shift (`tables.h`; r_main::dtmc::DBITS); the
     // angle index is the same 45-degree-index contract as `R_PointToDist`.
     const DBITS: u32 = 5;
-
-    let index = ((tantoangle[(FixedDiv(y, x) >> DBITS) as usize] as u32 + ANG90)
+    let index        = ((tantoangle[(FixedDiv(y, x) >> DBITS) as usize] as u32 + ANG90)
         >> ANGLETOFINESHIFT) as usize;
-    let d = FixedDiv(x, finesine[index]);
+    let d            = FixedDiv(x, finesine[index]);
 
     x = -FixedDiv(FixedMul(dy, (*line).dy) + FixedMul(dx, (*line).dx), d);
     y = -FixedDiv(FixedMul(dx, (*line).dy) - FixedMul(dy, (*line).dx), d);
 
     let side = (*line).sidenum[0] as c_int;
+
     if side < 0 { return; }
 
     add_scroller(KIND_SIDE, x, y, control, side, accel);
@@ -285,14 +288,17 @@ unsafe fn add_tagged_sector_scrollers(
     dx: fixed_t,
     dy: fixed_t,
     control: c_int,
-    accel: c_int,
+    accel: c_int
 )
 {
     let mut secnum: c_int = -1;
+
     loop
     {
         secnum = P_FindSectorFromLineTag(line, secnum);
+
         if secnum < 0 { break; }
+
         add_scroller(kind, dx, dy, control, secnum, accel);
     }
 }
@@ -312,23 +318,26 @@ pub unsafe fn spawn_boom_scrollers()
 
     for i in 0..numlines
     {
-        let line = lines.offset(i as isize);
-        let special = (*line).special as c_int;
+        let line       = lines.offset(i as isize);
+        let special    = (*line).special as c_int;
         let side_index = (*line).sidenum[0] as c_int;
+
         if side_index < 0 { continue; }
 
-        let side = sides.offset(side_index as isize);
-        let plan = boom_scroller_plan(
+        let side        = sides.offset(side_index as isize);
+        let plan        = boom_scroller_plan(
             special,
             (*line).dx,
             (*line).dy,
             (*side).textureoffset,
-            (*side).rowoffset,
+            (*side).rowoffset
         );
-
-        let control_for = |control: bool| -> c_int
+        let control_for = |
+            control: bool
+        | -> c_int 
         {
-            if control { (*side).sector.offset_from(sectors) as c_int } else { -1 }
+            if control { (*side).sector.offset_from(sectors) as c_int }
+            else { -1 }
         };
 
         match plan
@@ -377,7 +386,7 @@ pub unsafe fn spawn_boom_scrollers()
                     floor.dx,
                     floor.dy,
                     control_for(floor.control),
-                    floor.accel as c_int,
+                    floor.accel as c_int
                 );
                 add_tagged_sector_scrollers(
                     line,
@@ -385,7 +394,7 @@ pub unsafe fn spawn_boom_scrollers()
                     carry.dx,
                     carry.dy,
                     control_for(carry.control),
-                    carry.accel as c_int,
+                    carry.accel as c_int
                 );
             }
         }
@@ -404,18 +413,20 @@ pub unsafe fn spawn_boom_scrollers()
 /// The map arrays and the live sector msecnode lists must be valid.
 unsafe fn carry_things(sec_index: c_int, dx: fixed_t, dy: fixed_t)
 {
-    let sec = sectors.offset(sec_index as isize);
+    let sec      = sectors.offset(sec_index as isize);
     let mut node = (*sec).touching_thinglist as *mut msecnode_t;
 
     while !node.is_null()
     {
         let mobj = (*node).m_thing;
-        if !mobj.is_null()
-            && carry_eligible((*mobj).flags, (*mobj).z, (*sec).floorheight, i32::MIN)
-        {
-            (*mobj).momx = (*mobj).momx.wrapping_add(dx);
-            (*mobj).momy = (*mobj).momy.wrapping_add(dy);
-        }
+
+        if !mobj.is_null() &&
+            carry_eligible((*mobj).flags, (*mobj).z, (*sec).floorheight, i32::MIN)
+            {
+                (*mobj).momx = (*mobj).momx.wrapping_add(dx);
+                (*mobj).momy = (*mobj).momy.wrapping_add(dy);
+            }
+
         node = (*node).m_snext;
     }
 }
@@ -436,13 +447,13 @@ unsafe extern "C" fn t_scroll(s: *mut boom_scroll_t)
 
     if (*s).control != -1
     {
-        let sec = sectors.offset((*s).control as isize);
+        let sec    = sectors.offset((*s).control as isize);
         let height = (*sec).floorheight + (*sec).ceilingheight;
-        let delta = height - (*s).last_height;
+        let delta  = height - (*s).last_height;
 
         (*s).last_height = height;
-        dx = FixedMul(dx, delta);
-        dy = FixedMul(dy, delta);
+        dx =               FixedMul(dx, delta);
+        dy =               FixedMul(dy, delta);
     }
 
     if (*s).accel != 0
@@ -476,7 +487,9 @@ unsafe extern "C" fn t_scroll(s: *mut boom_scroll_t)
 mod tests
 {
     use super::*;
+
     use crate::doom::info::{MF_NOCLIP, MF_NOGRAVITY};
+
     use crate::doom::p_tick::thinkercap;
 
     #[test]
@@ -602,36 +615,38 @@ mod tests
 
         let _g = ENGINE_STATICS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
 
-        unsafe
+        unsafe 
         {
-            let old_sectors = sectors;
-            let old_numsectors = numsectors;
-            let old_lines = lines;
-            let old_numlines = numlines;
-            let old_sides = sides;
-            let old_numsides = numsides;
-
+            let old_sectors          = sectors;
+            let old_numsectors       = numsectors;
+            let old_lines            = lines;
+            let old_numlines         = numlines;
+            let old_sides            = sides;
+            let old_numsides         = numsides;
             let mut sector: sector_t = std::mem::zeroed();
-            sector.tag = 7;
-            sector.floorheight = 0;
+
+            sector.tag =           7;
+            sector.floorheight =   0;
             sector.ceilingheight = 128 * FRACUNIT;
 
             let mut side: side_t = std::mem::zeroed();
+
             side.sector = &mut sector;
 
             let mut line: line_t = std::mem::zeroed();
-            line.special = 253;
-            line.tag = 7;
-            line.dx = 3200;
-            line.dy = 1600;
+
+            line.special =    253;
+            line.tag =        7;
+            line.dx =         3200;
+            line.dy =         1600;
             line.sidenum[0] = 0;
 
-            sectors = &mut sector;
+            sectors =    &mut sector;
             numsectors = 1;
-            sides = &mut side;
-            numsides = 1;
-            lines = &mut line;
-            numlines = 1;
+            sides =      &mut side;
+            numsides =   1;
+            lines =      &mut line;
+            numlines =   1;
 
             set_live_complevel(Complevel::Boom);
             Z_Init();
@@ -639,22 +654,27 @@ mod tests
             spawn_boom_scrollers();
 
             let floor = thinkercap.next as *mut boom_scroll_t;
+
             assert_eq!((*floor).kind, KIND_FLOOR);
             assert_eq!(((*floor).dx, (*floor).dy), (-100, 50));
             assert_eq!((*floor).affectee, 0);
 
             let carry = (*floor).thinker.next as *mut boom_scroll_t;
+
             assert_eq!((*carry).kind, KIND_CARRY);
             assert_eq!(((*carry).dx, (*carry).dy), (9, 4));
             assert_eq!((*carry).affectee, 0);
 
             P_InitThinkers();
-            sectors = old_sectors;
+            sectors =    old_sectors;
             numsectors = old_numsectors;
-            lines = old_lines;
-            numlines = old_numlines;
-            sides = old_sides;
-            numsides = old_numsides;
+            lines =      old_lines;
+            numlines =   old_numlines;
+            sides =      old_sides;
+            numsides =   old_numsides;
         }
+
+        // restore the process-default tier: this test's set must not leak
+        set_live_complevel(Complevel::Vanilla);
     }
 }

@@ -5,9 +5,6 @@
 //! line-attack half of `vendor/doomgeneric/p_map.c`. Aim narrows
 //! p_sight's `topslope`/`bottomslope` (the dual-writer LOS protocol).
 
-use std::ffi::{c_int, c_uint};
-use std::ptr;
-
 use crate::doom::c_ffi::{intercept_t, line_t, mobj_t, sector_t, LinedefFlag};
 use crate::doom::m_fixed::{fixed_t, FixedDiv, FixedMul, FRACBITS, FRACUNIT};
 use crate::doom::p_inter::P_DamageMobj;
@@ -17,7 +14,8 @@ use crate::doom::p_sight::{bottomslope, topslope};
 use crate::doom::p_spec::P_ShootSpecialLine;
 use crate::doom::r_sky::skyflatnum;
 use crate::doom::tables::{finecosine, finesine, ANGLETOFINESHIFT};
-
+use std::ffi::{c_int, c_uint};
+use std::ptr;
 use super::consts::{MF_NOBLOOD, MF_SHOOTABLE};
 use super::state::TeleptMobj;
 
@@ -42,18 +40,18 @@ pub static mut shootthing: *mut mobj_t = ptr::null_mut();
 /// Set to the shooter's mid-height plus 8 map units by both
 /// `aim_line_attack` and `line_attack`.
 #[no_mangle]
-pub static mut shootz: fixed_t = 0;
+pub static mut shootz: fixed_t         = 0;
 
 /// Damage dealt by the current hitscan attack (0 for a pure aim/test trace).
 #[no_mangle]
-pub static mut la_damage: c_int = 0;
+pub static mut la_damage: c_int        = 0;
 
 /// Maximum reach of the current hitscan ray, in fixed-point map units.
 ///
 /// Used together with an intercept's fractional distance to compute the
 /// actual world distance to a hit.
 #[no_mangle]
-pub static mut attackrange: fixed_t = 0;
+pub static mut attackrange: fixed_t    = 0;
 
 /// Vertical slope (rise/run) of the winning auto-aim result.
 ///
@@ -61,7 +59,7 @@ pub static mut attackrange: fixed_t = 0;
 /// by `aim_line_attack` (return value) and passed into `line_attack`
 /// as the actual firing slope.
 #[no_mangle]
-pub static mut aimslope: fixed_t = 0;
+pub static mut aimslope: fixed_t       = 0;
 
 /// The killough friend-aim mask of the current auto-aim traversal
 /// (dsda `p_map.c:2191` `static uint64_t aim_flags_mask`). Written by
@@ -69,7 +67,7 @@ pub static mut aimslope: fixed_t = 0;
 /// `ptr_aim_traverse`; zero outside a masked call, which makes the
 /// traverse arm provably dead for every vanilla caller (they cannot
 /// write it -- the pinned vanilla entry takes no mask).
-static mut AIM_FLAGS_MASK: c_int = 0;
+static mut AIM_FLAGS_MASK: i64         = 0;
 
 /// Path-traversal callback for `aim_line_attack` auto-aim.
 ///
@@ -107,32 +105,45 @@ static mut AIM_FLAGS_MASK: c_int = 0;
 pub unsafe extern "C" fn ptr_aim_traverse(in_: *mut intercept_t) -> c_uint
 {
     let in_ = &*in_;
+
     if in_.isaline != 0
     {
         let li = in_.d.line;
-        if(*li).flags as c_int & LinedefFlag::TWOSIDED as c_int == 0 { return 0; }
+
+        if (*li).flags as c_int & LinedefFlag::TWOSIDED as c_int == 0 { return 0; }
+
         P_LineOpening(li);
+
         if openbottom >= opentop { return 0; }
-        let dist = FixedMul(attackrange, in_.frac);
+
+        let dist  = FixedMul(attackrange, in_.frac);
         let front = (*li).frontsector as *mut sector_t;
-        let back = (*li).backsector as *mut sector_t;
+        let back  = (*li).backsector as *mut sector_t;
+
         if back.is_null() || (*front).floorheight != (*back).floorheight
         {
             let slope = FixedDiv(openbottom - shootz, dist);
+
             if slope > bottomslope { bottomslope = slope; }
         }
+
         if back.is_null() || (*front).ceilingheight != (*back).ceilingheight
         {
             let slope = FixedDiv(opentop - shootz, dist);
+
             if slope < topslope { topslope = slope; }
         }
+
         if topslope <= bottomslope { return 0; }
+
         return 1;
     }
 
     let th = in_.d.thing as *mut mobj_t;
+
     if th == shootthing { return 1; }
-    if(*th).flags & MF_SHOOTABLE == 0 { return 1; }
+
+    if (*th).flags & MF_SHOOTABLE == 0 { return 1; }
 
     // killough 7/19/98, 8/2/98 (dsda `p_map.c:2282`): friends don't aim
     // at friends (except players), at least not first. Only the mbf21
@@ -140,23 +151,29 @@ pub unsafe extern "C" fn ptr_aim_traverse(in_: *mut intercept_t) -> c_uint
     // structurally cannot); the `!= 0` gate short-circuits the shared
     // three-way AND to false for mask 0 -- bit-exact with the reference
     // expression for every caller.
-    if AIM_FLAGS_MASK != 0
-        && ((*th).flags & (*shootthing).flags & AIM_FLAGS_MASK) != 0
-        && (*th).player.is_null()
-    {
-        return 1;
-    }
+    if AIM_FLAGS_MASK !=
+        0 &&
+        ((*th).flags & (*shootthing).flags & AIM_FLAGS_MASK) !=
+        0 &&
+        (*th).player.is_null() { return 1; }
 
-    let dist = FixedMul(attackrange, in_.frac);
+    let dist          = FixedMul(attackrange, in_.frac);
     let thingtopslope = FixedDiv((*th).z + (*th).height - shootz, dist);
+
     if thingtopslope < bottomslope { return 1; }
+
     let thingbottomslope = FixedDiv((*th).z - shootz, dist);
+
     if thingbottomslope > topslope { return 1; }
-    let mut thingtopslope = thingtopslope;
+
+    let mut thingtopslope    = thingtopslope;
     let mut thingbottomslope = thingbottomslope;
+
     if thingtopslope > topslope { thingtopslope = topslope; }
+
     if thingbottomslope < bottomslope { thingbottomslope = bottomslope; }
-    aimslope = (thingtopslope + thingbottomslope) / 2;
+
+    aimslope =   (thingtopslope + thingbottomslope) / 2;
     linetarget = th;
     0
 }
@@ -197,24 +214,32 @@ pub unsafe extern "C" fn ptr_aim_traverse(in_: *mut intercept_t) -> c_uint
 pub unsafe extern "C" fn ptr_shoot_traverse(in_: *mut intercept_t) -> c_uint
 {
     let in_ = &*in_;
+
     if in_.isaline != 0
     {
         let li = in_.d.line;
-        if(*li).special != 0 { P_ShootSpecialLine(shootthing, li); }
+
+        if (*li).special != 0 { P_ShootSpecialLine(shootthing, li); }
+
         if (*li).flags as c_int & LinedefFlag::TWOSIDED as c_int != 0
         {
             P_LineOpening(li);
+
             let dist = FixedMul(attackrange, in_.frac);
             let back = (*li).backsector as *mut sector_t;
+
             if back.is_null()
             {
                 let slope = FixedDiv(openbottom - shootz, dist);
+
                 if slope > aimslope
                 {
                     spawn_wall_puff(li, in_);
                     return 0;
                 }
+
                 let slope = FixedDiv(opentop - shootz, dist);
+
                 if slope < aimslope
                 {
                     spawn_wall_puff(li, in_);
@@ -224,18 +249,22 @@ pub unsafe extern "C" fn ptr_shoot_traverse(in_: *mut intercept_t) -> c_uint
             else
             {
                 let front = (*li).frontsector as *mut sector_t;
+
                 if (*front).floorheight != (*back).floorheight
                 {
                     let slope = FixedDiv(openbottom - shootz, dist);
+
                     if slope > aimslope
                     {
                         spawn_wall_puff(li, in_);
                         return 0;
                     }
                 }
+
                 if (*front).ceilingheight != (*back).ceilingheight
                 {
                     let slope = FixedDiv(opentop - shootz, dist);
+
                     if slope < aimslope
                     {
                         spawn_wall_puff(li, in_);
@@ -243,36 +272,39 @@ pub unsafe extern "C" fn ptr_shoot_traverse(in_: *mut intercept_t) -> c_uint
                     }
                 }
             }
+
             return 1;
         }
+
         spawn_wall_puff(li, in_);
         return 0;
     }
 
     let th = in_.d.thing as *mut mobj_t;
+
     if th == shootthing { return 1; }
-    if(*th).flags & MF_SHOOTABLE == 0 { return 1; }
-    let dist = FixedMul(attackrange, in_.frac);
+
+    if (*th).flags & MF_SHOOTABLE == 0 { return 1; }
+
+    let dist          = FixedMul(attackrange, in_.frac);
     let thingtopslope = FixedDiv((*th).z + (*th).height - shootz, dist);
+
     if thingtopslope < aimslope { return 1; }
+
     let thingbottomslope = FixedDiv((*th).z - shootz, dist);
+
     if thingbottomslope > aimslope { return 1; }
 
     let frac = in_.frac - FixedDiv(10 * FRACUNIT, attackrange);
-    let x = crate::doom::p_maputl::trace.x + FixedMul(crate::doom::p_maputl::trace.dx, frac);
-    let y = crate::doom::p_maputl::trace.y + FixedMul(crate::doom::p_maputl::trace.dy, frac);
-    let z = shootz + FixedMul(aimslope, FixedMul(frac, attackrange));
-    if(*th).flags & MF_NOBLOOD != 0 { P_SpawnPuff(x, y, z); }
+    let x    = crate::doom::p_maputl::trace.x + FixedMul(crate::doom::p_maputl::trace.dx, frac);
+    let y    = crate::doom::p_maputl::trace.y + FixedMul(crate::doom::p_maputl::trace.dy, frac);
+    let z    = shootz + FixedMul(aimslope, FixedMul(frac, attackrange));
+
+    if (*th).flags & MF_NOBLOOD != 0 { P_SpawnPuff(x, y, z); }
     else { P_SpawnBlood(x, y, z, la_damage); }
-    if la_damage != 0
-    {
-        P_DamageMobj(
-            th as *mut TeleptMobj,
-            shootthing as *mut TeleptMobj,
-            shootthing as *mut TeleptMobj,
-            la_damage,
-        );
-    }
+
+    if la_damage != 0 { P_DamageMobj(th as *mut TeleptMobj, shootthing as *mut TeleptMobj, shootthing as *mut TeleptMobj, la_damage); }
+
     0
 }
 
@@ -305,24 +337,29 @@ pub unsafe extern "C" fn ptr_shoot_traverse(in_: *mut intercept_t) -> c_uint
 #[doc(alias = "goto_hitline")]
 unsafe fn spawn_wall_puff(li: *mut line_t, in_: &intercept_t)
 {
-    let frac = in_.frac - FixedDiv(4 * FRACUNIT, attackrange);
-    let x = crate::doom::p_maputl::trace.x + FixedMul(crate::doom::p_maputl::trace.dx, frac);
-    let y = crate::doom::p_maputl::trace.y + FixedMul(crate::doom::p_maputl::trace.dy, frac);
-    let z = shootz + FixedMul(aimslope, FixedMul(frac, attackrange));
+    let frac  = in_.frac - FixedDiv(4 * FRACUNIT, attackrange);
+    let x     = crate::doom::p_maputl::trace.x + FixedMul(crate::doom::p_maputl::trace.dx, frac);
+    let y     = crate::doom::p_maputl::trace.y + FixedMul(crate::doom::p_maputl::trace.dy, frac);
+    let z     = shootz + FixedMul(aimslope, FixedMul(frac, attackrange));
     let front = (*li).frontsector as *mut sector_t;
+
     if (*front).ceilingpic as c_int == skyflatnum
     {
         if z > (*front).ceilingheight { return; }
+
         let back = (*li).backsector as *mut sector_t;
+
         if !back.is_null() && (*back).ceilingpic as c_int == skyflatnum
         {
             // killough 1/18/98 (boom p_map.c:1229-1231): the sky wall eats
             // the puff outright at vanilla; at the Boom tier only when the
             // impact z is above the back sector's ceiling.
             if !crate::doom::compat::queries::sky_hack() { return; }
+
             if (*back).ceilingheight < z { return; }
         }
     }
+
     P_SpawnPuff(x, y, z);
 }
 
@@ -357,28 +394,33 @@ unsafe fn spawn_wall_puff(li: *mut line_t, in_: &intercept_t)
 pub unsafe extern "C" fn aim_line_attack(
     t1: *mut mobj_t,
     angle: c_uint,
-    distance: fixed_t,
+    distance: fixed_t
 ) -> fixed_t
 {
-    let t1 = P_SubstNullMobj(t1 as *mut TeleptMobj) as *mut mobj_t;
+    let t1    = P_SubstNullMobj(t1 as *mut TeleptMobj) as *mut mobj_t;
     let angle = (angle >> ANGLETOFINESHIFT) as usize;
+
     shootthing = t1;
+
     let x2 = (*t1).x + ((distance >> FRACBITS) as c_int) * *finecosine.0.add(angle);
     let y2 = (*t1).y + ((distance >> FRACBITS) as c_int) * finesine[angle];
-    shootz = (*t1).z + ((*t1).height >> 1) + 8 * FRACUNIT;
-    topslope = 100 * FRACUNIT / 160;
+
+    shootz =      (*t1).z + ((*t1).height >> 1) + 8 * FRACUNIT;
+    topslope =    100 * FRACUNIT / 160;
     bottomslope = -(100 * FRACUNIT / 160);
     attackrange = distance;
-    linetarget = ptr::null_mut();
+    linetarget =  ptr::null_mut();
     P_PathTraverse(
         (*t1).x,
         (*t1).y,
         x2,
         y2,
         PT_ADDLINES | PT_ADDTHINGS,
-        Some(ptr_aim_traverse),
+        Some(ptr_aim_traverse)
     );
+
     if !linetarget.is_null() { return aimslope; }
+
     0
 }
 
@@ -409,11 +451,13 @@ pub unsafe extern "C" fn aim_line_attack_masked(
     t1: *mut mobj_t,
     angle: c_uint,
     distance: fixed_t,
-    mask: c_int,
+    mask: i64
 ) -> fixed_t
 {
     AIM_FLAGS_MASK = mask;
+
     let slope = aim_line_attack(t1, angle, distance);
+
     AIM_FLAGS_MASK = 0;
     slope
 }
@@ -442,11 +486,11 @@ const PLAYER_MISSILE_RANGE: fixed_t = 16 * 64 * FRACUNIT;
 pub unsafe fn player_aim_masked(
     source: *mut mobj_t,
     start_angle: c_uint,
-    target_mask: c_int,
+    target_mask: i64
 ) -> (c_uint, fixed_t)
 {
     let mut angle = start_angle;
-    let mut mask = target_mask;
+    let mut mask  = target_mask;
     let mut slope: fixed_t;
 
     loop
@@ -515,23 +559,26 @@ pub unsafe extern "C" fn line_attack(
     angle: c_uint,
     distance: fixed_t,
     slope: fixed_t,
-    damage: c_int,
+    damage: c_int
 )
 {
     let angle = (angle >> ANGLETOFINESHIFT) as usize;
+
     shootthing = t1;
-    la_damage = damage;
+    la_damage =  damage;
+
     let x2 = (*t1).x + ((distance >> FRACBITS) as c_int) * *finecosine.0.add(angle);
     let y2 = (*t1).y + ((distance >> FRACBITS) as c_int) * finesine[angle];
-    shootz = (*t1).z + ((*t1).height >> 1) + 8 * FRACUNIT;
+
+    shootz =      (*t1).z + ((*t1).height >> 1) + 8 * FRACUNIT;
     attackrange = distance;
-    aimslope = slope;
+    aimslope =    slope;
     P_PathTraverse(
         (*t1).x,
         (*t1).y,
         x2,
         y2,
         PT_ADDLINES | PT_ADDTHINGS,
-        Some(ptr_shoot_traverse),
+        Some(ptr_shoot_traverse)
     );
 }

@@ -63,12 +63,8 @@
 
 #![allow(non_upper_case_globals, non_snake_case, non_camel_case_types)]
 
-use std::collections::HashMap;
-use std::os::raw::{c_int, c_uint};
-use std::ptr;
-
-use crate::doom::compat::queries::{mbf_friends, monsters_remember};
 use crate::doom::c_ffi::MAPBLOCKSHIFT;
+use crate::doom::compat::queries::{mbf_friends, monsters_remember};
 use crate::doom::info::{MF_COUNTKILL, MF_FRIEND, MF_JUSTHIT, MobjInfo, MT_SKULL};
 use crate::doom::m_fixed::{fixed_t, FRACUNIT};
 use crate::doom::m_random::{P_Random_class, PrClass};
@@ -79,20 +75,28 @@ use crate::doom::p_sight::P_CheckSight;
 use crate::doom::p_telept::mobj_t;
 use crate::doom::r_main::{validcount, R_PointToAngle2};
 use crate::doom::tables::{finecosine, finesine, ANGLETOFINESHIFT, ANG270, ANG90};
-
+use std::collections::HashMap;
+use std::os::raw::{c_int, c_uint, c_void};
+use std::ptr;
 use super::consts::MELEERANGE;
 
 /// Type alias used for cross-module pointer casts where both sides are
 /// `#[repr(C)]`-identical `mobj_t` definitions.
 type CffiMobj = crate::doom::c_ffi::mobj_t;
+
 type LineT = crate::doom::c_ffi::line_t;
 
 /// BBox slot indexes over [`tmbbox`] (`m_bbox` order: top, bottom,
-/// right, left).
-const BOXTOP: usize = 0;
+/// left, right -- the same slots the shared `BBox` enum and the line
+/// bbox loader use; the avoid-dropoff pit compares `tmbbox` edges
+/// against `line_t.bbox` edges, so these MUST match the loader).
+const BOXTOP: usize    = 0;
+
 const BOXBOTTOM: usize = 1;
-const BOXRIGHT: usize = 2;
-const BOXLEFT: usize = 3;
+
+const BOXLEFT: usize   = 2;
+
+const BOXRIGHT: usize  = 3;
 
 /// The side-car record for one live mobj: the MBF `mobj_t` scratch
 /// fields this tree cannot embed (`dropoffz` -- the lowest floor over
@@ -124,7 +128,7 @@ pub(super) struct MbfMobjRecord
     /// Class-thread previous link (`thinker.cprev`).
     pub cprev: *mut MbfMobjRecord,
     /// Class-thread next link (`thinker.cnext`).
-    pub cnext: *mut MbfMobjRecord,
+    pub cnext: *mut MbfMobjRecord
 }
 
 /// Sentinel head of one class thread (`thinkerclasscap[class]`, `mbf
@@ -156,7 +160,7 @@ const fn empty_cap() -> MbfMobjRecord
         intflags: 0,
         gear: 0,
         cnext: ptr::null_mut(),
-        cprev: ptr::null_mut(),
+        cprev: ptr::null_mut()
     }
 }
 
@@ -173,8 +177,9 @@ unsafe fn cap_reset(cap: *mut ThreadCap)
 //* membership). Rebuilt per level by [`mbf_init_thinkers`]; between
 //* levels their pointers dangle, which is harmless because every walker
 //* runs only with a live level.
-static mut FRIEND_CAP: ThreadCap = empty_cap();
-static mut ENEMY_CAP: ThreadCap = empty_cap();
+static mut FRIEND_CAP: ThreadCap                               = empty_cap();
+
+static mut ENEMY_CAP: ThreadCap                                = empty_cap();
 
 /// The mobj-address-keyed record index (point lookups only -- never
 /// iterated by sim code; see the determinism note).
@@ -183,19 +188,19 @@ static mut RECORDS: Option<HashMap<usize, *mut MbfMobjRecord>> = None;
 /// The `PIT_FindTarget`/`P_HelpFriend` context statics
 /// (`current_actor` / `current_allaround`, `mbf p_enemy.c:727,
 /// 884-885, 957-958`).
-static mut CURRENT_ACTOR: *mut mobj_t = ptr::null_mut();
-static mut CURRENT_ALLAROUND: bool = false;
+static mut CURRENT_ACTOR: *mut mobj_t                          = ptr::null_mut();
+
+static mut CURRENT_ALLAROUND: bool                             = false;
 
 /// The record index, initialized on first use.
 fn records() -> &'static mut HashMap<usize, *mut MbfMobjRecord>
 {
-    unsafe
+    unsafe 
     {
         let slot = &raw mut RECORDS;
-        if (*slot).is_none()
-        {
-            *slot = Some(HashMap::new());
-        }
+
+        if (*slot).is_none() { *slot = Some(HashMap::new()); }
+
         (*slot).as_mut().unwrap_unchecked()
     }
 }
@@ -203,10 +208,7 @@ fn records() -> &'static mut HashMap<usize, *mut MbfMobjRecord>
 /// The side-car record for `mobj`, or `None` when untracked (below the
 /// MBF tier nothing is tracked; MBF-gated readers treat absent as the
 /// zero value).
-fn record_of(mobj: *mut mobj_t) -> Option<*mut MbfMobjRecord>
-{
-    records().get(&(mobj as usize)).copied()
-}
+fn record_of(mobj: *mut mobj_t) -> Option<*mut MbfMobjRecord> { records().get(&(mobj as usize)).copied() }
 
 /// The thread `mobj` currently belongs to by the `P_UpdateThinker`
 /// classification (`mbf p_tick.c:81-86`): thinking killables
@@ -215,23 +217,24 @@ fn record_of(mobj: *mut mobj_t) -> Option<*mut MbfMobjRecord>
 unsafe fn thread_of(mobj: *mut mobj_t) -> *mut ThreadCap
 {
     let mo = &*mobj;
+
     if mo.health > 0 && (mo.flags & MF_COUNTKILL != 0 || mo.mobjtype == MT_SKULL)
     {
         if mo.flags & MF_FRIEND != 0
         {
             ptr::addr_of_mut!(FRIEND_CAP)
         }
-        else { ptr::addr_of_mut!(ENEMY_CAP) }
+        else
+        {
+            ptr::addr_of_mut!(ENEMY_CAP)
+        }
     }
     else { ptr::null_mut() }
 }
 
 /// Whether `record` is currently linked into a class thread (the links
 /// self-point when unthreaded).
-unsafe fn thread_linked(record: *mut MbfMobjRecord) -> bool
-{
-    (*record).cnext != record || (*record).cprev != record
-}
+unsafe fn thread_linked(record: *mut MbfMobjRecord) -> bool { (*record).cnext != record || (*record).cprev != record }
 
 /// Unlink `record` from its class thread (`mbf p_tick.c:89-90` move
 /// half / `p_tick.c:166` removal half). Idempotent for unthreaded
@@ -242,9 +245,11 @@ unsafe fn thread_unlink(record: *mut MbfMobjRecord)
     {
         let cnext = (*record).cnext;
         let cprev = (*record).cprev;
+
         (*cnext).cprev = cprev;
         (*cprev).cnext = cnext;
     }
+
     (*record).cnext = record;
     (*record).cprev = record;
 }
@@ -253,10 +258,11 @@ unsafe fn thread_unlink(record: *mut MbfMobjRecord)
 unsafe fn thread_append(cap: *mut ThreadCap, record: *mut MbfMobjRecord)
 {
     let tail = (*cap).cprev;
-    (*tail).cnext = record;
+
+    (*tail).cnext =   record;
     (*record).cnext = cap;
     (*record).cprev = tail;
-    (*cap).cprev = record;
+    (*cap).cprev =    record;
 }
 
 /// Wipe all side state: the class threads and the record pool. Runs
@@ -267,18 +273,18 @@ unsafe fn thread_append(cap: *mut ThreadCap, record: *mut MbfMobjRecord)
 /// so this is an O(1) guard.
 pub fn mbf_init_thinkers()
 {
-    unsafe
+    unsafe 
     {
         let slot = &raw mut RECORDS;
-        if let Some(map) = (*slot).as_mut()
-        {
-            for (_, record) in map.drain()
-            {
-                drop(Box::from_raw(record));
-            }
-        }
-        cap_reset(ptr::addr_of_mut!(FRIEND_CAP));
-        cap_reset(ptr::addr_of_mut!(ENEMY_CAP));
+
+        if let Some(map) = (*slot).as_mut() { for (_, record) in map.drain() { drop(Box::from_raw(record)); } }
+
+        cap_reset(
+            ptr::addr_of_mut!(FRIEND_CAP)
+        );
+        cap_reset(
+            ptr::addr_of_mut!(ENEMY_CAP)
+        );
     }
 }
 
@@ -303,22 +309,31 @@ pub unsafe fn mbf_attach_mobj(mobj: *mut mobj_t)
     //* zero/seed values and every MBF-only reader is tier-gated, so
     //* attaching at Boom changes no other observable behavior.
     if !mbf_friends() && !crate::doom::compat::queries::generalized_specials() { return; }
-    let record = Box::into_raw(Box::new(MbfMobjRecord
-    {
-        mobj,
-        dropoffz: (*mobj).floorz,
-        strafecount: 0,
-        pursuecount: 0,
-        lastenemy: ptr::null_mut(),
-        intflags: 0,
-        gear: 0,
-        cnext: ptr::null_mut(),
-        cprev: ptr::null_mut(),
-    }));
+
+    let record =
+        Box::into_raw(
+            Box::new(
+                MbfMobjRecord
+                {
+                    mobj,
+                    dropoffz: (*mobj).floorz,
+                    strafecount: 0,
+                    pursuecount: 0,
+                    lastenemy: ptr::null_mut(),
+                    intflags: 0,
+                    gear: 0,
+                    cnext: ptr::null_mut(),
+                    cprev: ptr::null_mut()
+                }
+            )
+        );
+
     records().insert(mobj as usize, record);
     (*record).cnext = record;
     (*record).cprev = record;
+
     let cap = thread_of(mobj);
+
     if !cap.is_null() { thread_append(cap, record); }
 }
 
@@ -353,10 +368,13 @@ pub unsafe fn mbf_detach_mobj(mobj: *mut mobj_t)
 pub unsafe fn mbf_rethread(mobj: *mut mobj_t)
 {
     if !mbf_friends() { return; }
+
     if let Some(record) = record_of(mobj)
     {
         thread_unlink(record);
+
         let cap = thread_of(mobj);
+
         if !cap.is_null() { thread_append(cap, record); }
     }
 }
@@ -365,86 +383,50 @@ pub unsafe fn mbf_rethread(mobj: *mut mobj_t)
 
 /// `mobj->dropoffz` (0 for untracked mobjs -- the readers are
 /// MBF-gated and every MBF-tier mobj is tracked at spawn).
-pub unsafe fn mbf_dropoffz(mobj: *mut mobj_t) -> fixed_t
-{
-    record_of(mobj).map(|r| (*r).dropoffz).unwrap_or(0)
-}
+pub unsafe fn mbf_dropoffz(mobj: *mut mobj_t) -> fixed_t { record_of(mobj).map(|r| (*r).dropoffz).unwrap_or(0) }
 
 /// Write `mobj->dropoffz` (the `P_TryMove` success write, `mbf
 /// p_map.c:775`, and the spawn/teleport mirrors). No-op when untracked.
-pub unsafe fn mbf_set_dropoffz(mobj: *mut mobj_t, z: fixed_t)
-{
-    if let Some(r) = record_of(mobj) { (*r).dropoffz = z; }
-}
+pub unsafe fn mbf_set_dropoffz(mobj: *mut mobj_t, z: fixed_t) { if let Some(r) = record_of(mobj) { (*r).dropoffz = z; } }
 
 /// `mobj->intflags` (0 when untracked -- below the MBF tier, where the
 /// MIF bit readers reduce to "not falling" without touching the map).
-pub unsafe fn mbf_intflags(mobj: *mut mobj_t) -> c_int
-{
-    record_of(mobj).map(|r| (*r).intflags).unwrap_or(0)
-}
+pub unsafe fn mbf_intflags(mobj: *mut mobj_t) -> c_int { record_of(mobj).map(|r| (*r).intflags).unwrap_or(0) }
 
 /// Write `mobj->intflags` (the at-rest arm's `MIF_ARMED` set +
 /// `MIF_FALLING` clear pair, `mbf p_mobj.c:625, 635`, and the torque
 /// engine's falling mark, `mbf p_map.c:905-909`). No-op when untracked.
-pub unsafe fn mbf_set_intflags(mobj: *mut mobj_t, value: c_int)
-{
-    if let Some(r) = record_of(mobj) { (*r).intflags = value; }
-}
+pub unsafe fn mbf_set_intflags(mobj: *mut mobj_t, value: c_int) { if let Some(r) = record_of(mobj) { (*r).intflags = value; } }
 
 /// `mobj->gear` (0 when untracked).
-pub unsafe fn mbf_gear(mobj: *mut mobj_t) -> c_int
-{
-    record_of(mobj).map(|r| (*r).gear).unwrap_or(0)
-}
+pub unsafe fn mbf_gear(mobj: *mut mobj_t) -> c_int { record_of(mobj).map(|r| (*r).gear).unwrap_or(0) }
 
 /// Write `mobj->gear` (the torque engine's gear ladder, `mbf
 /// p_map.c:869-870, 918-921`, and the height-clip reset, `mbf
 /// p_map.c:980-982`). No-op when untracked.
-pub unsafe fn mbf_set_gear(mobj: *mut mobj_t, value: c_int)
-{
-    if let Some(r) = record_of(mobj) { (*r).gear = value; }
-}
+pub unsafe fn mbf_set_gear(mobj: *mut mobj_t, value: c_int) { if let Some(r) = record_of(mobj) { (*r).gear = value; } }
 
 /// `mobj->strafecount` (0 when untracked).
-pub unsafe fn mbf_strafecount(mobj: *mut mobj_t) -> c_int
-{
-    record_of(mobj).map(|r| (*r).strafecount).unwrap_or(0)
-}
+pub unsafe fn mbf_strafecount(mobj: *mut mobj_t) -> c_int { record_of(mobj).map(|r| (*r).strafecount).unwrap_or(0) }
 
 /// Write `mobj->strafecount` (`mbf p_enemy.c:649, 685, 697,
 /// 1053-1054, 1170-1171`). No-op when untracked.
-pub unsafe fn mbf_set_strafecount(mobj: *mut mobj_t, value: c_int)
-{
-    if let Some(r) = record_of(mobj) { (*r).strafecount = value; }
-}
+pub unsafe fn mbf_set_strafecount(mobj: *mut mobj_t, value: c_int) { if let Some(r) = record_of(mobj) { (*r).strafecount = value; } }
 
 /// `mobj->pursuecount` (0 when untracked).
-pub unsafe fn mbf_pursuecount(mobj: *mut mobj_t) -> c_int
-{
-    record_of(mobj).map(|r| (*r).pursuecount).unwrap_or(0)
-}
+pub unsafe fn mbf_pursuecount(mobj: *mut mobj_t) -> c_int { record_of(mobj).map(|r| (*r).pursuecount).unwrap_or(0) }
 
 /// Write `mobj->pursuecount` (`mbf p_enemy.c:1001, 1141-1145`). No-op
 /// when untracked.
-pub unsafe fn mbf_set_pursuecount(mobj: *mut mobj_t, value: c_int)
-{
-    if let Some(r) = record_of(mobj) { (*r).pursuecount = value; }
-}
+pub unsafe fn mbf_set_pursuecount(mobj: *mut mobj_t, value: c_int) { if let Some(r) = record_of(mobj) { (*r).pursuecount = value; } }
 
 /// `mobj->lastenemy` (null when untracked).
-pub unsafe fn mbf_lastenemy(mobj: *mut mobj_t) -> *mut mobj_t
-{
-    record_of(mobj).map(|r| (*r).lastenemy).unwrap_or(ptr::null_mut())
-}
+pub unsafe fn mbf_lastenemy(mobj: *mut mobj_t) -> *mut mobj_t { record_of(mobj).map(|r| (*r).lastenemy).unwrap_or(ptr::null_mut()) }
 
 /// Write `mobj->lastenemy` (`P_SetTarget(&target->lastenemy, ...)`,
 /// `mbf p_inter.c:899`, `mbf p_enemy.c:751, 866`). No-op when
 /// untracked.
-pub unsafe fn mbf_set_lastenemy(mobj: *mut mobj_t, value: *mut mobj_t)
-{
-    if let Some(r) = record_of(mobj) { (*r).lastenemy = value; }
-}
+pub unsafe fn mbf_set_lastenemy(mobj: *mut mobj_t, value: *mut mobj_t) { if let Some(r) = record_of(mobj) { (*r).lastenemy = value; } }
 
 // --- thread mutations (the demo-visible search-order surface) -----------
 
@@ -456,7 +438,9 @@ unsafe fn thread_move_to_end(mo: *mut mobj_t)
     if let Some(record) = record_of(mo)
     {
         thread_unlink(record);
+
         let cap = thread_of(mo);
+
         if !cap.is_null() { thread_append(cap, record); }
     }
 }
@@ -489,15 +473,21 @@ pub unsafe fn mbf_thread_move_to_front(mo: *mut mobj_t)
         {
             ptr::addr_of_mut!(FRIEND_CAP)
         }
-        else { ptr::addr_of_mut!(ENEMY_CAP) };
+            else
+            {
+                ptr::addr_of_mut!(ENEMY_CAP)
+            };
+
         thread_unlink(record);
+
         // (th->cnext = cap->cnext)->cprev = th;
         // (th->cprev = cap)->cnext = th;      (mbf p_inter.c:871-872)
         let second = (*cap).cnext;
+
         (*record).cnext = second;
         (*second).cprev = record;
         (*record).cprev = cap;
-        (*cap).cnext = record;
+        (*cap).cnext =    record;
     }
 }
 
@@ -509,14 +499,17 @@ pub(super) unsafe fn is_visible(actor: *mut mobj_t, mo: *mut mobj_t, allaround: 
 {
     if !allaround
     {
-        let an = R_PointToAngle2((*actor).x, (*actor).y, (*mo).x, (*mo).y)
-            .wrapping_sub((*actor).angle);
-        if an > ANG90 && an < ANG270
-            && P_AproxDistance((*mo).x - (*actor).x, (*mo).y - (*actor).y) > MELEERANGE
-        {
-            return false;
-        }
+        let an = R_PointToAngle2((*actor).x, (*actor).y, (*mo).x, (*mo).y).
+            wrapping_sub((*actor).angle);
+
+        if an >
+            ANG90 &&
+            an <
+            ANG270 &&
+            P_AproxDistance((*mo).x - (*actor).x, (*mo).y - (*actor).y) >
+            MELEERANGE { return false; }
     }
+
     P_CheckSight(actor, mo) != 0
 }
 
@@ -532,32 +525,34 @@ pub(super) unsafe fn is_visible(actor: *mut mobj_t, mo: *mut mobj_t, allaround: 
 pub unsafe extern "C" fn pit_find_target(mo: *mut mobj_t) -> c_uint
 {
     let actor = CURRENT_ACTOR;
+
     // Invalid target unless: different friendliness AND alive AND a
     // count-kill monster or lost skull (`mbf p_enemy.c:733-735`).
-    if (((*mo).flags ^ (*actor).flags) & MF_FRIEND) == 0
-        || (*mo).health <= 0
-        || ((*mo).flags & MF_COUNTKILL == 0 && (*mo).mobjtype != MT_SKULL)
-    {
-        return 1;
-    }
+    if (((*mo).flags ^ (*actor).flags) & MF_FRIEND) ==
+        0 ||
+        (*mo).health <=
+        0 ||
+        ((*mo).flags & MF_COUNTKILL == 0 && (*mo).mobjtype != MT_SKULL) { return 1; }
+
     // If the monster is already engaged in a one-on-one attack with a
     // healthy friend, don't attack around 60% of the time. The
     // `pr_skiptarget` draw sits after the pointer checks, in reference
     // short-circuit order (`mbf p_enemy.c:739-746`).
     let targ = (*mo).target;
-    if !targ.is_null()
-        && (*targ).target == mo
-        && P_Random_class(PrClass::SkipTarget) > 100
-        && ((*targ).flags ^ (*mo).flags) & MF_FRIEND != 0
-        && (*targ).health * 2 >= (*((*targ).info as *mut MobjInfo)).spawnhealth
-    {
-        return 1;
-    }
 
-    if !is_visible(actor, mo, CURRENT_ALLAROUND)
-    {
-        return 1;
-    }
+    if !targ.is_null() &&
+        (*targ).target ==
+        mo &&
+        P_Random_class(PrClass::SkipTarget) >
+        100 &&
+        ((*targ).flags ^ (*mo).flags) &
+        MF_FRIEND !=
+        0 &&
+        (*targ).health *
+        2 >=
+        (*((*targ).info as *mut MobjInfo)).spawnhealth { return 1; }
+
+    if !is_visible(actor, mo, CURRENT_ALLAROUND) { return 1; }
 
     mbf_set_lastenemy(actor, (*actor).target); // Remember previous target
     (*actor).target = mo; // Found target
@@ -577,10 +572,12 @@ unsafe fn block_things(x: c_int, y: c_int) -> c_uint
     P_BlockThingsIterator(
         x,
         y,
-        Some(core::mem::transmute::<
-            unsafe extern "C" fn(*mut mobj_t) -> c_uint,
-            unsafe extern "C" fn(*mut CffiMobj) -> c_uint,
-        >(pit_find_target)),
+        Some(
+            core::mem::transmute::<
+                unsafe extern "C" fn(*mut mobj_t) -> c_uint,
+                unsafe extern "C" fn(*mut CffiMobj) -> c_uint
+            >(pit_find_target)
+        )
     )
 }
 
@@ -593,15 +590,19 @@ pub unsafe fn look_for_monsters(actor: *mut mobj_t, allaround: bool) -> bool
 {
     // Fast path: remember the last enemy we had (`mbf p_enemy.c:862-868`).
     let lastenemy = mbf_lastenemy(actor);
-    if !lastenemy.is_null()
-        && (*lastenemy).health > 0
-        && monsters_remember()
-        && ((*lastenemy).flags & (*actor).flags & MF_FRIEND) == 0 // not friends
-    {
-        (*actor).target = lastenemy;
-        mbf_set_lastenemy(actor, ptr::null_mut());
-        return true;
-    }
+
+    if !lastenemy.is_null() &&
+        (*lastenemy).health >
+        0 &&
+        monsters_remember() &&
+        ((*lastenemy).flags & (*actor).flags & MF_FRIEND) ==
+        0
+        // not friends
+        {
+            (*actor).target = lastenemy;
+            mbf_set_lastenemy(actor, ptr::null_mut());
+            return true;
+        }
 
     // Search the threaded list corresponding to this object's potential
     // targets (`mbf p_enemy.c:874`): a friend looks for enemies, an
@@ -610,47 +611,44 @@ pub unsafe fn look_for_monsters(actor: *mut mobj_t, allaround: bool) -> bool
     {
         ptr::addr_of_mut!(ENEMY_CAP)
     }
-    else { ptr::addr_of_mut!(FRIEND_CAP) };
+        else
+        {
+            ptr::addr_of_mut!(FRIEND_CAP)
+        };
 
     // Empty list? bail out early (`mbf p_enemy.c:878`).
-    if (*cap).cnext == cap
-    {
-        return false;
-    }
+    if (*cap).cnext == cap { return false; }
 
     let x = ((*actor).x - bmaporgx) >> MAPBLOCKSHIFT;
     let y = ((*actor).y - bmaporgy) >> MAPBLOCKSHIFT;
 
-    CURRENT_ACTOR = actor;
+    CURRENT_ACTOR =     actor;
     CURRENT_ALLAROUND = allaround;
 
     // Search first in the immediate vicinity (`mbf p_enemy.c:889-890`).
-    if block_things(x, y) == 0
-    {
-        return true;
-    }
+    if block_things(x, y) == 0 { return true; }
 
     // Then the radial sweep, ring by ring, in reference order
     // (`mbf p_enemy.c:892-905`).
     for d in 1..5
     {
         let mut i = 1 - d;
+
         loop
         {
-            if block_things(x + i, y - d) == 0 || block_things(x + i, y + d) == 0
-            {
-                return true;
-            }
+            if block_things(x + i, y - d) == 0 || block_things(x + i, y + d) == 0 { return true; }
+
             i += 1;
+
             if i >= d { break; }
         }
+
         loop
         {
-            if block_things(x - d, y + i) == 0 || block_things(x + d, y + i) == 0
-            {
-                return true;
-            }
+            if block_things(x - d, y + i) == 0 || block_things(x + d, y + i) == 0 { return true; }
+
             i -= 1;
+
             if i + d < 0 { break; }
         }
     }
@@ -658,12 +656,13 @@ pub unsafe fn look_for_monsters(actor: *mut mobj_t, allaround: bool) -> bool
     // Random number of monsters, to prevent patterns from forming: the
     // census draw happens only when the whole radial sweep came up
     // empty (`mbf p_enemy.c:907-924`).
-    let mut n = (P_Random_class(PrClass::Friends) & 31) + 15;
-
+    let mut n  = (P_Random_class(PrClass::Friends) & 31) + 15;
     let mut th = (*cap).cnext;
+
     while th != cap
     {
         n -= 1;
+
         if n < 0
         {
             // Only a subset of the monsters were searched. Move all of
@@ -672,21 +671,26 @@ pub unsafe fn look_for_monsters(actor: *mut mobj_t, allaround: bool) -> bool
             // off the cap and re-attach it after the old tail, leaving
             // th as the new head.
             let first = (*cap).cnext;
-            let last = (*cap).cprev;
+            let last  = (*cap).cprev;
+
             (*first).cprev = last;
-            (*last).cnext = first;
+            (*last).cnext =  first;
+
             let before = (*th).cprev;
-            (*cap).cprev = before;
+
+            (*cap).cprev =    before;
             (*before).cnext = cap;
-            (*th).cprev = cap;
-            (*cap).cnext = th;
+            (*th).cprev =     cap;
+            (*cap).cnext =    th;
             break;
         }
+
         if pit_find_target((*th).mobj) == 0
         {
             // If target sighted (`mbf p_enemy.c:922-923`).
             return true;
         }
+
         th = (*th).cnext;
     }
 
@@ -699,43 +703,43 @@ pub unsafe fn look_for_monsters(actor: *mut mobj_t, allaround: bool) -> bool
 pub unsafe fn help_friend(actor: *mut mobj_t) -> bool
 {
     // If less than 33% health, self-preservation rules (`:954-955`).
-    if (*actor).health * 3 < (*((*actor).info as *mut MobjInfo)).spawnhealth
-    {
-        return false;
-    }
+    if (*actor).health * 3 < (*((*actor).info as *mut MobjInfo)).spawnhealth { return false; }
 
-    CURRENT_ACTOR = actor;
+    CURRENT_ACTOR =     actor;
     CURRENT_ALLAROUND = true;
 
     // Possibly help a friend under 50% health: walk the actor's OWN
     // class thread (`mbf p_enemy.c:961`).
-    let cap = if (*actor).flags & MF_FRIEND != 0
+    let cap    = if (*actor).flags & MF_FRIEND != 0
     {
         ptr::addr_of_mut!(FRIEND_CAP)
     }
-    else { ptr::addr_of_mut!(ENEMY_CAP) };
-
+        else
+        {
+            ptr::addr_of_mut!(ENEMY_CAP)
+        };
     let mut th = (*cap).cnext;
+
     while th != cap
     {
         let m = (*th).mobj;
-        if (*m).health * 2 >= (*((*m).info as *mut MobjInfo)).spawnhealth
-        {
-            if P_Random_class(PrClass::HelpFriend) < 180
-            {
-                break;
-            }
-        }
-        else if (*m).flags & MF_JUSTHIT != 0
-            && !(*m).target.is_null()
-            && (*m).target != (*actor).target
+
+        if (*m).health * 2 >= (*((*m).info as *mut MobjInfo)).spawnhealth { if P_Random_class(PrClass::HelpFriend) < 180 { break; } }
+        else if (*m).flags &
+            MF_JUSTHIT !=
+            0 &&
+            !(*m).target.is_null() &&
+            (*m).target !=
+            (*actor).target
             // Ignore any attacking monsters, while searching for friend
             // (`:970-978`) -- the direct `PIT_FindTarget` probe.
-            && pit_find_target((*m).target) == 0
-        {
-            (*actor).threshold = 100; // BASETHRESHOLD (p_inter.c:33)
-            return true;
-        }
+            && pit_find_target((*m).target) ==
+            0
+            {
+                (*actor).threshold = 100; // BASETHRESHOLD (p_inter.c:33)
+                return true;
+            }
+
         th = (*th).cnext;
     }
 
@@ -762,39 +766,87 @@ pub unsafe fn is_on_lift(actor: *mut mobj_t) -> bool
         for l in 0..numlines
         {
             let line = *lines.offset(l as isize);
-            if line.tag as c_int == tag
-                && matches!(
+
+            if line.tag as c_int ==
+                tag &&
+                matches!(
                     line.special,
                     10 | 14 | 15 | 20 | 21 | 22 | 47 | 53 | 62 | 66 | 67 | 68 | 87 | 88 | 95
                         | 120 | 121 | 122 | 123 | 143 | 162 | 163 | 181 | 182 | 144 | 148 | 149
                         | 211 | 227 | 228 | 231 | 232 | 235 | 236
-                )
-            {
-                return true;
-            }
+                ) { return true; }
         }
     }
+
     false
 }
 
-/// `P_IsUnderDamage` (`mbf p_enemy.c:287-297`): WINDOWED STUB (the
-/// compat/mod.rs msecnode window) -- the reference walks the actor's
-/// `touching_sectorlist` for crushing-ceiling thinkers, infrastructure
-/// this tree does not model. Always answers "not under damage" (0):
-/// `monster_avoid_hazards`' escape arm and its `pr_avoidcrush` draw
-/// stay unreached until the msecnode port lands; the branch site + RNG
-/// consumer are wired at the `P_SmartMove` site.
-pub(super) unsafe fn is_under_damage(_actor: *mut mobj_t) -> c_int { 0 }
+/// `P_IsUnderDamage` (killough 9/9/98, dsda `p_enemy.c:1410-1427`):
+/// walk the actor's `touching_sectorlist` and OR the `direction` of
+/// every running `T_MoveCeiling` on each touching sector. The result is
+/// 1 (moderate damage), negative (serious) or 0 (none) -- the AI escape
+/// arm reads `!= 0` and `< 0`.
+///
+/// The reference reads `sec->ceilingdata` and requires the pointed
+/// thinker to be a `T_MoveCeiling`; this tree's sector_t is the
+/// LP64-pinned layout without the jff `ceilingdata` slot, so the
+/// running-ceiling fact is answered from the thinker list -- every
+/// thinker whose callback is [`T_MoveCeiling`] and whose `sector` is
+/// the touched one. A sector with multiple concurrent ceilings OR-s
+/// all of them where the reference's single `ceilingdata` slot would
+/// only see the last writer; the demos the campaign plays never stack
+/// two ceilings on one sector, and the general case is recorded as a
+/// deviation in the campaign ledger.
+pub(super) unsafe fn is_under_damage(actor: *mut mobj_t) -> c_int
+{
+    let ceiling_fn: Option<unsafe extern "C" fn(*mut c_void)> =
+        core::mem::transmute::<
+            Option<unsafe extern "C" fn(*mut crate::doom::p_ceilng::ceiling_t)>,
+            Option<unsafe extern "C" fn(*mut c_void)>
+        >(Some(crate::doom::p_ceilng::T_MoveCeiling));
+    let mut dir: c_int                                        = 0;
+    let mut node                                              =
+        (*actor).touching_sectorlist as *mut crate::doom::p_map::secnodes::msecnode_t;
+
+    while !node.is_null()
+    {
+        let sec    = (*node).m_sector;
+        let mut th = crate::doom::p_tick::thinkercap.next;
+
+        while th !=
+            std::ptr::addr_of_mut!(crate::doom::p_tick::thinkercap)
+            {
+                if (*th).function.acp1 == ceiling_fn
+                {
+                    let cl = th as *mut crate::doom::p_ceilng::ceiling_t;
+
+                    // `cl.sector` and the msecnode's `m_sector` are the same
+                    // object through two struct aliases; compare addresses.
+                    if std::ptr::eq((*cl).sector as *const crate::doom::c_ffi::sector_t, sec as *const crate::doom::c_ffi::sector_t)
+                    {
+                        dir |= (*cl).direction;
+                    }
+                }
+
+                th = (*th).next;
+            }
+
+        node = (*node).m_tnext;
+    }
+
+    dir
+}
 
 /// The `P_AvoidDropoff` steering accumulators (`dropoff_deltax` /
 /// `dropoff_deltay`, `mbf p_enemy.c:572`).
 pub static mut DROPOFF_DELTAX: fixed_t = 0;
+
 pub static mut DROPOFF_DELTAY: fixed_t = 0;
 
 /// The dropoff reference floor the line callback tests against (the
 /// reference's file-static `floorz` shadow of `actor->z`, `mbf
 /// p_enemy.c:572, 618`).
-static mut AVOID_FLOORZ: fixed_t = 0;
+static mut AVOID_FLOORZ: fixed_t       = 0;
 
 /// `PIT_AvoidDropoff` (`mbf p_enemy.c:574-604`): for every contacted
 /// two-sided line whose other side is a tall dropoff (> 24) from the
@@ -807,43 +859,54 @@ static mut AVOID_FLOORZ: fixed_t = 0;
 unsafe extern "C" fn pit_avoid_dropoff(line: *mut LineT) -> c_uint
 {
     let line = &*line;
+
     // Ignore one-sided linedefs, non-contacted lines (`:576-581`).
-    if line.backsector.is_null()
-        || tmbbox[BOXRIGHT] <= line.bbox[BOXLEFT]
-        || tmbbox[BOXLEFT] >= line.bbox[BOXRIGHT]
-        || tmbbox[BOXTOP] <= line.bbox[BOXBOTTOM]
-        || tmbbox[BOXBOTTOM] >= line.bbox[BOXTOP]
-        || P_BoxOnLineSide(ptr::addr_of_mut!(tmbbox[0]), line as *const _ as *mut _) != -1
-    {
-        return 1;
-    }
+    if line.backsector.is_null() ||
+        tmbbox[BOXRIGHT] <=
+        line.bbox[BOXLEFT] ||
+        tmbbox[BOXLEFT] >=
+        line.bbox[BOXRIGHT] ||
+        tmbbox[BOXTOP] <=
+        line.bbox[BOXBOTTOM] ||
+        tmbbox[BOXBOTTOM] >=
+        line.bbox[BOXTOP] ||
+        P_BoxOnLineSide(
+            ptr::addr_of_mut!(tmbbox[0]),
+            line as *const _ as *mut _
+        ) !=
+        -1 { return 1; }
 
     let front = (*(line.frontsector as *mut crate::doom::c_ffi::sector_t)).floorheight;
-    let back = (*(line.backsector as *mut crate::doom::c_ffi::sector_t)).floorheight;
+    let back  = (*(line.backsector as *mut crate::doom::c_ffi::sector_t)).floorheight;
 
     // The monster must contact one of the two floors, and the other
     // must be a tall dropoff (more than 24) (`:589-596`).
-    let angle = if back == AVOID_FLOORZ && front < AVOID_FLOORZ - FRACUNIT * 24
-    {
-        R_PointToAngle2(0, 0, line.dx, line.dy) // front side dropoff
-    }
-    else if front == AVOID_FLOORZ && back < AVOID_FLOORZ - FRACUNIT * 24
-    {
-        R_PointToAngle2(line.dx, line.dy, 0, 0) // back side dropoff
-    }
-    else
-    {
-        return 1;
-    };
+    let angle =
+        if back == AVOID_FLOORZ && front < AVOID_FLOORZ - FRACUNIT * 24
+        {
+            R_PointToAngle2(0, 0, line.dx, line.dy) // front side dropoff
+        }
+        else if front == AVOID_FLOORZ && back < AVOID_FLOORZ - FRACUNIT * 24
+        {
+            R_PointToAngle2(line.dx, line.dy, 0, 0) // back side dropoff
+        }
+        else { return 1; };
 
     // Move away from dropoff at a standard speed. Multiple contacted
     // linedefs are cumulative (`:599-601`).
     let fine = (angle >> ANGLETOFINESHIFT) as usize;
+
     DROPOFF_DELTAX -= finesine[fine] * 32;
     DROPOFF_DELTAY += *finecosine.0.add(fine) * 32;
     1
 }
 
+// ! Differential-probe only (MBF campaign): env-gated, zero simulation
+// ! side effects; removed with the campaign's closing pass.
+// ! Differential-probe only (MBF campaign): env-gated, zero simulation
+// ! side effects; removed with the campaign's closing pass.
+// ! Differential-probe only (MBF campaign): env-gated, zero simulation
+// ! side effects; removed with the campaign's closing pass.
 /// `P_AvoidDropoff` (`mbf p_enemy.c:610-630`): returns nonzero when a
 /// steering vector away from a nearby tall dropoff was accumulated.
 /// Reuses the movement-check `tmbbox` scratch exactly like the
@@ -851,10 +914,11 @@ unsafe extern "C" fn pit_avoid_dropoff(line: *mut LineT) -> c_uint
 pub unsafe fn avoid_dropoff(actor: *mut mobj_t) -> fixed_t
 {
     let radius = (*actor).radius;
-    tmbbox[BOXTOP] = (*actor).y + radius;
+
+    tmbbox[BOXTOP] =    (*actor).y + radius;
     tmbbox[BOXBOTTOM] = (*actor).y - radius;
-    tmbbox[BOXRIGHT] = (*actor).x + radius;
-    tmbbox[BOXLEFT] = (*actor).x - radius;
+    tmbbox[BOXRIGHT] =  (*actor).x + radius;
+    tmbbox[BOXLEFT] =   (*actor).x - radius;
 
     let yh = (tmbbox[BOXTOP] - bmaporgy) >> MAPBLOCKSHIFT;
     let yl = (tmbbox[BOXBOTTOM] - bmaporgy) >> MAPBLOCKSHIFT;
@@ -868,47 +932,60 @@ pub unsafe fn avoid_dropoff(actor: *mut mobj_t) -> fixed_t
 
     // check lines (`:622-627`)
     validcount = validcount.wrapping_add(1);
+
     let mut bx = xl;
+
     while bx <= xh
     {
         let mut by = yl;
+
         while by <= yh
         {
             P_BlockLinesIterator(bx, by, Some(pit_avoid_dropoff)); // all contacted lines
             by += 1;
         }
+
         bx += 1;
     }
 
     DROPOFF_DELTAX | DROPOFF_DELTAY // Non-zero if movement prescribed
 }
 
+// ! Differential-probe only (MBF campaign): env-gated, zero simulation
+// ! side effects; removed with the campaign's closing pass.
+// ! Differential-probe only (MBF campaign): env-gated, zero simulation
+// ! side effects; removed with the campaign's closing pass. Called at
+// ! `P_NewChaseDir`'s MBF preamble (before the dropoff-arm gates).
 /// `P_HitFriend` (`mbf p_enemy.c:153-163`, killough 12/98): tries to
 /// prevent shooting at friends -- aims at the target and checks whether
 /// the line of fire first contacts a same-friendliness thing instead.
 pub unsafe fn hit_friend(actor: *mut mobj_t) -> bool
 {
-    if (*actor).target.is_null()
-    {
-        return false;
-    }
+    if (*actor).target.is_null() { return false; }
+
     let target = (*actor).target;
+
     P_AimLineAttack(
         actor as *mut CffiMobj,
         R_PointToAngle2((*actor).x, (*actor).y, (*target).x, (*target).y),
-        P_AproxDistance((*actor).x - (*target).x, (*actor).y - (*target).y),
+        P_AproxDistance((*actor).x - (*target).x, (*actor).y - (*target).y)
     );
-    !linetarget.is_null()
-        && (linetarget as *mut mobj_t) != target
-        && (((*(linetarget as *mut mobj_t)).flags ^ (*actor).flags) & MF_FRIEND) == 0
+    !linetarget.is_null() &&
+        (linetarget as *mut mobj_t) !=
+        target &&
+        (((*(linetarget as *mut mobj_t)).flags ^ (*actor).flags) & MF_FRIEND) ==
+        0
 }
 
 #[cfg(test)]
 mod tests
 {
     use super::*;
+
     use crate::doom::compat::complevel::{set_live_complevel, Complevel};
+
     use crate::doom::compat::demo::clear_boom_demo_state;
+
     use crate::doom::violations::ENGINE_STATICS_TEST_LOCK;
 
     /// The T4 review F2 fix: the under-50% front-move splices ANY
@@ -928,24 +1005,28 @@ mod tests
         set_live_complevel(Complevel::Mbf);
         mbf_init_thinkers();
 
-        unsafe
+        unsafe 
         {
             // A live enemy killable, so both threads start non-empty.
             let enemy = Box::into_raw(Box::new(std::mem::zeroed::<mobj_t>()));
-            (*enemy).health = 10;
-            (*enemy).flags = MF_COUNTKILL;
+
+            (*enemy).health =   10;
+            (*enemy).flags =    MF_COUNTKILL;
             (*enemy).mobjtype = MT_SKULL;
             mbf_attach_mobj(enemy);
+
             let enemy_record = record_of(enemy).unwrap();
-            let enemy_cap = ptr::addr_of_mut!(ENEMY_CAP);
+            let enemy_cap    = ptr::addr_of_mut!(ENEMY_CAP);
+
             assert!((*enemy_cap).cnext == enemy_record, "killable attaches to th_enemies");
 
             // The player mo: MF_FRIEND (players are friends at 203)
             // but no MF_COUNTKILL -- a th_misc class the T4 shape
             // refused to thread.
             let player = Box::into_raw(Box::new(std::mem::zeroed::<mobj_t>()));
+
             (*player).health = 40;
-            (*player).flags = MF_FRIEND;
+            (*player).flags =  MF_FRIEND;
             mbf_attach_mobj(player);
             assert!(
                 !thread_linked(record_of(player).unwrap()),
@@ -955,18 +1036,23 @@ mod tests
             // Front-move on under-50% damage: the player mo lands at
             // the FRONT of th_friends.
             mbf_thread_move_to_front(player);
-            let friend_cap = ptr::addr_of_mut!(FRIEND_CAP);
+
+            let friend_cap    = ptr::addr_of_mut!(FRIEND_CAP);
             let player_record = record_of(player).unwrap();
+
             assert!((*friend_cap).cnext == player_record, "player mo spliced to th_friends front");
             assert!(thread_linked(player_record));
 
             // A damaged barrel: no FRIEND flag -- th_enemies' front,
             // ahead of the live enemy that was there.
             let barrel = Box::into_raw(Box::new(std::mem::zeroed::<mobj_t>()));
+
             (*barrel).health = 10;
             mbf_attach_mobj(barrel);
             mbf_thread_move_to_front(barrel);
+
             let barrel_record = record_of(barrel).unwrap();
+
             assert!((*enemy_cap).cnext == barrel_record, "barrel spliced to th_enemies front");
             assert!((*barrel_record).cnext == enemy_record, "the live enemy moved behind it");
 
@@ -975,6 +1061,7 @@ mod tests
             mbf_detach_mobj(player);
             mbf_detach_mobj(barrel);
         }
+
         mbf_init_thinkers();
         set_live_complevel(Complevel::Vanilla);
         clear_boom_demo_state();

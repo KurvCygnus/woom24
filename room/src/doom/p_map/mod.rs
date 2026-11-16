@@ -154,14 +154,23 @@
 pub mod move_;
 
 pub mod attack;
+
 pub mod consts;
+
 pub mod dtmc;
+
 pub mod radius;
+
 pub mod sector;
+
 pub mod secnodes;
+
 pub mod slide;
+
 pub mod spechit;
+
 pub mod state;
+
 pub mod use_lines;
 
 //* upstream-name shim: every renamed function keeps its freeze-zone
@@ -172,13 +181,13 @@ pub mod use_lines;
 //* freeze zone.
 pub use attack::{
     aim_line_attack as P_AimLineAttack, aim_line_attack_masked, line_attack as P_LineAttack,
-    player_aim_masked, ptr_aim_traverse as PTR_AimTraverse, ptr_shoot_traverse as PTR_ShootTraverse,
+    player_aim_masked, ptr_aim_traverse as PTR_AimTraverse, ptr_shoot_traverse as PTR_ShootTraverse
 };
 pub use move_::{
     apply_torque as P_ApplyTorque, check_position as P_CheckPosition, pit_check_line as PIT_CheckLine,
     pit_check_thing as PIT_CheckThing, pit_stomp_thing as PIT_StompThing,
     teleport_move as P_TeleportMove, thing_height_clip as P_ThingHeightClip,
-    try_move as P_TryMove,
+    try_move as P_TryMove
 };
 //* F2-M4-T4: the MBF dropoff-parameterized move (killough's 4th
 //* argument, `mbf p_map.c:703`) -- the freeze-zone callers keep the
@@ -189,36 +198,28 @@ pub use radius::{pit_radius_attack as PIT_RadiusAttack, radius_attack as P_Radiu
 pub use sector::{change_sector as P_ChangeSector, check_sector, pit_change_sector as PIT_ChangeSector};
 pub use slide::{
     hit_slide_line as P_HitSlideLine, ptr_slide_traverse as PTR_SlideTraverse,
-    slide_move as P_SlideMove,
+    slide_move as P_SlideMove
 };
 pub use use_lines::{ptr_use_traverse as PTR_UseTraverse, use_lines as P_UseLines};
-
 //* path-stability re-export: the spechit bound keeps a FULL-PATH
 //* consumer (`compat::limits::max_specialcross` reads
 //* `crate::doom::p_map::MAXSPECIALCROSS`; F2-M2).
 pub(crate) use consts::MAXSPECIALCROSS;
-
 //* path-stability re-export: the movement scratchpad keeps its module-
 //* root paths (p_enemy, p_mobj, c_tests/p_map_c zero-default pins).
 //* `floorline`/`blockline`/`tmunstuck` are the F2-M4-T5 sticky-escape
 //* records (mbf p_map.c:74-78): `blockline` feeds the door-stuck
 //* classification at every tier, the other two are read only behind
 //* the MBF engine-fixes gate.
-pub use state::{
-    blockline, ceilingline, felldown, floorline, floatok, numspechit, spechit, tmbbox,
-    tmceilingz, tmdropoffz, tmflags, tmfloorz, tmthing, tmunstuck, tmx, tmy,
-};
-
+pub(crate) use state::{blockline, ceilingline, felldown, floatok, numspechit, tmbbox, tmfloorz};
 //* path-stability re-export: the slide state keeps its module-root paths
 //* (c_tests/p_map_c).
 pub use slide::{
-    bestslideline, bestslidefrac, secondslideline, secondslidefrac, slidemo, tmxmove, tmymove,
+    bestslideline, bestslidefrac, secondslideline, secondslidefrac, slidemo, tmxmove, tmymove
 };
-
 //* path-stability re-export: the attack state keeps its module-root paths
 //* (p_mobj sky-hack read, p_pspr/weapons, c_tests/p_map_c).
 pub use attack::{aimslope, attackrange, la_damage, linetarget, shootthing, shootz};
-
 //* path-stability re-export: the use/radius/sector state keeps its
 //* module-root paths (p_user, c_tests/p_map_c, catalog entry-1 target
 //* visibility).

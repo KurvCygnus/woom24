@@ -85,18 +85,19 @@
 //! feeding sim values that would qualify for extraction.
 
 pub mod anchor;
+
 pub mod diagnose;
+
 pub mod tags;
+
 pub mod zone;
 
 //* path-stability re-export: the purge-level tags keep their
 //* module-root paths (20+ freeze-zone consumer files).
 pub use tags::{PU_CACHE, PU_FREE, PU_LEVSPEC, PU_LEVEL, PU_PURGELEVEL, PU_STATIC};
-
 //* path-stability re-export: the zone global keeps its module-root
 //* path.
 pub use zone::mainzone;
-
 //* upstream-name shim: freeze-zone callers keep the upstream names.
 //* `Z_Malloc` / `Z_Free` additionally resolve by C symbol through the
 //* `#[export_name]` pins at their definitions (`f_wipe.rs:31/:33`,

@@ -5,10 +5,6 @@
 //! substitution dummy `subst_null_mobj` -- bit-exact with the creation
 //! half of `vendor/doomgeneric/p_mobj.c`.
 
-use std::ffi::c_void;
-use std::os::raw::c_int;
-use std::ptr;
-
 use crate::doom::d_player::MAXPLAYERS;
 use crate::doom::g_game::gameskill;
 use crate::doom::info::{self, *};
@@ -17,13 +13,16 @@ use crate::doom::m_random::{P_Random_class, PrClass};
 use crate::doom::p_enemy::friends;
 use crate::doom::p_map::{attackrange, player_aim_masked, P_TryMove};
 use crate::doom::p_maputl::{P_AproxDistance, P_SetThingPosition};
-use crate::doom::p_tick::{thinker_t, P_AddThinker};
 use crate::doom::p_telept::mobj_t;
+use crate::doom::p_tick::{thinker_t, P_AddThinker};
 use crate::doom::r_main::R_PointToAngle2;
 use crate::doom::s_sound::S_StartSound;
 use crate::doom::sounds::Sfx;
 use crate::doom::tables::{finecosine, finesine, ANGLETOFINESHIFT};
 use crate::doom::z_zone::{PU_LEVEL, Z_Malloc};
+use std::ffi::c_void;
+use std::os::raw::c_int;
+use std::ptr;
 
 /// Type alias used for cross-module pointer casts where both sides are
 /// `#[repr(C)]`-identical `mobj_t` definitions.
@@ -74,19 +73,22 @@ pub unsafe extern "C" fn spawn_mobj(x: c_int, y: c_int, z: c_int, type_: c_int) 
     let mobj = Z_Malloc(
         std::mem::size_of::<mobj_t>() as c_int,
         PU_LEVEL,
-        ptr::null_mut(),
+        ptr::null_mut()
     ) as *mut mobj_t;
+
     // Z_Malloc already zeroes the allocation internally.
     let mobj_ref = &mut *mobj;
-    let info = &mut info::mobjinfo[type_ as usize] as *mut MobjInfo;
+    let info     = &mut info::mobjinfo[type_ as usize] as *mut MobjInfo;
 
     mobj_ref.mobjtype = type_;
-    mobj_ref.info = info as *mut crate::doom::p_telept::mobjinfo_t;
-    mobj_ref.x = x;
-    mobj_ref.y = y;
-    mobj_ref.radius = (*info).radius;
-    mobj_ref.height = (*info).height;
-    mobj_ref.flags = (*info).flags;
+    mobj_ref.info =     info as *mut crate::doom::p_telept::mobjinfo_t;
+    mobj_ref.x =        x;
+    mobj_ref.y =        y;
+    // ! Differential-probe only (MBF campaign); removed with the
+    // ! campaign's closing pass.
+    mobj_ref.radius =   (*info).radius;
+    mobj_ref.height =   (*info).height;
+    mobj_ref.flags =    (*info).flags;
 
     // mbf21 spawn seed (dsda p_mobj.c:1739-1740 `mobj->flags2 =
     // info->flags2`, immediately after the flags copy): the per-thing
@@ -95,8 +97,9 @@ pub unsafe extern "C" fn spawn_mobj(x: c_int, y: c_int, z: c_int, type_: c_int) 
     // `deh::mbf21::MOBJ_EXT` side table; the `A_AddFlags` /
     // `A_RemoveFlags` bodies mutate the per-thing word from here on
     // (the T3c representation ruling, `p_telept::mobj_t::flags2`).
-    mobj_ref.flags2 =
-        std::ptr::addr_of!(crate::doom::deh::mbf21::MOBJ_EXT[type_ as usize]).read().flags2;
+    mobj_ref.flags2 = std::ptr::addr_of!(crate::doom::deh::mbf21::MOBJ_EXT[type_ as usize]).
+        read().
+        flags2;
 
     // killough 8/23/98 (mbf p_mobj.c:675-680): no friends (or bouncers /
     // touchy things -- the DEH-window flags) in old demos; except that,
@@ -106,6 +109,7 @@ pub unsafe extern "C" fn spawn_mobj(x: c_int, y: c_int, z: c_int, type_: c_int) 
     if crate::doom::compat::queries::mbf_friends()
     {
         mobj_ref.flags &= !(MF_BOUNCES | MF_FRIEND | MF_TOUCHY);
+
         if type_ == MT_PLAYER { mobj_ref.flags |= MF_FRIEND; }
     }
 
@@ -120,24 +124,28 @@ pub unsafe extern "C" fn spawn_mobj(x: c_int, y: c_int, z: c_int, type_: c_int) 
     mobj_ref.lastlook = P_Random_class(PrClass::LastLook) % MAXPLAYERS as c_int;
 
     let st = &mut info::states[(*info).spawnstate as usize] as *mut State;
-    mobj_ref.state = st as *mut crate::doom::p_telept::state_t;
-    mobj_ref.tics = (*st).tics;
+
+    mobj_ref.state =  st as *mut crate::doom::p_telept::state_t;
+    mobj_ref.tics =   (*st).tics;
     mobj_ref.sprite = (*st).sprite;
-    mobj_ref.frame = (*st).frame;
+    mobj_ref.frame =  (*st).frame;
 
     P_SetThingPosition(mobj as *mut crate::doom::c_ffi::mobj_t);
 
-    mobj_ref.floorz = (*(*mobj_ref.subsector).sector).floorheight;
+    mobj_ref.floorz =   (*(*mobj_ref.subsector).sector).floorheight;
     mobj_ref.ceilingz = (*(*mobj_ref.subsector).sector).ceilingheight;
 
     if z == ONFLOORZ { mobj_ref.z = mobj_ref.floorz; }
     else if z == ONCEILINGZ { mobj_ref.z = mobj_ref.ceilingz - (*info).height; }
     else { mobj_ref.z = z; }
 
-    mobj_ref.thinker.function.acp1 = Some(core::mem::transmute::<
-        unsafe extern "C" fn(*mut mobj_t),
-        unsafe extern "C" fn(*mut c_void),
-    >(mobj_thinker));
+    mobj_ref.thinker.function.acp1 = 
+        Some(
+            core::mem::transmute::<
+                unsafe extern "C" fn(*mut mobj_t),
+                unsafe extern "C" fn(*mut c_void)
+            >(mobj_thinker)
+        );
 
     P_AddThinker(&mut mobj_ref.thinker as *mut thinker_t);
 
@@ -177,10 +185,12 @@ pub unsafe extern "C" fn spawn_mobj(x: c_int, y: c_int, z: c_int, type_: c_int) 
 #[export_name = "P_SpawnPuff"]
 pub unsafe extern "C" fn spawn_puff(x: c_int, y: c_int, z: c_int)
 {
-    let z = z + ((P_Random_class(PrClass::SpawnPuff) - P_Random_class(PrClass::SpawnPuff)) << 10);
+    let z  = z + ((P_Random_class(PrClass::SpawnPuff) - P_Random_class(PrClass::SpawnPuff)) << 10);
     let th = spawn_mobj(x, y, z, MT_PUFF);
+
     (*th).momz = FRACUNIT;
     (*th).tics = tics_jitter_clamp((*th).tics, P_Random_class(PrClass::SpawnPuff));
+
     if attackrange == MELEERANGE { set_mobj_state(th, S_PUFF3); }
 }
 
@@ -210,11 +220,13 @@ pub unsafe extern "C" fn spawn_puff(x: c_int, y: c_int, z: c_int)
 #[export_name = "P_SpawnBlood"]
 pub unsafe extern "C" fn spawn_blood(x: c_int, y: c_int, z: c_int, damage: c_int)
 {
-    let z = z + ((P_Random_class(PrClass::SpawnBlood) - P_Random_class(PrClass::SpawnBlood)) << 10);
+    let z  = z + ((P_Random_class(PrClass::SpawnBlood) - P_Random_class(PrClass::SpawnBlood)) << 10);
     let th = spawn_mobj(x, y, z, MT_BLOOD);
+
     (*th).momz = FRACUNIT * 2;
     (*th).tics = tics_jitter_clamp((*th).tics, P_Random_class(PrClass::SpawnBlood));
-    if(9..=12).contains(&damage) { set_mobj_state(th, S_BLOOD2); }
+
+    if (9..=12).contains(&damage) { set_mobj_state(th, S_BLOOD2); }
     else if damage < 9 { set_mobj_state(th, S_BLOOD3); }
 }
 
@@ -247,10 +259,12 @@ pub unsafe extern "C" fn spawn_blood(x: c_int, y: c_int, z: c_int, damage: c_int
 pub unsafe extern "C" fn check_missile_spawn(th: *mut mobj_t)
 {
     let th = &mut *th;
+
     th.tics = tics_jitter_clamp(th.tics, P_Random_class(PrClass::Missile));
     th.x += th.momx >> 1;
     th.y += th.momy >> 1;
     th.z += th.momz >> 1;
+
     if P_TryMove(th as *mut _ as *mut CffiMobj, th.x, th.y) == 0 { explode_missile(th as *mut mobj_t); }
 }
 
@@ -288,12 +302,14 @@ pub unsafe extern "C" fn subst_null_mobj(mobj: *mut mobj_t) -> *mut mobj_t
     if mobj.is_null()
     {
         static mut DUMMY_MOBJ: mobj_t = unsafe { std::mem::zeroed() };
-        DUMMY_MOBJ.x = 0;
-        DUMMY_MOBJ.y = 0;
-        DUMMY_MOBJ.z = 0;
+
+        DUMMY_MOBJ.x =     0;
+        DUMMY_MOBJ.y =     0;
+        DUMMY_MOBJ.z =     0;
         DUMMY_MOBJ.flags = 0;
         return std::ptr::addr_of_mut!(DUMMY_MOBJ);
     }
+
     mobj
 }
 
@@ -330,25 +346,34 @@ pub unsafe extern "C" fn subst_null_mobj(mobj: *mut mobj_t) -> *mut mobj_t
 pub unsafe extern "C" fn spawn_missile(
     source: *mut mobj_t,
     dest: *mut mobj_t,
-    type_: c_int,
+    type_: c_int
 ) -> *mut mobj_t
 {
     let source = &*source;
-    let dest = &*dest;
-    let th = spawn_mobj(source.x, source.y, source.z + 4 * 8 * FRACUNIT, type_);
-    let info = (*th).info as *mut MobjInfo;
-    if(*info).seesound != Sfx::None { S_StartSound(th as *mut c_void, (*info).seesound as c_int); }
+    let dest   = &*dest;
+    let th     = spawn_mobj(source.x, source.y, source.z + 4 * 8 * FRACUNIT, type_);
+    let info   = (*th).info as *mut MobjInfo;
+
+    if (*info).seesound != Sfx::None { S_StartSound(th as *mut c_void, (*info).seesound as c_int); }
+
     (*th).target = source as *const mobj_t as *mut mobj_t;
+
     let mut an = R_PointToAngle2(source.x, source.y, dest.x, dest.y);
-    if dest.flags & MF_SHADOW != 0 { an = an.wrapping_add(((P_Random_class(PrClass::Shadow) - P_Random_class(PrClass::Shadow)) << 20) as u32); }
+
+    if dest.flags & MF_SHADOW != 0
+        { an = an.wrapping_add(((P_Random_class(PrClass::Shadow) - P_Random_class(PrClass::Shadow)) << 20) as u32); }
+
     (*th).angle = an;
     an >>= ANGLETOFINESHIFT;
-    (*th).momx = FixedMul((*info).speed, *finecosine.0.add(an as usize));
-    (*th).momy = FixedMul((*info).speed, finesine[an as usize]);
+    (*th).momx =  FixedMul((*info).speed, *finecosine.0.add(an as usize));
+    (*th).momy =  FixedMul((*info).speed, finesine[an as usize]);
 
     let mut dist = P_AproxDistance(dest.x - source.x, dest.y - source.y);
+
     dist /= (*info).speed;
+
     if dist < 1 { dist = 1; }
+
     (*th).momz = (dest.z - source.z) / dist;
     check_missile_spawn(th);
     th
@@ -386,34 +411,32 @@ pub unsafe extern "C" fn spawn_missile(
 pub unsafe extern "C" fn spawn_player_missile(source: *mut mobj_t, type_: c_int)
 {
     let source = &mut *source;
+
     // The vanilla unmasked ladder: `dsda_PlayerAim` with mask 0 runs
     // exactly one pass (the mask-free second pass never arms), so the
     // masked helper reproduces the vanilla byte shape while staying
     // ready for the mbf21 `MF_FRIEND` mask (`p_mobj.c:2945`,
     // `dsda/aim.c:52-87`).
-    let (an, slope) = player_aim_masked(
-        source as *mut _ as *mut CffiMobj,
-        source.angle,
-        if crate::doom::compat::queries::mbf21_masked_fire_aim()
-        {
-            MF_FRIEND
-        }
-        else
-        {
-            0
-        },
-    );
+    let (an, slope) =
+        player_aim_masked(
+            source as *mut _ as *mut CffiMobj,
+            source.angle,
+            if crate::doom::compat::queries::mbf21_masked_fire_aim() { MF_FRIEND }
+            else { 0 }
+        );
+    let x           = source.x;
+    let y           = source.y;
+    let z           = source.z + 4 * 8 * FRACUNIT;
+    let th          = spawn_mobj(x, y, z, type_);
+    let info        = (*th).info as *mut MobjInfo;
 
-    let x = source.x;
-    let y = source.y;
-    let z = source.z + 4 * 8 * FRACUNIT;
+    if (*info).seesound != Sfx::None { S_StartSound(th as *mut c_void, (*info).seesound as c_int); }
 
-    let th = spawn_mobj(x, y, z, type_);
-    let info = (*th).info as *mut MobjInfo;
-    if(*info).seesound != Sfx::None { S_StartSound(th as *mut c_void, (*info).seesound as c_int); }
     (*th).target = source as *const mobj_t as *mut mobj_t;
-    (*th).angle = an;
+    (*th).angle =  an;
+
     let fine_idx = (an >> ANGLETOFINESHIFT) as usize;
+
     (*th).momx = FixedMul((*info).speed, *finecosine.0.add(fine_idx));
     (*th).momy = FixedMul((*info).speed, finesine[fine_idx]);
     (*th).momz = FixedMul((*info).speed, slope);

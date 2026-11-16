@@ -7,6 +7,7 @@ use std::ffi::{c_int, c_uint, c_void};
 use std::ptr;
 
 use crate::doom::c_ffi::{intercept_t, line_t, mobj_t, LinedefFlag};
+use crate::doom::d_player::PlayerT;
 use crate::doom::m_fixed::{fixed_t, FixedMul, FRACUNIT};
 use crate::doom::p_maputl::{
     openbottom, openrange, opentop, P_AproxDistance, P_LineOpening, P_PathTraverse,
@@ -399,6 +400,20 @@ pub unsafe extern "C" fn slide_move(mo: *mut mobj_t)
         hit_slide_line(bestslideline);
         (*mo).momx = tmxmove;
         (*mo).momy = tmymove;
+        // killough 10/98 (dsda p_map.c:2172-2179): affect the bobbing
+        // momentum the same way (but not voodoo dolls -- this tree spawns
+        // none). Only clamps DOWN: a slide output smaller in either axis
+        // replaces the player's bob momentum component.
+        let pl = (*mo).player as *mut PlayerT;
+        if !pl.is_null() && (*pl).mo as *mut mobj_t == mo
+        {
+            if (*pl).momx.wrapping_abs() > tmxmove.wrapping_abs() {
+                (*pl).momx = tmxmove;
+            }
+            if (*pl).momy.wrapping_abs() > tmymove.wrapping_abs() {
+                (*pl).momy = tmymove;
+            }
+        }
         if try_move(mo, (*mo).x + tmxmove, (*mo).y + tmymove) == 0 { continue 'retry; }
         return;
     }

@@ -140,7 +140,24 @@ pub struct PlayerT
     /// Weapon and muzzle-flash overlay sprites drawn on top of the 3-D view.
     pub psprites: [PspdefT; NUMPSPRITES],
     /// Non-zero if this player has completed a secret level this episode.
+    /// Set by `P_SpecialThing`; read by the intermission screen.
     pub didsecret: c_int,
+    /// killough 10/98 (mbf `d_player.h:231`): the player-applied bobbing
+    /// momentum. MBF splits the thrust between the real physical momentum
+    /// (`mo->momx/momy`) and the part the player applies himself -- the
+    /// read is `P_CalcHeight`'s mbf bob arm; the writes are `P_Bob`
+    /// (the P_MovePlayer walk), the ORIG_FRICTION decay in `P_XYMovement`,
+    /// the stop/teleport zeroes, and the slide clamp. Nothing below the
+    /// Mbf tier writes nonzero values (P_Bob early-returns), so the
+    /// vanilla prefix stays byte-frozen.
+    pub momx: c_int,
+    pub momy: c_int,
+    /// e6y's tail appends (`dsda d_player.h`), carried for layout
+    /// fidelity with the reference's player_t.
+    pub maxkilldiscount: c_int,
+    pub prev_viewz: c_int,
+    pub prev_viewangle: u32,
+    pub prev_viewpitch: u32,
 }
 
 /// The in-module layout guards (pre-move `d_player.rs:254-285`):
@@ -157,7 +174,7 @@ mod tests
     /// Expected layout of `player_t` as emitted by layout_probe.c
     /// on x86_64 Linux.  Kept in-source so tests don't depend on the
     /// linker pulling symbols out of a static archive.
-    const PLAYER_T_SIZEOF: usize = 328;
+    const PLAYER_T_SIZEOF: usize = 352;
     const PLAYER_T_MESSAGE_OFFSET: usize = 232;
 
     #[test]

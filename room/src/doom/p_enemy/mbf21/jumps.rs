@@ -8,25 +8,15 @@
 
 use std::os::raw::c_int;
 
-use std::os::raw::c_uint;
-
 use crate::doom::compat::queries::mbf21_codepointers;
-
 use crate::doom::info::NUMSTATES;
-
 use crate::doom::p_maputl::P_AproxDistance;
-
 use crate::doom::p_mobj::P_SetMobjState;
-
 use crate::doom::p_sight::P_CheckSight;
-
 use crate::doom::p_telept::mobj_t;
-
-use super::tracer::check_fov;
-
-use super::super::consts::angle_t;
-
 use super::{fixed_to_angle, state_args};
+use super::super::consts::angle_t;
+use super::tracer::check_fov;
 
 //* --- Batch 2: the jump six ------------------------------------------------
 //* All six share dsda's jump shape: read args, test a condition, and
@@ -80,7 +70,7 @@ pub unsafe extern "C" fn action_jump_if_health_below(actor: *mut mobj_t)
 {
     if !mbf21_codepointers() || actor.is_null() { return; }
 
-    let args = state_args(actor);
+    let args   = state_args(actor);
     let state  = args[0] as c_int;
     let health = args[1] as c_int;
 
@@ -101,9 +91,9 @@ pub unsafe extern "C" fn action_jump_if_target_in_sight(actor: *mut mobj_t)
 {
     if !mbf21_codepointers() || actor.is_null() || (*actor).target.is_null() { return; }
 
-    let args = state_args(actor);
+    let args  = state_args(actor);
     let state = args[0] as c_int;
-    let fov = fixed_to_angle(args[1] as c_int);
+    let fov   = fixed_to_angle(args[1] as c_int);
 
     jump_if_in_sight(actor, (*actor).target, fov, state);
 }
@@ -124,7 +114,7 @@ pub unsafe extern "C" fn action_jump_if_target_closer(actor: *mut mobj_t)
 {
     if !mbf21_codepointers() || actor.is_null() || (*actor).target.is_null() { return; }
 
-    let args = state_args(actor);
+    let args     = state_args(actor);
     let state    = args[0] as c_int;
     let distance = args[1] as c_int;
 
@@ -147,9 +137,9 @@ pub unsafe extern "C" fn action_jump_if_tracer_in_sight(actor: *mut mobj_t)
 {
     if !mbf21_codepointers() || actor.is_null() || (*actor).tracer.is_null() { return; }
 
-    let args = state_args(actor);
+    let args  = state_args(actor);
     let state = args[0] as c_int;
-    let fov = fixed_to_angle(args[1] as c_int);
+    let fov   = fixed_to_angle(args[1] as c_int);
 
     jump_if_in_sight(actor, (*actor).tracer, fov, state);
 }
@@ -168,7 +158,7 @@ pub unsafe extern "C" fn action_jump_if_tracer_closer(actor: *mut mobj_t)
 {
     if !mbf21_codepointers() || actor.is_null() || (*actor).tracer.is_null() { return; }
 
-    let args = state_args(actor);
+    let args     = state_args(actor);
     let state    = args[0] as c_int;
     let distance = args[1] as c_int;
 
@@ -198,21 +188,22 @@ pub unsafe extern "C" fn action_jump_if_flags_set(actor: *mut mobj_t)
 {
     if !mbf21_codepointers() || actor.is_null() { return; }
 
-    let args = state_args(actor);
+    let args   = state_args(actor);
     let state  = args[0] as c_int;
     let flags  = args[1] as u64;
     let flags2 = args[2] as u64;
 
-    // The standard masks read this tree's 32-bit `flags` store
-    // zero-extended: the post-pass translation emits only masks inside
-    // it (`STANDARD_MOBJ_FLAG_MNEMONICS` tops out at 0x40000000), so no
-    // bit above bit 31 can ever be asked for.  The mbf21 half reads the
-    // PER-THING word (the T3c ruling: dsda `actor->flags2`,
-    // `p_mobj.h:394`; the runtime `mobj_t` carries its own `flags2: u64`
-    // seeded at spawn -- see `p_telept::mobj_t::flags2` for the ruling
-    // and the rejected alternatives).
-    if ((*actor).flags as c_uint as u64 & flags) == flags &&
-        ((*actor).flags2 & flags2) == flags2 &&
+    // The standard masks read the full 64-bit `flags` word (the
+    // migration moved TOUCHY/BOUNCES/FRIEND to dsda's bits 32-34, and
+    // the post-pass translation emits those masks verbatim).  The mbf21
+    // half reads the PER-THING word (the T3c ruling: dsda
+    // `actor->flags2`, `p_mobj.h:394`; the runtime `mobj_t` carries its
+    // own `flags2: u64` seeded at spawn -- see `p_telept::mobj_t::flags2`
+    // for the ruling and the rejected alternatives).
+    if ((*actor).flags as u64 & flags) ==
+        flags &&
+        ((*actor).flags2 & flags2) ==
+        flags2 &&
         jump_state_in_table(state) { P_SetMobjState(actor, state); }
 }
 
@@ -247,13 +238,15 @@ mod tests
     {
         let _world = World::install();
 
-        unsafe
+        unsafe 
         {
             let mo = mobj();
+
             // At the threshold: no jump, the actor untouched.
             (*mo).health = 69;
-            (*mo).tics = 77;
+            (*mo).tics =   77;
             arm_args(mo, S_VILE_HEAL2, [S_VILE_HEAL1 as i64, 69, 0, 0, 0, 0, 0, 0]);
+
             let armed = (*mo).state;
 
             action_jump_if_health_below(mo);
@@ -272,7 +265,7 @@ mod tests
             );
 
             // Re-armed, a negative health crosses the same strict test.
-            (*mo).state = armed;
+            (*mo).state =  armed;
             (*mo).health = -5;
             action_jump_if_health_below(mo);
             assert_eq!(
@@ -293,11 +286,13 @@ mod tests
     {
         let _world = World::install();
 
-        unsafe
+        unsafe 
         {
             let mo = mobj();
+
             (*mo).health = 0;
             arm_args(mo, S_VILE_HEAL2, [999_999, 69, 0, 0, 0, 0, 0, 0]);
+
             let armed = (*mo).state;
 
             action_jump_if_health_below(mo);
@@ -307,9 +302,10 @@ mod tests
 
         set_live_complevel(Complevel::Vanilla);
 
-        unsafe
+        unsafe 
         {
             let mo = mobj();
+
             (*mo).health = 0;
             arm_args(mo, S_VILE_HEAL2, [S_VILE_HEAL1 as i64, 69, 0, 0, 0, 0, 0, 0]);
 
@@ -336,16 +332,17 @@ mod tests
     {
         let mut world = World::install();
 
-        unsafe
+        unsafe 
         {
             let actor = mobj();
-            let east = mobj();
+            let east  = mobj();
+
             (*actor).angle = 0; // facing east
-            (*actor).x = 192 * FRACUNIT;
-            (*actor).y = 192 * FRACUNIT;
-            (*east).flags = MF_SHOOTABLE;
-            (*east).x = 192 * FRACUNIT + 10 * FRACUNIT; // dead ahead
-            (*east).y = 192 * FRACUNIT;
+            (*actor).x =     192 * FRACUNIT;
+            (*actor).y =     192 * FRACUNIT;
+            (*east).flags =  MF_SHOOTABLE;
+            (*east).x =      192 * FRACUNIT + 10 * FRACUNIT; // dead ahead
+            (*east).y =      192 * FRACUNIT;
             place_subsector(actor, world._subsector_box.as_mut_ptr());
             place_subsector(east, world._subsector_box.as_mut_ptr());
             (*actor).target = east;
@@ -361,17 +358,20 @@ mod tests
 
             // Out of the cone: refused before the sight call runs.
             let north = mobj();
+
             (*north).flags = MF_SHOOTABLE;
-            (*north).x = 192 * FRACUNIT;
-            (*north).y = 192 * FRACUNIT + 10 * FRACUNIT; // due north: ANG90 away
+            (*north).x =     192 * FRACUNIT;
+            (*north).y =     192 * FRACUNIT + 10 * FRACUNIT; // due north: ANG90 away
             place_subsector(north, world._subsector_box.as_mut_ptr());
             (*actor).target = north;
-            (*actor).state = std::ptr::addr_of!(states[S_VILE_HEAL2 as usize]) as *mut crate::doom::p_telept::state_t;
+            (*actor).state =  std::ptr::addr_of!(states[S_VILE_HEAL2 as usize]) as *mut crate::doom::p_telept::state_t;
+
             let before = validcount;
 
             action_jump_if_target_in_sight(actor);
 
             let after = validcount;
+
             assert_eq!(
                 (*actor).state,
                 (std::ptr::addr_of!(states[S_VILE_HEAL2 as usize])
@@ -393,12 +393,14 @@ mod tests
 
             // Null target: the reference's own early return.
             (*actor).target = std::ptr::null_mut();
-            (*actor).state = std::ptr::addr_of!(states[S_VILE_HEAL2 as usize]) as *mut crate::doom::p_telept::state_t;
+            (*actor).state =  std::ptr::addr_of!(states[S_VILE_HEAL2 as usize]) as *mut crate::doom::p_telept::state_t;
+
             let before = validcount;
 
             action_jump_if_target_in_sight(actor);
 
             let after = validcount;
+
             assert_eq!(after, before, "a null target never reaches the sight stage");
             assert_eq!(
                 (*actor).state,
@@ -417,24 +419,28 @@ mod tests
     {
         let mut world = World::install();
 
-        unsafe
+        unsafe 
         {
             let actor = mobj();
-            let east = mobj();
+            let east  = mobj();
+
             (*actor).angle = 0;
-            (*actor).x = 192 * FRACUNIT;
-            (*actor).y = 192 * FRACUNIT;
-            (*east).flags = MF_SHOOTABLE;
-            (*east).x = 192 * FRACUNIT + 10 * FRACUNIT;
-            (*east).y = 192 * FRACUNIT;
+            (*actor).x =     192 * FRACUNIT;
+            (*actor).y =     192 * FRACUNIT;
+            (*east).flags =  MF_SHOOTABLE;
+            (*east).x =      192 * FRACUNIT + 10 * FRACUNIT;
+            (*east).y =      192 * FRACUNIT;
             place_subsector(actor, world._subsector_box.as_mut_ptr());
             place_subsector(east, world._subsector_box.as_mut_ptr());
             arm_args(actor, S_VILE_HEAL2, [S_VILE_HEAL1 as i64, 45 * FRACUNIT as i64, 0, 0, 0, 0, 0, 0]);
 
             // Null tracer: refused before the sight stage.
             let before = validcount;
+
             action_jump_if_tracer_in_sight(actor);
+
             let after = validcount;
+
             assert_eq!(after, before, "a null tracer never reaches the sight stage");
             assert_eq!(
                 (*actor).state,
@@ -455,17 +461,20 @@ mod tests
 
             // Out of the cone: refused before the sight stage.
             let north = mobj();
+
             (*north).flags = MF_SHOOTABLE;
-            (*north).x = 192 * FRACUNIT;
-            (*north).y = 192 * FRACUNIT + 10 * FRACUNIT;
+            (*north).x =     192 * FRACUNIT;
+            (*north).y =     192 * FRACUNIT + 10 * FRACUNIT;
             place_subsector(north, world._subsector_box.as_mut_ptr());
             (*actor).tracer = north;
-            (*actor).state = std::ptr::addr_of!(states[S_VILE_HEAL2 as usize]) as *mut crate::doom::p_telept::state_t;
+            (*actor).state =  std::ptr::addr_of!(states[S_VILE_HEAL2 as usize]) as *mut crate::doom::p_telept::state_t;
+
             let before = validcount;
 
             action_jump_if_tracer_in_sight(actor);
 
             let after = validcount;
+
             assert_eq!(after, before, "the FOV gate fires before the sight stage");
             assert_eq!(
                 (*actor).state,
@@ -496,13 +505,15 @@ mod tests
     {
         let _world = World::install();
 
-        unsafe
+        unsafe 
         {
-            let actor = mobj();
+            let actor  = mobj();
             let target = mobj();
-            (*target).x = 128 * FRACUNIT;
+
+            (*target).x =     128 * FRACUNIT;
             (*actor).target = target;
             arm_args(actor, S_VILE_HEAL2, [S_VILE_HEAL1 as i64, 128 * FRACUNIT as i64, 0, 0, 0, 0, 0, 0]);
+
             let armed = (*actor).state;
 
             // Exactly at the threshold: strictly-below means NO jump.
@@ -526,7 +537,7 @@ mod tests
 
             // Null target: the reference's own early return.
             (*actor).target = std::ptr::null_mut();
-            (*actor).state = armed;
+            (*actor).state =  armed;
             action_jump_if_target_closer(actor);
             assert_eq!((*actor).state, armed, "the null-target arm leaves the state");
         }
@@ -540,13 +551,15 @@ mod tests
     {
         let _world = World::install();
 
-        unsafe
+        unsafe 
         {
-            let actor = mobj();
+            let actor  = mobj();
             let tracer = mobj();
-            (*tracer).x = 128 * FRACUNIT;
+
+            (*tracer).x =     128 * FRACUNIT;
             (*actor).tracer = tracer;
             arm_args(actor, S_VILE_HEAL2, [S_VILE_HEAL1 as i64, 129 * FRACUNIT as i64, 0, 0, 0, 0, 0, 0]);
+
             let armed = (*actor).state;
 
             action_jump_if_tracer_closer(actor);
@@ -558,7 +571,7 @@ mod tests
             );
 
             // Back to the boundary: `==` must NOT jump.
-            (*actor).state = armed;
+            (*actor).state =                           armed;
             STATE_EXT[S_VILE_HEAL2 as usize].args[1] = 128 * FRACUNIT as i64;
             action_jump_if_tracer_closer(actor);
             assert_eq!((*actor).state, armed, "distance == threshold does not jump");
@@ -586,12 +599,12 @@ mod tests
         // The World binding keeps the engine-statics lock and the
         // snapshot restore alive to the end of the test.
         let _world = World::install();
-
-        let patch = format!(
+        let patch  =
+            format!(
             "Frame 6\nArgs1 = {}\nArgs2 = 4\nArgs3 = 1\n\n[CODEPTR]\nFRAME 6 = A_JumpIfFlagsSet\n",
             S_VILE_HEAL1
         );
-        let doc = crate::doom::deh::parse_document("flags-e2e", patch.as_bytes());
+        let doc    = crate::doom::deh::parse_document("flags-e2e", patch.as_bytes());
 
         assert!(
             doc.mutations.iter().all(|m| !matches!(m, crate::doom::deh::DehMutation::Unknown(_))),
@@ -600,7 +613,7 @@ mod tests
         crate::doom::deh::apply_document(&doc, false, &mut |_file, _notext| false);
         crate::doom::deh::apply::post_process_deh();
 
-        unsafe
+        unsafe 
         {
             // The translations: numeric bit 2 -> the standard table's
             // SHOOTABLE mask, numeric bit 0 -> the mbf21 table's LOGRAV.
@@ -609,8 +622,9 @@ mod tests
             assert_eq!(STATE_EXT[6].args[2], 0x1, "mbf21 arg translated");
 
             // Resolution landed the pointer at apply time, tier-blind.
-            let row = &crate::doom::deh::mbf21::MBF21_BEXPTRS[15];
+            let row                                  = &crate::doom::deh::mbf21::MBF21_BEXPTRS[15];
             let body: Option<unsafe extern "C" fn()> = std::mem::transmute(row.action);
+
             assert!(
                 std::ptr::fn_addr_eq(
                     std::ptr::addr_of!(states[6].action).read().unwrap(),
@@ -620,11 +634,13 @@ mod tests
             );
 
             let actor = mobj();
+
             (*actor).state = std::ptr::addr_of!(states[6]) as *mut crate::doom::p_telept::state_t;
+
             let armed = (*actor).state;
 
             // Both masks set: the jump fires.
-            (*actor).flags = MF_SHOOTABLE;
+            (*actor).flags =  MF_SHOOTABLE;
             (*actor).flags2 = 0x1;
             action_jump_if_flags_set(actor);
             assert_eq!(
@@ -635,13 +651,13 @@ mod tests
             );
 
             // The mbf21 mask missing: no jump.
-            (*actor).state = armed;
+            (*actor).state =  armed;
             (*actor).flags2 = 0;
             action_jump_if_flags_set(actor);
             assert_eq!((*actor).state, armed, "the mbf21 mask missing does not jump");
 
             // The standard mask missing: no jump.
-            (*actor).flags = 0;
+            (*actor).flags =  0;
             (*actor).flags2 = 0x1;
             action_jump_if_flags_set(actor);
             assert_eq!((*actor).state, armed, "the standard mask missing does not jump");
@@ -660,10 +676,11 @@ mod tests
 
         let _world = World::install();
 
-        unsafe
+        unsafe 
         {
             let actor = mobj();
-            (*actor).flags = MF_SHOOTABLE;
+
+            (*actor).flags =  MF_SHOOTABLE;
             (*actor).flags2 = 0x1;
             // Standard mask = SHOOTABLE | TOUCHY (0x10000004), actor
             // carries only SHOOTABLE: the AND falls short.
@@ -672,6 +689,7 @@ mod tests
                 S_VILE_HEAL2,
                 [S_VILE_HEAL1 as i64, (MF_SHOOTABLE | MF_TOUCHY) as i64, 0x1, 0, 0, 0, 0, 0]
             );
+
             let armed = (*actor).state;
 
             action_jump_if_flags_set(actor);

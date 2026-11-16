@@ -105,7 +105,7 @@ pub unsafe extern "C" fn action_pain(actor: *mut mobj_t)
 /// `actor` must be non-null. Called from C.
 #[doc(alias = "A_Fall")]
 #[export_name = "A_Fall"]
-pub unsafe extern "C" fn action_fall(actor: *mut mobj_t) { (*actor).flags &= !(MF_SOLID as c_int); }
+pub unsafe extern "C" fn action_fall(actor: *mut mobj_t) { (*actor).flags &= !(MF_SOLID); }
 
 /// Plays the player death scream; uses the gibbing scream in Doom II when health is below -50.
 ///

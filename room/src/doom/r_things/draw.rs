@@ -146,11 +146,11 @@ pub unsafe extern "C" fn draw_vis_sprite(vis: *mut vissprite_t, _x1: c_int, _x2:
         // NULL colormap = shadow draw.
         colfunc = fuzzcolfunc;
     }
-    else if(*vis).mobjflags & MF_TRANSLATION != 0 {
+    else if(*vis).mobjflags as i64 & MF_TRANSLATION != 0 {
         colfunc = transcolfunc;
         dc_translation = colormaps
             .sub(256)
-            .add((((*vis).mobjflags & MF_TRANSLATION) >> (MF_TRANSSHIFT - 8)) as usize);
+            .add(((((*vis).mobjflags as i64) & MF_TRANSLATION) >> (MF_TRANSSHIFT - 8)) as usize);
     }
 
     dc_iscale = ((*vis).xiscale.abs() >> detailshift) as c_int;

@@ -10,12 +10,11 @@
 
 #![allow(non_camel_case_types, non_upper_case_globals)]
 
-use std::ffi::{c_char, c_int, c_void};
-use std::ptr;
-
-use super::tags::{PU_FREE, PU_PURGELEVEL};
 use crate::doom::i_system::I_ZoneBase;
 use crate::i_error;
+use std::ffi::{c_char, c_int, c_void};
+use std::ptr;
+use super::tags::{PU_FREE, PU_PURGELEVEL};
 
 /// Magic number stamped into `memblock_t::id` so frees/retags can
 /// detect double-free and pointer arithmetic mistakes. Mirrors the
@@ -24,21 +23,24 @@ use crate::i_error;
 //* Byte-stable: the DOS zone-header words modeled in
 //* `p_setup::reject` quote `0x1d4a11` literally (vanilla-workarounds
 //* entry 4) -- never change this value.
-const ZONEID: u32 = 0x1d4a11;
+const ZONEID: u32        = 0x1D4A11;
+
 /// Minimum free fragment that justifies splitting a block during
 /// allocation. Smaller leftovers stay attached to the allocation as
 /// internal padding. Matches `MINFRAGMENT` in `z_zone.c`.
 const MINFRAGMENT: c_int = 64;
+
 /// Allocation alignment (pointer size, matching `MEM_ALIGN` in
 /// `z_zone.c`). Sizes passed to the allocator are rounded up to this.
-const MEM_ALIGN: usize = std::mem::size_of::<*mut ()>();
+const MEM_ALIGN: usize   = std::mem::size_of::<*mut ()>();
 
 /// Header that precedes every Zone allocation in memory. Matches
 /// `memblock_t` in `z_zone.c`; the `id` field carries `ZONEID` so
 /// stray frees can be detected.
 #[repr(C)]
 #[derive(Clone, Copy)]
-pub(super) struct memblock_t {
+pub(super) struct memblock_t
+{
     /// Total bytes including header and any trailing fragment.
     pub(super) size: c_int,
     /// Optional back-pointer the user gave at allocation; nulled when
@@ -51,19 +53,20 @@ pub(super) struct memblock_t {
     /// Next block in the doubly-linked free/used list.
     pub(super) next: *mut memblock_t,
     /// Previous block in the doubly-linked free/used list.
-    pub(super) prev: *mut memblock_t,
+    pub(super) prev: *mut memblock_t
 }
 
 /// Zone-level header sitting at the start of `mainzone`. Matches the
 /// anonymous `memzone_t` struct in `z_zone.c`.
 #[repr(C)]
-pub(super) struct memzone_t {
+pub(super) struct memzone_t
+{
     /// Total bytes of the backing buffer (including this header).
     pub(super) size: c_int,
     /// Sentinel block used as the doubly-linked-list anchor.
     pub(super) blocklist: memblock_t,
     /// "Next-fit" cursor consulted by the allocator.
-    pub(super) rover: *mut memblock_t,
+    pub(super) rover: *mut memblock_t
 }
 
 /// `memzone_t *mainzone` — the single global Zone instance. Initialised
@@ -89,12 +92,12 @@ unsafe fn zone_clear(zone: *mut memzone_t)
     (*zone).blocklist.next = block;
     (*zone).blocklist.prev = block;
     (*zone).blocklist.user = zone as *mut *mut c_void;
-    (*zone).blocklist.tag = 1; // PU_STATIC
-    (*zone).rover = block;
+    (*zone).blocklist.tag =  1; // PU_STATIC
+    (*zone).rover =          block;
 
     (*block).prev = &mut (*zone).blocklist;
     (*block).next = &mut (*zone).blocklist;
-    (*block).tag = PU_FREE;
+    (*block).tag =  PU_FREE;
     (*block).size = (*zone).size - std::mem::size_of::<memzone_t>() as c_int;
 }
 
@@ -110,7 +113,8 @@ unsafe fn zone_clear(zone: *mut memzone_t)
 pub unsafe extern "C" fn zone_init()
 {
     let mut size: c_int = 0;
-    mainzone = I_ZoneBase(&mut size) as *mut memzone_t;
+
+    mainzone =         I_ZoneBase(&mut size) as *mut memzone_t;
     (*mainzone).size = size;
 
     zone_clear(mainzone);
@@ -142,41 +146,35 @@ pub unsafe extern "C" fn zone_free(ptr: *mut c_void)
         i_error!("Z_Free: freed a pointer without ZONEID");
     }
 
-    if (*block).tag != PU_FREE && !(*block).user.is_null()
-    {
-        *(*block).user = ptr::null_mut();
-    }
+    if (*block).tag != PU_FREE && !(*block).user.is_null() { *(*block).user = ptr::null_mut(); }
 
-    (*block).tag = PU_FREE;
+    (*block).tag =  PU_FREE;
     (*block).user = ptr::null_mut();
-    (*block).id = 0;
+    (*block).id =   0;
 
     let mut block = block;
-    let other = (*block).prev;
+    let other     = (*block).prev;
+
     if (*other).tag == PU_FREE
     {
         (*other).size += (*block).size;
-        (*other).next = (*block).next;
+        (*other).next =         (*block).next;
         (*(*block).next).prev = other;
 
-        if block == (*mainzone).rover
-        {
-            (*mainzone).rover = other;
-        }
+        if block == (*mainzone).rover { (*mainzone).rover = other; }
+
         block = other;
     }
 
     let other = (*block).next;
+
     if (*other).tag == PU_FREE
     {
         (*block).size += (*other).size;
-        (*block).next = (*other).next;
+        (*block).next =         (*other).next;
         (*(*block).next).prev = block;
 
-        if other == (*mainzone).rover
-        {
-            (*mainzone).rover = block;
-        }
+        if other == (*mainzone).rover { (*mainzone).rover = block; }
     }
 }
 
@@ -219,14 +217,16 @@ pub unsafe extern "C" fn zone_alloc(size: c_int, tag: c_int, user: *mut c_void) 
     {
         panic!("Z_Malloc: mainzone is null!");
     }
-    let size = (size + MEM_ALIGN as c_int - 1) & !(MEM_ALIGN as c_int - 1);
-    let size = size + std::mem::size_of::<memblock_t>() as c_int;
 
+    let size     = (size + MEM_ALIGN as c_int - 1) & !(MEM_ALIGN as c_int - 1);
+    let size     = size + std::mem::size_of::<memblock_t>() as c_int;
     let mut base = (*mainzone).rover;
+
     if base.is_null()
     {
         panic!("Z_Malloc: rover is null!");
     }
+
     if (*base).prev.is_null()
     {
         panic!(
@@ -236,13 +236,11 @@ pub unsafe extern "C" fn zone_alloc(size: c_int, tag: c_int, user: *mut c_void) 
             (*base).size
         );
     }
-    if (*(*base).prev).tag == PU_FREE
-    {
-        base = (*base).prev;
-    }
+
+    if (*(*base).prev).tag == PU_FREE { base = (*base).prev; }
 
     let mut rover = base;
-    let start = (*base).prev;
+    let start     = (*base).prev;
 
     loop
     {
@@ -255,27 +253,23 @@ pub unsafe extern "C" fn zone_alloc(size: c_int, tag: c_int, user: *mut c_void) 
         {
             if (*rover).tag < PU_PURGELEVEL
             {
-                base = rover;
+                base =  rover;
                 rover = (*rover).next;
             }
             else
             {
                 base = (*base).prev;
+
                 let rover_ptr = rover as *mut u8;
+
                 zone_free(rover_ptr.add(std::mem::size_of::<memblock_t>()) as *mut c_void);
-                base = (*base).next;
+                base =  (*base).next;
                 rover = (*base).next;
             }
         }
-        else
-        {
-            rover = (*rover).next;
-        }
+        else { rover = (*rover).next; }
 
-        if (*base).tag == PU_FREE && (*base).size >= size
-        {
-            break;
-        }
+        if (*base).tag == PU_FREE && (*base).size >= size { break; }
     }
 
     let extra = (*base).size - size;
@@ -283,14 +277,15 @@ pub unsafe extern "C" fn zone_alloc(size: c_int, tag: c_int, user: *mut c_void) 
     if extra > MINFRAGMENT
     {
         let newblock = (base as *mut u8).add(size as usize) as *mut memblock_t;
-        (*newblock).size = extra;
-        (*newblock).tag = PU_FREE;
-        (*newblock).user = ptr::null_mut();
-        (*newblock).prev = base;
-        (*newblock).next = (*base).next;
+
+        (*newblock).size =     extra;
+        (*newblock).tag =      PU_FREE;
+        (*newblock).user =     ptr::null_mut();
+        (*newblock).prev =     base;
+        (*newblock).next =     (*base).next;
         (*(*base).next).prev = newblock;
-        (*base).next = newblock;
-        (*base).size = size;
+        (*base).next =         newblock;
+        (*base).size =         size;
     }
 
     if user.is_null() && tag >= PU_PURGELEVEL
@@ -299,7 +294,7 @@ pub unsafe extern "C" fn zone_alloc(size: c_int, tag: c_int, user: *mut c_void) 
     }
 
     (*base).user = user as *mut *mut c_void;
-    (*base).tag = tag;
+    (*base).tag =  tag;
 
     let result = (base as *mut u8).add(std::mem::size_of::<memblock_t>()) as *mut c_void;
 
@@ -307,20 +302,15 @@ pub unsafe extern "C" fn zone_alloc(size: c_int, tag: c_int, user: *mut c_void) 
     // memset writing past the end into the next block header.
     // (ptr::write_bytes / memset may use SIMD that overshoots on
     //  non-aligned sizes under ASan instrumentation.)
-    let user_size = size - std::mem::size_of::<memblock_t>() as c_int;
+    let user_size    = size - std::mem::size_of::<memblock_t>() as c_int;
     let result_bytes = result as *mut u8;
-    for i in 0..user_size as usize
-    {
-        *result_bytes.add(i) = 0;
-    }
 
-    if !(*base).user.is_null()
-    {
-        *(*base).user = result;
-    }
+    for i in 0..user_size as usize { *result_bytes.add(i) = 0; }
+
+    if !(*base).user.is_null() { *(*base).user = result; }
 
     (*mainzone).rover = (*base).next;
-    (*base).id = ZONEID as c_int;
+    (*base).id =        ZONEID as c_int;
 
     result
 }
@@ -329,9 +319,14 @@ pub unsafe extern "C" fn zone_alloc(size: c_int, tag: c_int, user: *mut c_void) 
 /// whose tag falls in `[lowtag, hightag]`. Called during level shutdown
 /// to mass-release `PU_LEVEL` allocations.
 ///
-/// The Rust port adds a 2000-block walk cap and stderr trace
-/// (`[Z_FreeTags] ...`) not present in the C original; useful for
-/// catching list corruption when porting bugs creep in.
+//* The walk covers the WHOLE block list with no cap, exactly like the
+//* C original (`z_zone.c`): the list length is unbounded on long
+//* sessions (thousands of `PU_CACHE` lumps interleaved with level
+//* blocks), and a capped walk silently strands every level block past
+//* the cap -- the map-unload purge then never fires and a fixed zone
+//* starves mid-demo. (A port-era 2000-block cap + stderr trace shipped
+//* in the graduation refactor and was found exactly this way; removed
+//* 2026-11-15 in MBF-campaign fix 14.)
 ///
 /// # Safety
 /// - `mainzone` must be initialised. All blocks in the active list must
@@ -340,30 +335,23 @@ pub unsafe extern "C" fn zone_alloc(size: c_int, tag: c_int, user: *mut c_void) 
 #[doc(alias = "Z_FreeTags")]
 pub unsafe extern "C" fn zone_free_tags(lowtag: c_int, hightag: c_int)
 {
-    let zone = mainzone;
-    let sentinel = std::ptr::addr_of_mut!((*zone).blocklist);
+    let zone      = mainzone;
+    let sentinel  = std::ptr::addr_of_mut!((*zone).blocklist);
     let mut block = (*zone).blocklist.next;
-    let mut freed = 0;
-    let mut walked = 0;
 
-    while block != sentinel && walked < 2000
+    while block != sentinel
     {
-        walked += 1;
         let next = (*block).next;
 
         if (*block).tag != PU_FREE && (*block).tag >= lowtag && (*block).tag <= hightag
         {
             let block_ptr = block as *mut u8;
+
             zone_free(block_ptr.add(std::mem::size_of::<memblock_t>()) as *mut c_void);
-            freed += 1;
         }
 
         block = next;
     }
-    eprintln!(
-        "[Z_FreeTags] lowtag={} hightag={} walked={} freed={}",
-        lowtag, hightag, walked, freed
-    );
 }
 
 /// `void Z_ChangeTag2(void *ptr, int tag, char *file, int line)` —
@@ -418,7 +406,7 @@ pub unsafe extern "C" fn change_user(ptr: *mut c_void, user: *mut *mut c_void)
     }
 
     (*block).user = user;
-    *user = ptr;
+    *user =         ptr;
 }
 
 /// `unsigned int Z_ZoneSize(void)` — return the total backing-buffer
@@ -431,10 +419,7 @@ pub unsafe extern "C" fn change_user(ptr: *mut c_void, user: *mut *mut c_void)
 /// - `mainzone` must be initialised; otherwise this dereferences a null
 ///   pointer.
 #[doc(alias = "Z_ZoneSize")]
-pub unsafe extern "C" fn zone_size() -> u32
-{
-    (*mainzone).size as u32
-}
+pub unsafe extern "C" fn zone_size() -> u32 { (*mainzone).size as u32 }
 
 /// Baseline vectors for the Zone allocator, written against the
 /// pre-move `Z_*` bodies and re-pointed to the graduated names after
@@ -446,9 +431,11 @@ pub unsafe extern "C" fn zone_size() -> u32
 mod tests
 {
     use std::ffi::c_void;
+
     use std::sync::Mutex;
 
     use super::super::tags::{PU_CACHE, PU_LEVSPEC, PU_LEVEL, PU_STATIC};
+
     use super::*;
 
     //* Serialises every test that boots the Zone: `mainzone` is a
@@ -463,18 +450,18 @@ mod tests
     //* fresh zone, so it can never return true here.
     unsafe fn count_free_blocks() -> usize
     {
-        let zone = mainzone;
-        let sentinel = std::ptr::addr_of_mut!((*zone).blocklist);
+        let zone      = mainzone;
+        let sentinel  = std::ptr::addr_of_mut!((*zone).blocklist);
         let mut block = (*zone).blocklist.next;
         let mut count = 0;
+
         while block != sentinel
         {
-            if (*block).tag == PU_FREE
-            {
-                count += 1;
-            }
+            if (*block).tag == PU_FREE { count += 1; }
+
             block = (*block).next;
         }
+
         count
     }
 
@@ -487,7 +474,8 @@ mod tests
     fn alloc_free_roundtrip_and_coalesce()
     {
         let _g = LOCK.lock().unwrap();
-        unsafe
+
+        unsafe 
         {
             zone_init();
             assert!(!mainzone.is_null());
@@ -495,10 +483,10 @@ mod tests
             let mut u1: *mut c_void = std::ptr::null_mut();
             let mut u2: *mut c_void = std::ptr::null_mut();
             let mut u3: *mut c_void = std::ptr::null_mut();
+            let p1                  = zone_alloc(128, PU_STATIC, &mut u1 as *mut _ as *mut c_void);
+            let p2                  = zone_alloc(128, PU_STATIC, &mut u2 as *mut _ as *mut c_void);
+            let p3                  = zone_alloc(128, PU_STATIC, &mut u3 as *mut _ as *mut c_void);
 
-            let p1 = zone_alloc(128, PU_STATIC, &mut u1 as *mut _ as *mut c_void);
-            let p2 = zone_alloc(128, PU_STATIC, &mut u2 as *mut _ as *mut c_void);
-            let p3 = zone_alloc(128, PU_STATIC, &mut u3 as *mut _ as *mut c_void);
             assert!(!p1.is_null() && !p2.is_null() && !p3.is_null());
             assert!(p1 != p2 && p2 != p3 && p1 != p3);
 
@@ -531,17 +519,18 @@ mod tests
     fn free_tags_releases_level_range()
     {
         let _g = LOCK.lock().unwrap();
-        unsafe
+
+        unsafe 
         {
             zone_init();
 
             let mut ul: *mut c_void = std::ptr::null_mut();
             let mut us: *mut c_void = std::ptr::null_mut();
             let mut uc: *mut c_void = std::ptr::null_mut();
+            let pl                  = zone_alloc(64, PU_LEVEL, &mut ul as *mut _ as *mut c_void);
+            let ps                  = zone_alloc(64, PU_LEVSPEC, &mut us as *mut _ as *mut c_void);
+            let pc                  = zone_alloc(64, PU_CACHE, &mut uc as *mut _ as *mut c_void);
 
-            let pl = zone_alloc(64, PU_LEVEL, &mut ul as *mut _ as *mut c_void);
-            let ps = zone_alloc(64, PU_LEVSPEC, &mut us as *mut _ as *mut c_void);
-            let pc = zone_alloc(64, PU_CACHE, &mut uc as *mut _ as *mut c_void);
             assert!(!pl.is_null() && !ps.is_null() && !pc.is_null());
 
             zone_free_tags(PU_LEVEL, PU_PURGELEVEL - 1);
@@ -567,18 +556,22 @@ mod tests
     fn malloc_evicts_purgeable_blocks_when_full()
     {
         let _g = LOCK.lock().unwrap();
-        unsafe
+
+        unsafe 
         {
             zone_init();
 
             let avail = crate::doom::z_zone::diagnose::free_memory();
+
             assert!(avail > 1 << 20);
 
             let mut uv: *mut c_void = std::ptr::null_mut();
+
             // Purgeable victim taking nearly the whole Zone, then a
             // small pinned block after it.
             let victim = zone_alloc(avail - 16384, PU_CACHE, &mut uv as *mut _ as *mut c_void);
-            let pin = zone_alloc(64, PU_STATIC, std::ptr::null_mut());
+            let pin    = zone_alloc(64, PU_STATIC, std::ptr::null_mut());
+
             assert!(!victim.is_null());
             assert_eq!(uv, victim);
             assert!(!pin.is_null());
@@ -586,12 +579,12 @@ mod tests
             //* White-box entry state: point the rover at the victim's
             //* block header, the position a wandering rover holds in
             //* a real cache-filled zone when the walk must evict.
-            (*mainzone).rover =
-                (victim as *mut u8).sub(std::mem::size_of::<memblock_t>()) as *mut memblock_t;
+            (*mainzone).rover = (victim as *mut u8).sub(std::mem::size_of::<memblock_t>()) as *mut memblock_t;
 
             // Fits in the victim but not without evicting it (it is
             // still tagged PU_CACHE here).
             let probe = zone_alloc(avail - 32768, PU_STATIC, std::ptr::null_mut());
+
             assert!(!probe.is_null());
             assert_eq!(uv, std::ptr::null_mut(), "evicted block's owner must be cleared");
         }
@@ -607,12 +600,14 @@ mod tests
     fn change_tag2_retag_makes_block_releasable()
     {
         let _g = LOCK.lock().unwrap();
-        unsafe
+
+        unsafe 
         {
             zone_init();
 
             let mut u: *mut c_void = std::ptr::null_mut();
-            let p = zone_alloc(64, PU_STATIC, &mut u as *mut _ as *mut c_void);
+            let p                  = zone_alloc(64, PU_STATIC, &mut u as *mut _ as *mut c_void);
+
             assert!(!p.is_null());
 
             change_tag(p, PU_CACHE, std::ptr::null(), 0);
@@ -632,12 +627,14 @@ mod tests
     fn zone_size_matches_i_zone_base()
     {
         let _g = LOCK.lock().unwrap();
-        unsafe
+
+        unsafe 
         {
             zone_init();
 
             let mut size: c_int = 0;
-            let base = I_ZoneBase(&mut size);
+            let base            = I_ZoneBase(&mut size);
+
             assert!(!base.is_null());
             assert_eq!(zone_size(), size as u32);
         }

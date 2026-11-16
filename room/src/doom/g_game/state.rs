@@ -596,6 +596,8 @@ mod basetic_writer_tests
                 "new game: basetic = gametic (mbf g_game.c:1909)"
             );
         }
+        // restore the process-default tier: this test's set must not leak
+        set_live_complevel(Complevel::Vanilla);
     }
 
     /// Below the Mbf tier the writers are gated off: the insured anchor
@@ -626,6 +628,8 @@ mod basetic_writer_tests
                 );
             }
         }
+        // restore the process-default tier: this test's set must not leak
+        set_live_complevel(Complevel::Vanilla);
     }
 
     /// The pause-compensation writer fires on MBF's `G_Ticker` predicate
@@ -660,6 +664,8 @@ mod basetic_writer_tests
         assert_eq!(probe(0, 1, 1, 0), 0, "a menu during playback does not compensate");
         assert_eq!(probe(0, 1, 0, 1), 0, "netgame: menus never hold the stream");
         assert_eq!(probe(0, 0, 0, 0), 0, "nothing held: no compensation");
+        // restore the process-default tier: this test's set must not leak
+        set_live_complevel(Complevel::Vanilla);
     }
 
     /// The insurance chain end-to-end at the unit level: the demo-load
@@ -703,5 +709,7 @@ mod basetic_writer_tests
             probe(37, None),
             "the writer's anchor equals a hand-set `basetic = load_gametic`"
         );
+        // restore the process-default tier: this test's set must not leak
+        set_live_complevel(Complevel::Vanilla);
     }
 }

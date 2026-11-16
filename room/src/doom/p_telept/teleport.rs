@@ -138,6 +138,15 @@ pub extern "C" fn EV_Teleport(line: *mut line_t, side: c_int, thing: *mut mobj_t
                 (*thing).momx = 0;
                 (*thing).momy = 0;
                 (*thing).momz = 0;
+                // killough 10/98 (dsda p_telept.c:315): kill the bobbing
+                // momentum too -- the player momentum fields are only
+                // written at the Mbf tier and read by the mbf bob arm.
+                if !(*thing).player.is_null()
+                {
+                    let pl = (*thing).player as *mut PlayerT;
+                    (*pl).momx = 0;
+                    (*pl).momy = 0;
+                }
                 return 1;
             }
         }

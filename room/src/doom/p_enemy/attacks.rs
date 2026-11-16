@@ -49,14 +49,14 @@ pub unsafe extern "C" fn action_face_target(actor: *mut mobj_t)
     {
         return;
     }
-    (*actor).flags &= !(MF_AMBUSH as c_int);
+    (*actor).flags &= !(MF_AMBUSH);
     (*actor).angle = R_PointToAngle2(
         (*actor).x,
         (*actor).y,
         (*(*actor).target).x,
         (*(*actor).target).y,
     );
-    if(*(*actor).target).flags & MF_SHADOW as c_int != 0
+    if(*(*actor).target).flags & MF_SHADOW != 0
     {
         (*actor).angle = (*actor).
             angle.

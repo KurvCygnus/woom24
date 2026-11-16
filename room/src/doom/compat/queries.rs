@@ -107,25 +107,16 @@ pub fn enabled(f: Feature) -> bool { profile(crate::doom::compat::complevel::liv
 /// the reference exactly.
 pub fn mbf_friends() -> bool { enabled(Feature::MbfFriends) }
 
-/// `flags & MF_FRIEND` reads, tier-gated for the i32 flag layout. dsda
-/// holds the MBF flag block at bits 32-34 of a 64-bit `flags` field
-/// (`dsda p_mobj.h:217-219`) and gives bit 30 to prboom's
-/// `MF_TRANSLUCENT`; this port's i32 `flags` preserves the MBF 2.03
-/// 32-bit layout (`mbf p_mobj.h:203`), where `MF_FRIEND` shares bit 30
-/// with `MF_TRANSLUCENT` -- a thing that is merely translucent
-/// (MT_PLASMA's info row carries the bit; WAD dehacked can set it too)
-/// aliases "friendly" here. Below the Mbf tier no spawn path sets
-/// FRIEND, so the reference's friend reads all evaluate false there and
-/// the aliased bit must be ignored; the luall-1917 tic-28946 desync (an
-/// exploded plasma ball, flags 0x40000010, passing an
-/// ML_BLOCKMONSTERS|TWOSIDED line because the alias made the
-/// monster-blocker gate read it as a friend) is exactly this aliasing.
-/// At the Mbf+ tiers the bit is read as-is; the MBF campaign retires
-/// this gate together with the 64-bit flag layout.
+/// `flags & MF_FRIEND` reads. The 64-bit flag migration puts FRIEND at
+/// bit 34 exactly where dsda's `uint64_t flags` carries it
+/// (`dsda p_mobj.h:219`), so this is now the plain raw read -- the
+/// i32-era TRANSLUCENT alias (the luall-1917 tic-28946 desync) died
+/// with the migration. Below the Mbf tier the spawn paths clear the
+/// bit (`p_mobj/spawn.rs`), so the read still answers false there.
 #[inline]
-pub fn is_friend(flags: c_int) -> bool
+pub fn is_friend(flags: i64) -> bool
 {
-    mbf_friends() && flags & crate::doom::info::MF_FRIEND != 0
+    flags & crate::doom::info::MF_FRIEND != 0
 }
 
 /// Whether monsters wander after losing sight of a target (the Boom
@@ -1565,50 +1556,33 @@ mod tests
         }
     }
 
-    /// The `is_friend` bit-30 alias gate (the luall-1917 tic-28946 fix):
-    /// this port's i32 `flags` shares MF_TRANSLUCENT's bit with MF_FRIEND
-    /// (dsda holds the MBF bits at 64-bit positions 32-34). Below the Mbf
-    /// tier no spawn path sets FRIEND, so the aliased bit must read as
-    /// NOT-friend -- an exploded plasma ball carries exactly
-    /// NOBLOCKMAP|TRANSLUCENT (0x40000010) after `P_ExplodeMissile` clears
-    /// the missile bit. At the Mbf tier the bit reads as-is, so the same
-    /// word flips to friend.
+    /// The FRIEND/TRANSLUCENT layout pin: since the 64-bit flag
+    /// migration, FRIEND lives at bit 34 and TRANSLUCENT at bit 30 --
+    /// exactly dsda's `uint64_t flags` -- so the i32-era alias that made
+    /// an exploded translucent ball read as friendly (the
+    /// luall-1917 tic-28946 desync) cannot recur. The spawn paths
+    /// clear the MBF trio below the Mbf tier, so FRIEND reads false
+    /// there even when a patch authors it.
     #[test]
-    fn is_friend_alias_gates_translucent_below_mbf()
+    fn friend_and_translucent_bits_never_alias()
     {
         let _g = ENGINE_STATICS_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
 
-        const TRANSLUCENT_ALONE: c_int = crate::doom::compat::translucency::MF_TRANSLUCENT;
-        const FRIEND: c_int = crate::doom::info::MF_FRIEND;
+        const TRANSLUCENT: i64 = crate::doom::compat::translucency::MF_TRANSLUCENT;
+        const FRIEND: i64 = crate::doom::info::MF_FRIEND;
+        assert_eq!(TRANSLUCENT, 0x4000_0000, "translucent stays at bit 30");
+        assert_eq!(FRIEND, 0x4_0000_0000, "friend at dsda's bit 34");
+        assert_eq!(TRANSLUCENT & FRIEND, 0, "the bits must be distinct");
 
-        set_live_complevel(Complevel::Vanilla);
-        clear_boom_demo_state();
-        assert!(!is_friend(FRIEND), "vanilla: even the raw FRIEND bit is dead");
-        assert!(
-            !is_friend(TRANSLUCENT_ALONE),
-            "vanilla: a translucent thing never reads as friend"
-        );
+        // The tier protection lives at the SPAWN paths (the killough
+        // 8/23/98 clear of the MBF trio below the Mbf tier,
+        // `p_mobj/spawn.rs`); the read itself is tier-blind now.
 
-        set_live_complevel(Complevel::Boom);
-        latch_boom_demo_state(false, Default::default());
-        assert!(
-            !is_friend(TRANSLUCENT_ALONE),
-            "boom: the exploded-plasma word (TRANSLUCENT) reads non-friend"
-        );
-        assert!(
-            !is_friend(FRIEND),
-            "boom: the aliased bit must not leak a friend upward either"
-        );
-
-        set_live_complevel(Complevel::Mbf);
-        latch_mbf_demo_state(MbfDemoState { knobs: MbfKnobs::default(), comp: [0u8; 32] });
-        assert!(is_friend(FRIEND), "mbf: the friend bit reads as-is");
-        //* At the Mbf tier bit 30 IS MF_FRIEND (the MBF 2.03 layout this
-        //* port's i32 words follow); MBF itself has no TRANSLUCENT flag,
-        //* so the alias has no second meaning there and the raw read is
-        //* the correct one.
-
-        set_live_complevel(Complevel::Vanilla);
-        clear_boom_demo_state();
+        // An exploded plasma ball's exact word -- NOBLOCKMAP|TRANSLUCENT,
+        // the missile bit cleared by P_ExplodeMissile -- reads non-friend
+        // because the two bit regions are apart.
+        let exploded = crate::doom::info::MF_NOBLOCKMAP | TRANSLUCENT;
+        assert!(!is_friend(exploded), "the exploded ball never reads as friend");
+        assert!(is_friend(FRIEND), "the raw friend bit reads as friend");
     }
 }

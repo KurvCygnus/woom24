@@ -959,5 +959,9 @@ mod tests
             MOBJ_EXT[MT_TROOPSHOT as usize].altspeed = 20 * 65536;
             MBF21_FAST_LATCHED = 0;
         }
+
+        // restore the process-default tier: the session-3 arm leaves the
+        // latch at Mbf21, which would leak into parallel-order victims.
+        set_live_complevel(Complevel::Vanilla);
     }
 }

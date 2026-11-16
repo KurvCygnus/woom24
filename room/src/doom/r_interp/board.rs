@@ -552,7 +552,7 @@ mod tests
     /// global thinker list so the capture walker finds it.
     struct FakeMobj;
 
-    unsafe fn spawn_fake_mobj(flags: c_int) -> *mut c_ffi::mobj_t
+    unsafe fn spawn_fake_mobj(flags: i64) -> *mut c_ffi::mobj_t
     {
         let mut raw = Box::new(std::mem::zeroed::<c_ffi::mobj_t>());
         raw.flags = flags;

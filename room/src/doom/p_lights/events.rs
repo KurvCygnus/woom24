@@ -19,7 +19,7 @@ use crate::doom::p_spec::{getNextSector, P_FindSectorFromLineTag};
 /// Iterates over sectors whose tag matches `line`'s tag. Sectors that already
 /// have an active special effect are skipped.
 #[no_mangle]
-pub extern "C" fn EV_StartLightStrobing(line: *mut line_t)
+pub extern "C" fn EV_StartLightStrobing(line: *mut line_t) -> c_int
 {
     unsafe
     {
@@ -33,6 +33,7 @@ pub extern "C" fn EV_StartLightStrobing(line: *mut line_t)
             P_SpawnStrobeFlash(sec as *mut sector_t, SLOWDARK, 0);
         }
     }
+    1
 }
 
 /// Linedef-triggered event: set all tagged sectors to the darkest neighboring level.
@@ -40,7 +41,7 @@ pub extern "C" fn EV_StartLightStrobing(line: *mut line_t)
 /// For each sector whose tag matches `line`'s tag, scans adjacent sectors and
 /// sets the light level to the minimum found among all neighbors.
 #[no_mangle]
-pub extern "C" fn EV_TurnTagLightsOff(line: *mut line_t)
+pub extern "C" fn EV_TurnTagLightsOff(line: *mut line_t) -> c_int
 {
     unsafe
     {
@@ -61,6 +62,7 @@ pub extern "C" fn EV_TurnTagLightsOff(line: *mut line_t)
             (*sec).lightlevel = min as i16;
         }
     }
+    1
 }
 
 /// Linedef-triggered event: set all tagged sectors to `bright` light level.
@@ -68,7 +70,7 @@ pub extern "C" fn EV_TurnTagLightsOff(line: *mut line_t)
 /// If `bright == 0`, the function searches adjacent sectors and uses the
 /// highest light level found among them instead.
 #[no_mangle]
-pub extern "C" fn EV_LightTurnOn(line: *mut line_t, bright: c_int)
+pub extern "C" fn EV_LightTurnOn(line: *mut line_t, bright: c_int) -> c_int
 {
     unsafe
     {
@@ -92,4 +94,5 @@ pub extern "C" fn EV_LightTurnOn(line: *mut line_t, bright: c_int)
             (*sec).lightlevel = bright as i16;
         }
     }
+    1
 }

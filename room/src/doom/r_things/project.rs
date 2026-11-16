@@ -269,7 +269,7 @@ pub unsafe extern "C" fn project_sprite(thing: *mut c_void) {
 
     // Store information in a vissprite.
     let vis = new_vis_sprite();
-    (*vis).mobjflags = (*thing).flags;
+    (*vis).mobjflags = (*thing).flags as c_int;
     (*vis).scale = xscale << detailshift;
     (*vis).gx = pos.x;
     (*vis).gy = pos.y;

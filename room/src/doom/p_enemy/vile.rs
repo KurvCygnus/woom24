@@ -70,7 +70,7 @@ pub static mut viletryy: fixed_t = 0;
 #[export_name = "PIT_VileCheck"]
 pub unsafe extern "C" fn pit_vile_check(thing: *mut mobj_t) -> Boolean
 {
-    if(*thing).flags & MF_CORPSE as c_int == 0 { return Boolean::TRUE; }
+    if(*thing).flags & MF_CORPSE == 0 { return Boolean::TRUE; }
     if(*thing).tics != -1 as c_int { return Boolean::TRUE; }
     if(*((*thing).info as *mut MobjInfo)).raisestate == S_NULL as c_int { return Boolean::TRUE; }
     let maxdist: c_int = (*((*thing).info as *mut MobjInfo)).radius + mobjinfo[MT_VILE as c_int as usize].radius;
@@ -89,7 +89,7 @@ pub unsafe extern "C" fn pit_vile_check(thing: *mut mobj_t) -> Boolean
         let radius = (*corpsehit).radius;
         (*corpsehit).height = (*((*corpsehit).info as *mut MobjInfo)).height;
         (*corpsehit).radius = (*((*corpsehit).info as *mut MobjInfo)).radius;
-        (*corpsehit).flags |= MF_SOLID as c_int;
+        (*corpsehit).flags |= MF_SOLID;
         let check = Boolean::from_raw(P_CheckPosition(
             corpsehit as *mut CffiMobj,
             (*corpsehit).x,
@@ -97,7 +97,7 @@ pub unsafe extern "C" fn pit_vile_check(thing: *mut mobj_t) -> Boolean
         ));
         (*corpsehit).height = height;
         (*corpsehit).radius = radius;
-        (*corpsehit).flags &= !MF_SOLID as c_int;
+        (*corpsehit).flags &= !MF_SOLID;
         check
     }
     else
@@ -218,6 +218,9 @@ pub unsafe extern "C" fn action_vile_chase(actor: *mut mobj_t)
         // ! The exact below-Mbf value is therefore the plain info row.
         (*corpsehit).flags = (*info).flags;
     }
+    // e6y's resurrection mark (dsda `p_enemy.c:2077`: `corpsehit->flags
+    // = corpsehit->flags | MF_RESSURECTED`) -- living flags state, hashed.
+    (*corpsehit).flags |= crate::doom::info::MF_RESSURECTED;
 }
                     (*corpsehit).health = (*info).spawnhealth;
                     (*corpsehit).target = core::ptr::null_mut::<mobj_t>();

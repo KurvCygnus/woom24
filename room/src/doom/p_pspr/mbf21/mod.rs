@@ -621,5 +621,9 @@ mod tests
 
             assert_eq!(psp.state, armed_state, "the null-context bodies touch nothing");
         }
+
+        // restore the process-default tier: the null-context arm leaves
+        // the latch at Mbf21, which would leak into parallel-order victims.
+        set_live_complevel(Complevel::Vanilla);
     }
 }

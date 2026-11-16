@@ -3,9 +3,6 @@
 //! live here), and the periodic special-item respawner -- bit-exact
 //! with the lifecycle half of `vendor/doomgeneric/p_mobj.c`.
 
-use std::ffi::c_void;
-use std::os::raw::c_int;
-
 use crate::doom::c_ffi::ITEMQUESIZE;
 use crate::doom::g_game::{deathmatch, respawnmonsters};
 use crate::doom::i_timer::TICRATE;
@@ -15,11 +12,13 @@ use crate::doom::m_random::{P_Random_class, PrClass};
 use crate::doom::p_map::P_CheckPosition;
 use crate::doom::p_maputl::P_UnsetThingPosition;
 use crate::doom::p_telept::{mapthing_t, mobj_t, subsector_t};
-use crate::doom::p_tick::leveltime;
 use crate::doom::p_tick::{thinker_t, P_RemoveThinker};
+use crate::doom::p_tick::leveltime;
 use crate::doom::r_main::R_PointInSubsector;
 use crate::doom::s_sound::{MobjStub, S_StartSound, S_StopSound};
 use crate::doom::sounds::Sfx;
+use std::ffi::c_void;
+use std::os::raw::c_int;
 
 /// Type alias used for cross-module pointer casts where both sides are
 /// `#[repr(C)]`-identical `mobj_t` definitions.
@@ -30,7 +29,6 @@ type CffiMobj = crate::doom::c_ffi::mobj_t;
 //* p_tick's extracted dtmc pair; `is_sentinel` is the only half this
 //* module consumes (`sentinel_ac` has no direct caller here).
 use crate::doom::p_tick::dtmc::is_sentinel;
-
 use super::consts::{MIF_ARMED, MIF_FALLING, MTF_AMBUSH, ONCEILINGZ, ONFLOORZ};
 use super::dtmc::{mapthing_angle_quantize, respawn_queue_step};
 use super::movement::{xy_movement, z_movement};
@@ -42,34 +40,39 @@ use super::state::set_mobj_state;
 /// The queue is indexed by `iquehead` (write) and `iquetail` (read), both
 /// modulo `ITEMQUESIZE`.
 #[no_mangle]
-pub static mut itemrespawnque: [mapthing_t; ITEMQUESIZE] = [mapthing_t {
-    x: 0,
-    y: 0,
-    angle: 0,
-    r#type: 0,
-    options: 0,
-}; ITEMQUESIZE];
+pub static mut itemrespawnque: [mapthing_t; ITEMQUESIZE] = [
+    mapthing_t
+    {
+        x: 0,
+        y: 0,
+        angle: 0,
+        r#type: 0,
+        options: 0
+    };
+    ITEMQUESIZE
+];
 
 /// Level-time stamps recording when each item in `itemrespawnque` was removed.
 ///
 /// An item is eligible to respawn once `leveltime - itemrespawntime[iquetail]`
 /// exceeds 30 * `TICRATE`.
 #[no_mangle]
-pub static mut itemrespawntime: [c_int; ITEMQUESIZE] = [0; ITEMQUESIZE];
+pub static mut itemrespawntime: [c_int; ITEMQUESIZE]     = [0; ITEMQUESIZE];
 
 /// Write index (head) of the item-respawn circular queue.
 #[no_mangle]
-pub static mut iquehead: c_int = 0;
+pub static mut iquehead: c_int                           = 0;
 
 /// Read index (tail) of the item-respawn circular queue.
 #[no_mangle]
-pub static mut iquetail: c_int = 0;
+pub static mut iquetail: c_int                           = 0;
 
 /// `sentient` (`mbf p_mobj.h:370-371`): whether the thing thinks for
 /// itself -- alive and carrying a chase state. The thinker's at-rest arm
 /// excludes sentient things from the ledge torque (their movement is the
-/// AI's business, not gravity's).
-fn sentient(mo: &mobj_t) -> bool
+/// AI's business, not gravity's); `try_move_dropoff`'s bouncer step arm
+/// reads it too (dsda `p_map.c:1723`).
+pub(crate) fn sentient(mo: &mobj_t) -> bool
 {
     // SAFETY: `mo.info` is set to the shared `mobjinfo` table entry at
     // spawn and never reassigned; the reference is always valid.
@@ -95,18 +98,25 @@ unsafe fn mobj_in_kill_monsters_sector(mobj: *mut mobj_t) -> bool
 
     // "grounded, non-float, shootable, non-player" (dsda
     // `p_spec.c:3012-3018`); the mask decode is WAD-authored data.
-    if (*sector).special as c_int & KILL_MONSTERS_MASK != 0
-        && (*mobj).z == (*mobj).floorz
-        && (*mobj).player.is_null()
-        && (*mobj).flags & MF_SHOOTABLE != 0
-        && (*mobj).flags & MF_FLOAT == 0
-    {
-        P_DamageMobj(mobj, std::ptr::null_mut(), std::ptr::null_mut(), 10000);
+    if (*sector).special as c_int &
+        KILL_MONSTERS_MASK !=
+        0 &&
+        (*mobj).z ==
+        (*mobj).floorz &&
+        (*mobj).player.is_null() &&
+        (*mobj).flags &
+        MF_SHOOTABLE !=
+        0 &&
+        (*mobj).flags &
+        MF_FLOAT ==
+        0
+        {
+            P_DamageMobj(mobj, std::ptr::null_mut(), std::ptr::null_mut(), 10000);
 
-        // "must have been removed" (`:3022`): the death swapped the
-        // thinker function away from `P_MobjThinker` -- our sentinel.
-        return is_sentinel((*mobj).thinker.function);
-    }
+            // "must have been removed" (`:3022`): the death swapped the
+            // thinker function away from `P_MobjThinker` -- our sentinel.
+            return is_sentinel((*mobj).thinker.function);
+        }
 
     false
 }
@@ -152,13 +162,19 @@ pub unsafe extern "C" fn mobj_thinker(mobj: *mut mobj_t)
 {
     {
         let probe = &mut *mobj;
-        if probe.mobjtype == 77
-            && probe.x == 106478208
-            && probe.y == -510084480
-            && crate::doom::d_loop::gametic >= 800
-            && crate::doom::d_loop::gametic <= 804
-        {
-            eprintln!(
+
+        if probe.mobjtype ==
+            77 &&
+            probe.x ==
+            106478208 &&
+            probe.y ==
+            -510084480 &&
+            crate::doom::d_loop::gametic >=
+            800 &&
+            crate::doom::d_loop::gametic <=
+            804
+            {
+                eprintln!(
                 "ITEMTH g={} z={} floorz={} ceilingz={} mx={} my={} mz={}",
                 crate::doom::d_loop::gametic,
                 probe.z,
@@ -168,56 +184,65 @@ pub unsafe extern "C" fn mobj_thinker(mobj: *mut mobj_t)
                 probe.momy,
                 probe.momz
             );
-        }
+            }
     }
+
     let mobj = &mut *mobj;
+
     if mobj.momx != 0 || mobj.momy != 0 || mobj.flags & MF_SKULLFLY != 0
     {
         xy_movement(mobj as *mut mobj_t);
+
         if is_sentinel(mobj.thinker.function) { return; }
     }
+
     if mobj.z != mobj.floorz || mobj.momz != 0
     {
         z_movement(mobj as *mut mobj_t);
+
         if is_sentinel(mobj.thinker.function) { return; }
     }
-    else if crate::doom::compat::queries::things_fall_off_ledges()
-        && mobj.momx == 0
-        && mobj.momy == 0
-        && !sentient(mobj)
-    {
-        // killough 9/12/98 (mbf p_mobj.c:621-636): non-sentient objects
-        // at rest -- arm the thing, then push it off a ledge it hangs
-        // over ("slightly push off of ledge if hanging more than halfway
-        // off"). The reference folds `!comp[comp_falloff] && demo_version
-        // >= 203` into the torque conjunction; the query carries both
-        // (gate-C + Mbf tier), so the arm exists only where the query is
-        // live and the vanilla thinker shape stands byte-identically
-        // everywhere else. At Mbf-with-comp_falloff the reference's else
-        // arm only resets torque state that can never be set (comp
-        // latches at demo load, so the torque engine is unreachable) and
-        // the `MIF_ARMED` write has no stock-MBF consumer (no mines ship;
-        // MF_TOUCHY is the DEH window) -- skipping the arm there is
-        // observably identical.
-        let mobj_ptr = mobj as *mut mobj_t;
-        crate::doom::p_enemy::friends::mbf_set_intflags(
-            mobj_ptr,
-            crate::doom::p_enemy::friends::mbf_intflags(mobj_ptr) | MIF_ARMED,
-        );
-        if mobj.z > crate::doom::p_enemy::friends::mbf_dropoffz(mobj_ptr)
-            && mobj.flags & MF_NOGRAVITY == 0
+    else if crate::doom::compat::queries::things_fall_off_ledges() &&
+        mobj.momx ==
+        0 &&
+        mobj.momy ==
+        0 &&
+        !sentient(mobj)
         {
-            crate::doom::p_map::P_ApplyTorque(mobj_ptr as *mut CffiMobj);
-        }
-        else
-        {
+            // killough 9/12/98 (mbf p_mobj.c:621-636): non-sentient objects
+            // at rest -- arm the thing, then push it off a ledge it hangs
+            // over ("slightly push off of ledge if hanging more than halfway
+            // off"). The reference folds `!comp[comp_falloff] && demo_version
+            // >= 203` into the torque conjunction; the query carries both
+            // (gate-C + Mbf tier), so the arm exists only where the query is
+            // live and the vanilla thinker shape stands byte-identically
+            // everywhere else. At Mbf-with-comp_falloff the reference's else
+            // arm only resets torque state that can never be set (comp
+            // latches at demo load, so the torque engine is unreachable) and
+            // the `MIF_ARMED` write has no stock-MBF consumer (no mines ship;
+            // MF_TOUCHY is the DEH window) -- skipping the arm there is
+            // observably identical.
+            let mobj_ptr = mobj as *mut mobj_t;
+
             crate::doom::p_enemy::friends::mbf_set_intflags(
                 mobj_ptr,
-                crate::doom::p_enemy::friends::mbf_intflags(mobj_ptr) & !MIF_FALLING,
+                crate::doom::p_enemy::friends::mbf_intflags(mobj_ptr) | MIF_ARMED
             );
-            crate::doom::p_enemy::friends::mbf_set_gear(mobj_ptr, 0);
+
+            if mobj.z >
+                crate::doom::p_enemy::friends::mbf_dropoffz(mobj_ptr) &&
+                mobj.flags &
+                MF_NOGRAVITY ==
+                0 { crate::doom::p_map::P_ApplyTorque(mobj_ptr as *mut CffiMobj); }
+            else
+            {
+                crate::doom::p_enemy::friends::mbf_set_intflags(
+                    mobj_ptr,
+                    crate::doom::p_enemy::friends::mbf_intflags(mobj_ptr) & !MIF_FALLING
+                );
+                crate::doom::p_enemy::friends::mbf_set_gear(mobj_ptr, 0);
+            }
         }
-    }
 
     //* mbf21 thing-sector tick (F3-C C3-T6; dsda `p_mobj.c:1426` -- the
     //* `map_format.mobj_in_special_sector` hook sits between the at-rest
@@ -228,29 +253,34 @@ pub unsafe extern "C" fn mobj_thinker(mobj: *mut mobj_t)
     //* 10000 damage; when that removes it, the thinker returns before the
     //* state cycle (the reference's `return true` short-circuit). Below the
     //* tier the hook is skipped byte-identically (dsda gates the same way).
-    if crate::doom::compat::queries::mbf21_sector_specials()
-        && mobj_in_kill_monsters_sector(mobj as *mut mobj_t)
-    {
-        return;
-    }
+    if crate::doom::compat::queries::mbf21_sector_specials() &&
+        mobj_in_kill_monsters_sector(mobj as *mut mobj_t) { return; }
 
     if mobj.tics != -1
     {
         mobj.tics -= 1;
+
         if mobj.tics == 0
         {
             let state_ptr = mobj.state as *mut State;
+
             set_mobj_state(mobj as *mut mobj_t, (*state_ptr).nextstate);
         }
     }
     else
     {
         if mobj.flags & MF_COUNTKILL == 0 { return; }
+
         if respawnmonsters == 0 { return; }
+
         mobj.movecount += 1;
+
         if mobj.movecount < 12 * TICRATE { return; }
+
         if leveltime & 31 != 0 { return; }
+
         if P_Random_class(PrClass::Respawn) > 4 { return; }
+
         nightmare_respawn(mobj as *mut mobj_t);
     }
 }
@@ -286,43 +316,43 @@ pub unsafe extern "C" fn mobj_thinker(mobj: *mut mobj_t)
 pub unsafe extern "C" fn nightmare_respawn(mobj: *mut mobj_t)
 {
     let mobj = &mut *mobj;
-    let x = (mobj.spawnpoint.x as c_int) << FRACBITS;
-    let y = (mobj.spawnpoint.y as c_int) << FRACBITS;
+    let x    = (mobj.spawnpoint.x as c_int) << FRACBITS;
+    let y    = (mobj.spawnpoint.y as c_int) << FRACBITS;
+
     if P_CheckPosition(mobj as *mut _ as *mut CffiMobj, x, y) == 0 { return; }
 
     let mut mo = spawn_mobj(
         mobj.x,
         mobj.y,
         (*(*mobj.subsector).sector).floorheight,
-        MT_TFOG,
+        MT_TFOG
     );
+
     S_StartSound(mo as *mut c_void, Sfx::Telept as c_int);
 
     let ss = R_PointInSubsector(x, y) as *mut subsector_t;
+
     mo = spawn_mobj(x, y, (*(*ss).sector).floorheight, MT_TFOG);
     S_StartSound(mo as *mut c_void, Sfx::Telept as c_int);
 
     let mthing = &mobj.spawnpoint;
-    let info = mobj.info as *mut MobjInfo;
-    let z = if (*info).flags & MF_SPAWNCEILING != 0
-    {
-        ONCEILINGZ
-    }
-    else { ONFLOORZ };
+    let info   = mobj.info as *mut MobjInfo;
+    let z      = if (*info).flags & MF_SPAWNCEILING != 0 { ONCEILINGZ }
+        else { ONFLOORZ };
 
-    mo = spawn_mobj(x, y, z, mobj.mobjtype);
+    mo =               spawn_mobj(x, y, z, mobj.mobjtype);
     (*mo).spawnpoint = mobj.spawnpoint;
-    (*mo).angle = mapthing_angle_quantize(mthing.angle as u32);
+    (*mo).angle =      mapthing_angle_quantize(mthing.angle as u32);
+
     if mthing.options & MTF_AMBUSH as i16 != 0 { (*mo).flags |= MF_AMBUSH; }
+
     // killough 11/98 (mbf p_mobj.c:588-589): transfer friendliness from
     // the deceased. MBF-tier only. The reference does NOT rethread here
     // -- the respawned friend stays classified by its spawn-time flags
     // (an MBF quirk: the flag transfer happens after `P_AddThinker`'s
     // `P_UpdateThinker` classification), and the port preserves that.
-    if crate::doom::compat::queries::mbf_friends()
-    {
-        (*mo).flags = ((*mo).flags & !MF_FRIEND) | (mobj.flags & MF_FRIEND);
-    }
+    if crate::doom::compat::queries::mbf_friends() { (*mo).flags = ((*mo).flags & !MF_FRIEND) | (mobj.flags & MF_FRIEND); }
+
     (*mo).reactiontime = 18;
     remove_mobj(mobj as *mut mobj_t);
 }
@@ -362,24 +392,34 @@ pub unsafe extern "C" fn nightmare_respawn(mobj: *mut mobj_t)
 pub unsafe extern "C" fn remove_mobj(mobj: *mut mobj_t)
 {
     let mobj = &mut *mobj;
-    if mobj.flags & MF_SPECIAL != 0
-        && mobj.flags & MF_DROPPED == 0
-        && mobj.mobjtype != MT_INV
-        && mobj.mobjtype != MT_INS
-    {
-        itemrespawnque[iquehead as usize] = mobj.spawnpoint;
-        itemrespawntime[iquehead as usize] = leveltime;
-        iquehead = respawn_queue_step(iquehead);
-        if iquehead == iquetail { iquetail = respawn_queue_step(iquetail); }
-    }
+
+    if mobj.flags &
+        MF_SPECIAL !=
+        0 &&
+        mobj.flags &
+        MF_DROPPED ==
+        0 &&
+        mobj.mobjtype !=
+        MT_INV &&
+        mobj.mobjtype !=
+        MT_INS
+        {
+            itemrespawnque[iquehead as usize] =  mobj.spawnpoint;
+            itemrespawntime[iquehead as usize] = leveltime;
+            iquehead =                           respawn_queue_step(iquehead);
+
+            if iquehead == iquetail { iquetail = respawn_queue_step(iquetail); }
+        }
 
     P_UnsetThingPosition(mobj as *mut mobj_t as *mut crate::doom::c_ffi::mobj_t);
+
     // Delete all nodes on the current sector_list (phares 3/16/98): the
     // removed thing's parked touching list is dead.
     {
         crate::doom::p_map::secnodes::P_DelSeclist(crate::doom::p_map::secnodes::sector_list);
         crate::doom::p_map::secnodes::sector_list = std::ptr::null_mut();
     }
+
     S_StopSound(mobj as *mut mobj_t as *mut MobjStub);
 
     // killough 11/98 (mbf p_mobj.c:755-768): remove any references to
@@ -441,33 +481,34 @@ pub unsafe extern "C" fn remove_mobj(mobj: *mut mobj_t)
 pub unsafe extern "C" fn respawn_specials()
 {
     if deathmatch != 2 { return; }
+
     if iquehead == iquetail { return; }
+
     if leveltime - itemrespawntime[iquetail as usize] < 30 * TICRATE { return; }
 
     let mthing = &itemrespawnque[iquetail as usize];
-    let x = (mthing.x as c_int) << FRACBITS;
-    let y = (mthing.y as c_int) << FRACBITS;
-
-    let ss = R_PointInSubsector(x, y) as *mut subsector_t;
+    let x      = (mthing.x as c_int) << FRACBITS;
+    let y      = (mthing.y as c_int) << FRACBITS;
+    let ss     = R_PointInSubsector(x, y) as *mut subsector_t;
     let mut mo = spawn_mobj(x, y, (*(*ss).sector).floorheight, MT_IFOG);
+
     S_StartSound(mo as *mut c_void, Sfx::Itmbk as c_int);
 
     let mut i = 0;
+
     while i < NUMMOBJTYPES
     {
         if mthing.r#type as c_int == info::mobjinfo[i].doomednum { break; }
+
         i += 1;
     }
 
-    let z = if info::mobjinfo[i].flags & MF_SPAWNCEILING != 0
-    {
-        ONCEILINGZ
-    }
-    else { ONFLOORZ };
+    let z = if info::mobjinfo[i].flags & MF_SPAWNCEILING != 0 { ONCEILINGZ }
+        else { ONFLOORZ };
 
-    mo = spawn_mobj(x, y, z, i as c_int);
+    mo =               spawn_mobj(x, y, z, i as c_int);
     (*mo).spawnpoint = *mthing;
-    (*mo).angle = mapthing_angle_quantize(mthing.angle as u32);
+    (*mo).angle =      mapthing_angle_quantize(mthing.angle as u32);
 
     iquetail = respawn_queue_step(iquetail);
 }
@@ -478,6 +519,7 @@ mod tests
     use std::os::raw::c_int;
 
     use crate::doom::c_ffi::ITEMQUESIZE;
+
     use crate::doom::p_mobj::{itemrespawnque, itemrespawntime, iquehead, iquetail};
 
     /// Queue statics keep their `#[no_mangle]` data-tier names and
@@ -485,7 +527,7 @@ mod tests
     #[test]
     fn itemrespawntime_length_is_itemquesize()
     {
-        unsafe
+        unsafe 
         {
             assert_eq!(itemrespawntime.len(), ITEMQUESIZE);
         }
@@ -494,7 +536,7 @@ mod tests
     #[test]
     fn itemrespawnque_length_is_itemquesize()
     {
-        unsafe
+        unsafe 
         {
             assert_eq!(itemrespawnque.len(), ITEMQUESIZE);
         }
@@ -505,7 +547,7 @@ mod tests
     #[test]
     fn itemque_starts_empty()
     {
-        unsafe
+        unsafe 
         {
             assert_eq!(
                 iquehead, iquetail,
@@ -517,9 +559,12 @@ mod tests
     #[test]
     fn itemrespawntime_starts_zeroed()
     {
-        unsafe
+        unsafe 
         {
-            for (i, &t) in itemrespawntime.iter().enumerate() { assert_eq!(t, 0, "itemrespawntime[{i}] should be 0 before level load"); }
+            for (i, &t) in itemrespawntime.iter().enumerate()
+            {
+                assert_eq!(t, 0, "itemrespawntime[{i}] should be 0 before level load");
+            }
         }
     }
 
@@ -527,7 +572,8 @@ mod tests
     fn queue_indices_are_c_int_width()
     {
         const _: () = assert!(std::mem::size_of::<c_int>() == 4);
-        unsafe
+
+        unsafe 
         {
             let _: c_int = iquehead;
             let _: c_int = iquetail;
@@ -564,62 +610,83 @@ mod tests
 
         use super::mobj_thinker;
 
-        let _g = crate::doom::violations::ENGINE_STATICS_TEST_LOCK
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
+        let _g = crate::doom::violations::ENGINE_STATICS_TEST_LOCK.
+            lock().
+            unwrap_or_else(|e| e.into_inner());
 
         set_live_complevel(Complevel::Mbf21);
         clear_boom_demo_state();
 
-        unsafe
+        unsafe 
         {
-            let mut sec: sector_t = std::mem::zeroed();
+            let mut sec: sector_t    = std::mem::zeroed();
             let mut sub: subsector_t = std::mem::zeroed();
+
             sub.sector = &mut sec as *mut sector_t as *mut _;
-            let mut minfo: MobjInfo = std::mem::zeroed();
+
+            let mut minfo: MobjInfo     = std::mem::zeroed();
             let mut mo_box: Box<mobj_t> = Box::new(std::mem::zeroed());
-            let mo: *mut mobj_t = &mut *mo_box;
-            (*mo).health = 20000;
-            (*mo).flags = MF_SHOOTABLE;
-            (*mo).z = 0;
-            (*mo).floorz = 0;
-            (*mo).subsector = &mut sub as *mut subsector_t as *mut _;
-            (*mo).info = &mut minfo as *mut MobjInfo as *mut _;
-            (*mo).thinker.function.acp1 = Some(core::mem::transmute::<
-                unsafe extern "C" fn(*mut mobj_t),
-                unsafe extern "C" fn(*mut std::ffi::c_void),
-            >(mobj_thinker));
+            let mo: *mut mobj_t         = &mut *mo_box;
 
-            let mut run = |health: c_int, flags: c_int, z: c_int, special: c_int,
-                       player: *mut PlayerT| -> (c_int, bool)
-            {
-                (*mo).health = health;
-                (*mo).flags = flags;
-                (*mo).z = z;
-                (*mo).floorz = 0;
-                sec.special = special as i16;
-                (*mo).player = player as *mut _;
-                let removed = mobj_in_kill_monsters_sector(mo);
-                ((*mo).health, removed)
-            };
+            (*mo).health =                20000;
+            (*mo).flags =                 MF_SHOOTABLE;
+            (*mo).z =                     0;
+            (*mo).floorz =                0;
+            (*mo).subsector =             &mut sub as *mut subsector_t as *mut _;
+            (*mo).info =                  &mut minfo as *mut MobjInfo as *mut _;
+            (*mo).thinker.function.acp1 = 
+                Some(
+                    core::mem::transmute::<
+                        unsafe extern "C" fn(*mut mobj_t),
+                        unsafe extern "C" fn(*mut std::ffi::c_void)
+                    >(mobj_thinker)
+                );
 
+            let mut run              =
+                |
+                    health: c_int,
+                    flags: i64,
+                    z: c_int,
+                    special: c_int,
+                    player: *mut PlayerT
+                | -> (c_int, bool) 
+                {
+                    (*mo).health = health;
+                    (*mo).flags =  flags;
+                    (*mo).z =      z;
+                    (*mo).floorz = 0;
+                    sec.special =  special as i16;
+                    (*mo).player = player as *mut _;
+
+                    let removed = mobj_in_kill_monsters_sector(mo);
+
+                    ((*mo).health, removed)
+                };
             let nobody: *mut PlayerT = std::ptr::null_mut();
 
             // The qualifying monster: grounded, shootable, non-float.
             let (health, removed) = run(20000, MF_SHOOTABLE, 0, 0x2000, nobody);
+
             assert_eq!(health, 10000, "the kill tick landed once");
             assert!(!removed, "a surviving thing does not short-circuit the thinker");
 
             // The exclusions: float, airborne, player-carrying, and a
             // DEATH_MASK-only sector (the kill bit decides, not the tier).
             let (health, _) = run(20000, MF_SHOOTABLE | MF_FLOAT, 0, 0x2000, nobody);
+
             assert_eq!(health, 20000, "a floater is exempt");
+
             let (health, _) = run(20000, MF_SHOOTABLE, 16 * 65536, 0x2000, nobody);
+
             assert_eq!(health, 20000, "an airborne thing is exempt");
-            let mut pbox = std::mem::zeroed::<PlayerT>();
+
+            let mut pbox    = std::mem::zeroed::<PlayerT>();
             let (health, _) = run(20000, MF_SHOOTABLE, 0, 0x2000, &mut pbox);
+
             assert_eq!(health, 20000, "a player thing is exempt");
+
             let (health, _) = run(20000, MF_SHOOTABLE, 0, 0x1000, nobody);
+
             assert_eq!(health, 20000, "DEATH_MASK alone does not kill things");
 
             // The removal short-circuit shape: the reference returns true
@@ -632,11 +699,13 @@ mod tests
                 &sec
             ));
             (*mo).health = 20000;
-            (*mo).flags = MF_SHOOTABLE;
-            (*mo).z = 0;
+            (*mo).flags =  MF_SHOOTABLE;
+            (*mo).z =      0;
             (*mo).player = std::ptr::null_mut();
             crate::doom::p_tick::P_RemoveThinker(&mut (*mo).thinker);
+
             let removed = mobj_in_kill_monsters_sector(mo);
+
             assert!(removed, "a removed thing short-circuits the thinker");
         }
 

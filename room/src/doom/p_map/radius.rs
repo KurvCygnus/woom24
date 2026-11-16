@@ -324,7 +324,7 @@ mod tests
 
             // The bouncer-spot cyborg rule: a bouncing spot fired by a
             // cyborg spares cyborg victims even word-less ones.
-            (*spot).flags = MF_BOUNCES as c_int;
+            (*spot).flags = MF_BOUNCES;
             (*cyborg).health = 1000;
             let shooter = mobj();
             (*shooter).mobjtype = MT_CYBORG;

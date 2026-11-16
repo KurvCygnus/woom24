@@ -651,5 +651,7 @@ mod tests
         }
 
         drop(world);
+        // restore the process-default tier: this test's set must not leak
+        set_live_complevel(Complevel::Vanilla);
     }
 }
