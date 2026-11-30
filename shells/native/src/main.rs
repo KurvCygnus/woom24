@@ -60,6 +60,8 @@ mod audio_music;
 mod gpu;
 mod platform;
 mod rodio_backend;
+mod settings_store;
+mod video_control;
 
 use std::ffi::{c_char, c_int, CString};
 
@@ -200,7 +202,19 @@ impl App {
     /// `argv` array of raw pointers is built.
     fn new() -> Self
     {
-        let args: Vec<String> = std::env::args().collect();
+        let mut args: Vec<String> = std::env::args().collect();
+
+        //* `-config` is shell-owned: consume it before building argv so the
+        //* engine never sees it, and back the settings store with the chosen
+        //* file (or the portable default beside the executable).
+        let config = crate::settings_store::take_config_arg(&mut args)
+            .unwrap_or_else(crate::settings_store::FileSettingsStore::default_path);
+        room::doom::settings::store::set_store(Box::new(
+            crate::settings_store::FileSettingsStore::new(config),
+        ));
+        room::doom::settings::apply::set_video_control(Box::new(
+            crate::video_control::NativeVideoControl,
+        ));
 
         let cstrings: Vec<CString> = args
             .iter()

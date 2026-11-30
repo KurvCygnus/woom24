@@ -23,7 +23,7 @@ web-sys = { version = "0.3", features = [
     "HtmlInputElement", "HtmlButtonElement", "HtmlDivElement",
     "CanvasRenderingContext2d", "ImageData", "KeyboardEvent", "Event",
     "EventTarget", "Performance", "FileReader", "File", "Blob", "ProgressEvent",
-    "FileList", "Node", "console",
+    "FileList", "Node", "console", "Storage",
     # F1 M3: the boot video config reads the page URL (?aspect=wide&fov=N).
     "Location",
     "WebGl2RenderingContext", "WebGlShader", "WebGlProgram", "WebGlTexture",

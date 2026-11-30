@@ -123,6 +123,10 @@ pub fn run(profile: &BootProfile) -> Result<(), String>
     //*    construction), then install the factory.
     web_audio::set_pending_sf2(profile.sf2.clone());
     room::audio::set_backend_factory(|| { web_audio::WebAudioBackend::new().map(|b| Box::new(b) as Box<dyn AudioBackend>) });
+    //* 4a. Settings adapters register once per boot, before the engine loads
+    //*    values or applies video. The CREATED latch makes this path single-shot;
+    //*    nothing registers per frame.
+    crate::settings_store::register();
     //* 5. argv → doomgeneric_Create (D_DoomMain returns from here; ticking is
     //*    driven by woom24_tick). Both the strings and the pointer array are
     //*    leaked for the process lifetime: the engine keeps `myargv` forever

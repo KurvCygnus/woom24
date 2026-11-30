@@ -23,6 +23,7 @@ mod launcher_ui;
 pub mod present_c2d;
 pub mod present_gl2;
 pub mod profile;
+mod settings_store;
 pub mod wasm_vfs;
 mod web_audio;
 
