@@ -189,6 +189,13 @@ pub use state::{
 };
 pub use tables::gammamsg;
 
+pub(crate) use lifecycle::open_menu;
+pub(crate) use pages::end_game;
+#[allow(unused_imports)] // ! `set_selected_item` is exercised only by settings::menu tests.
+pub(crate) use state::{selected_item, set_selected_item};
+pub(crate) use tables::MainDef;
+pub(crate) use text::draw_text_line;
+
 /// Return the canonical game mission, collapsing Chex Quest and HacX aliases.
 ///
 /// Mirrors the `logical_gamemission` macro from `doomstat.h`:

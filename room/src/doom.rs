@@ -90,6 +90,7 @@ pub mod r_segs;
 pub mod r_sky;
 pub mod r_things;
 pub mod s_sound;
+pub mod settings;
 pub mod sha1;
 pub mod sounds;
 pub mod st_lib;

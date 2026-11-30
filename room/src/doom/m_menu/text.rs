@@ -83,6 +83,19 @@ pub(super) unsafe fn write_text(x: c_int, y: c_int, string: *mut c_char) {
     }
 }
 
+/// Render a short string at `(x, y)` through [`write_text`].
+///
+/// # Safety
+///
+/// The caller must have the HUD font lumps cached, as for [`write_text`].
+pub(crate) unsafe fn draw_text_line(x: c_int, y: c_int, text: &str) {
+    let mut buf = [0 as c_char; 64];
+    for (i, b) in text.bytes().take(63).enumerate() {
+        buf[i] = b as c_char;
+    }
+    write_text(x, y, buf.as_mut_ptr());
+}
+
 /// Return `true` if `key` is a modifier key that should not terminate shortcut search.
 ///
 /// Pause, Caps Lock, Scroll Lock, and Num Lock are treated as null keys.

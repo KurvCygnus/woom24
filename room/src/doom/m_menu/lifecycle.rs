@@ -122,6 +122,11 @@ pub(super) fn setup_next_menu(menudef: *mut menu_t) {
     }
 }
 
+/// Switch to a page from outside `m_menu`; identical to `setup_next_menu`.
+pub(crate) fn open_menu(page: *mut menu_t) {
+    setup_next_menu(page);
+}
+
 /// Advance the skull cursor animation by one game tic.
 ///
 /// Decrements `skullAnimCounter` and toggles `whichSkull` every 8 tics.
@@ -205,4 +210,6 @@ pub extern "C" fn init() {
             EpiDef.numitems -= 1;
         }
     }
+
+    crate::doom::settings::menu::init();
 }

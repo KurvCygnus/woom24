@@ -84,6 +84,16 @@ pub(super) static mut endstring: [c_char; 160] = [0; 160];
 /// Index of the currently highlighted menu item within the active page.
 pub(super) static mut itemOn: i16 = 0;
 
+/// Read the highlighted item index for pages outside `m_menu`.
+pub(crate) fn selected_item() -> i16 {
+    unsafe { itemOn }
+}
+
+/// Set the highlighted item index for pages outside `m_menu`.
+pub(crate) fn set_selected_item(i: i16) {
+    unsafe { itemOn = i; }
+}
+
 /// Countdown (in tics) until the skull cursor frame toggles.
 pub(super) static mut skullAnimCounter: i16 = 0;
 

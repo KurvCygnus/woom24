@@ -14,17 +14,18 @@ use super::consts::{ep_end, load_end, main_end, newg_end, opt_end, read1_end, re
 use super::pages::{
     change_detail, change_messages, choose_skill, draw_episode, draw_main_menu,
     draw_new_game, draw_options, draw_read_this1, draw_read_this2, draw_sound, end_game, episode,
-    finish_read_this, music_vol, new_game, options_item, quit_doom, read_this, read_this2,
-    size_display, sfx_vol, sound_item,
+    finish_read_this, music_vol, new_game, quit_doom, read_this, read_this2, size_display,
+    sfx_vol, sound_item,
 };
 use super::saveload::{draw_load, draw_save, load_game, load_select, save_game, save_select};
 use super::types::{make_gamma_msg, menu_t, mi};
+use crate::doom::settings::menu::settings_item;
 use crate::doom::sounds::Sfx;
 
 /// Item array for the root main menu (New Game, Options, Load, Save, Read This, Quit).
 pub(super) static mut MainMenu: [super::types::menuitem_t; 6] = [
     mi(1, b"M_NGAME\0\0\0", Some(new_game), b'n'),
-    mi(1, b"M_OPTION\0\0", Some(options_item), b'o'),
+    mi(1, b"M_OPTION\0\0", Some(settings_item), b'o'),
     mi(1, b"M_LOADG\0\0\0", Some(load_game), b'l'),
     mi(1, b"M_SAVEG\0\0\0", Some(save_game), b's'),
     mi(1, b"M_RDTHIS\0\0", Some(read_this), b'r'),
@@ -49,6 +50,9 @@ pub(super) static mut NewGameMenu: [super::types::menuitem_t; 5] = [
 ];
 
 /// Item array for the Options menu (end game, messages, detail, screen size, mouse sensitivity, sound).
+///
+/// Dead Code + References Only: retained for byte-shape parity with the frozen tables; no live
+/// menu path uses these rows after `MainMenu[1]` moved to the settings hub.
 pub(super) static mut OptionsMenu: [super::types::menuitem_t; 8] = [
     mi(1, b"M_ENDGAM\0\0", Some(end_game), b'e'),
     mi(1, b"M_MESSG\0\0\0", Some(change_messages), b'm'),
@@ -97,7 +101,7 @@ pub(super) static mut SaveMenu: [super::types::menuitem_t; 6] = [
 ];
 
 /// Page descriptor for the root main menu.
-pub(super) static mut MainDef: menu_t = menu_t {
+pub(crate) static mut MainDef: menu_t = menu_t {
     numitems: main_end as i16,
     prevMenu: ptr::null_mut(),
     menuitems: ptr::null_mut(),
@@ -130,6 +134,9 @@ pub(super) static mut NewDef: menu_t = menu_t {
 };
 
 /// Page descriptor for the Options menu.
+///
+/// Dead Code + References Only: retained for the pinned legacy table shape; the live main menu
+/// now opens `settings::menu::SettingsHubDef` instead.
 pub(super) static mut OptionsDef: menu_t = menu_t {
     numitems: opt_end as i16,
     prevMenu: ptr::null_mut(),
@@ -240,3 +247,24 @@ pub(super) static mut quitsounds2: [c_int; 8] = [
     Sfx::Bspact as c_int,
     Sfx::Sgtatk as c_int,
 ];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::doom::settings::menu::settings_item;
+
+    #[test]
+    fn legacy_options_rows_retained_and_main_menu_routes_to_settings() {
+        let _guard = crate::doom::violations::ENGINE_STATICS_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        unsafe {
+            assert_eq!(OptionsDef.numitems, opt_end as i16);
+            assert_eq!(OptionsMenu.len(), opt_end);
+            assert_eq!(
+                MainMenu[1].routine,
+                Some(settings_item as extern "C" fn(c_int))
+            );
+        }
+    }
+}

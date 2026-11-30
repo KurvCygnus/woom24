@@ -51,7 +51,9 @@ pub(super) const fn make_gamma_msg(s: &str) -> [c_char; 26] {
 /// `name` is a NUL-terminated WAD lump name (10 bytes, 0-padded).
 /// `routine` is called with the item index on activation.
 /// `alphaKey` is the lowercase ASCII shortcut character.
+//* Copy permits const repetition of empty items in the settings page-item statics.
 #[repr(C)]
+#[derive(Clone, Copy)]
 pub struct menuitem_t {
     /// Item kind: 1 = action, 2 = slider, -1 = gap row.
     pub status: i16,
@@ -69,7 +71,9 @@ pub struct menuitem_t {
 /// `menuitems` points to the item array for this page; it cannot be initialised
 /// as a static const because Rust forbids raw-pointer cross-references between
 /// statics, so the pointer is wired up at runtime in `lifecycle::init`.
+//* Copy permits const repetition of empty menus in the settings page statics.
 #[repr(C)]
+#[derive(Clone, Copy)]
 pub struct menu_t {
     /// Number of items in `menuitems`.
     pub numitems: i16,

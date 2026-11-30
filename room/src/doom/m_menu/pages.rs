@@ -89,6 +89,9 @@ pub(super) extern "C" fn draw_read_this2() {
 }
 
 /// Draw the Sound Volume menu page: title patch and two thermometer sliders.
+///
+/// Dead Code + References Only: retained for the pinned SoundDef draw routine; the settings
+/// framework draws audio values from `settings::schema` instead.
 #[doc(alias = "M_DrawSound")]
 pub(super) extern "C" fn draw_sound() {
     use crate::doom::s_sound::{musicVolume, sfxVolume};
@@ -115,7 +118,10 @@ pub(super) extern "C" fn draw_sound() {
     }
 }
 
-/// No-op activation callback for the Sound Volume menu item (navigation handled elsewhere).
+/// Activation callback for the retained legacy Sound row.
+///
+/// The row is live through `SoundMenu`/`SoundDef`; activation itself has no work
+/// to do because the two volume sliders below adjust the settings directly.
 #[doc(alias = "M_Sound")]
 pub(super) extern "C" fn sound_item(_choice: c_int) {}
 
@@ -271,6 +277,9 @@ pub(super) extern "C" fn episode(choice: c_int) {
 }
 
 /// Draw the Options menu page: title patch, detail/message toggles, and thermometer sliders.
+///
+/// Dead Code + References Only: retained for the pinned `OptionsDef` draw routine; no live menu
+/// path reaches it after `MainMenu[1]` was repointed to `settings::menu::settings_item`.
 #[doc(alias = "M_DrawOptions")]
 pub(super) extern "C" fn draw_options() {
     unsafe {
@@ -312,7 +321,11 @@ pub(super) extern "C" fn draw_options() {
 }
 
 /// No-op activation callback for the Options menu item (navigation handled by `responder`).
+///
+/// Dead Code + References Only: retained for the pinned `OptionsMenu[1]` row; the live OPTIONS
+/// row calls `settings::menu::settings_item` instead.
 #[doc(alias = "M_Options")]
+#[allow(dead_code)] // ! Legacy callback referenced only by the retained OptionsMenu row.
 pub(super) extern "C" fn options_item(_choice: c_int) {}
 
 /// Toggle the `showMessages` setting and display a confirmation HUD message.
@@ -344,7 +357,7 @@ pub(super) extern "C" fn end_game_response(key: c_int) {
 
 /// Prompt the player to confirm ending the current game (suppressed if not in-game or in a network game).
 #[doc(alias = "M_EndGame")]
-pub(super) extern "C" fn end_game(_choice: c_int) {
+pub(crate) extern "C" fn end_game(_choice: c_int) {
     unsafe {
         if usergame == 0 {
             S_StartSound(ptr::null_mut(), Sfx::Oof as c_int);
@@ -501,6 +514,9 @@ pub(super) extern "C" fn size_display(choice: c_int) {
 /// Draw a thermometer slider at `(x, y)` with `thermWidth` cells and a filled dot at `thermDot`.
 ///
 /// Renders left cap, `thermWidth` middle pieces, right cap, then the movable dot.
+///
+/// Dead Code + References Only: retained for the legacy Options/Sound drawers; settings pages
+/// render values as text through `settings::menu::draw_page`.
 #[doc(alias = "M_DrawThermo")]
 fn draw_thermo(x: c_int, y: c_int, thermWidth: c_int, thermDot: c_int) {
     let mut xx = x;

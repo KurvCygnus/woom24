@@ -144,6 +144,13 @@ pub extern "C" fn doom_loop() {
         I_SetGrabMouseCallback(grab_cb);
 
         I_InitGraphics();
+
+        //* Loaded values are applied only after the video backend exists. A failing
+        //* backend keeps its current configuration; the rest of the settings still apply.
+        if let Err(error) = crate::doom::settings::apply_all() {
+            eprintln!("settings: failed to apply settings: {error}");
+        }
+
         I_EnableLoadingDisk();
 
         V_RestoreBuffer();

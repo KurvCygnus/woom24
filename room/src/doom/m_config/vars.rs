@@ -166,26 +166,32 @@ pub extern "C" fn set_config_filenames(main_config: *mut c_char, extra_config: *
     }
 }
 
-/// Write configuration to disk - no-op on this port.
+/// Dead Code + References Only: the original ORIGCODE-gated save body, retained
+/// as reference material. `M_SaveDefaults` now persists through the settings store.
+#[allow(dead_code)]
+fn legacy_save_defaults() {
+    //* ORIGCODE is undefined upstream, so the file-I/O body never compiled.
+}
+
+/// Persist the canonical settings through the registered store.
 ///
-/// In the C source the body of `SaveDefaultCollection` is gated behind
-/// `#if ORIGCODE`, which is undefined in the chocolate-doom build used
-/// here, so the original is also a no-op at runtime.
-///
-/// The pre-move export symbol is kept with `#[export_name]` below;
-/// `d_main/boot.rs` imports the upstream name through the root shim.
+/// A store failure is logged and never aborts the engine: saving is a
+/// best-effort exit step. The pre-move export symbol is kept with
+/// `#[export_name]` below; `d_main/boot.rs` imports the upstream name through
+/// the root shim.
 #[doc(alias = "M_SaveDefaults")]
 #[export_name = "M_SaveDefaults"]
 pub extern "C" fn save_defaults() {
-    // No-op: ORIGCODE is undefined, so the file-I/O body is never compiled
-    // in the original C either.
+    if let Err(error) = crate::doom::settings::save() {
+        eprintln!("M_SaveDefaults: failed to save settings: {error}");
+    }
 }
 
-/// Temporarily swap the active filenames and invoke [`save_defaults`].
+/// Temporarily swap the active filenames and invoke the legacy save body.
 ///
-/// Mirrors C `M_SaveDefaultsAlternate`. Because [`save_defaults`] is a
-/// no-op in this build, the function only manipulates filename pointers;
-/// no actual writes occur.
+/// Mirrors C `M_SaveDefaultsAlternate`. The retained no-op body keeps the
+/// historical shape (filename swap, no actual writes) while the live
+/// [`save_defaults`] entry persists through the settings store.
 ///
 /// The pre-move export symbol is kept with `#[export_name]` below
 /// (dead-but-exported: zero in-tree callers, kept for wasm symbol-set
@@ -198,20 +204,33 @@ pub extern "C" fn save_defaults_alternate(main: *mut c_char, extra: *mut c_char)
         let orig_extra = super::tables::extra_defaults.filename;
         super::tables::doom_defaults.filename = main;
         super::tables::extra_defaults.filename = extra;
-        save_defaults();
+        legacy_save_defaults();
         super::tables::doom_defaults.filename = orig_main;
         super::tables::extra_defaults.filename = orig_extra;
     }
 }
 
-/// Compute filenames for the main/extra config files and announce them.
+/// Dead Code + References Only: the original ORIGCODE-gated file-handling body,
+/// retained as reference material. The live `M_LoadDefaults` entry parses through
+/// the settings store instead.
+#[allow(dead_code)]
+fn legacy_load_defaults() {
+    //* ORIGCODE is undefined upstream; the original never read or wrote a file.
+    unsafe {
+        let _ = &super::tables::doom_defaults;
+        let _ = &super::tables::extra_defaults;
+    }
+}
+
+/// Compute filenames and load canonical values through the settings store.
 ///
 /// Mirrors C `M_LoadDefaults` up to (but not including) the actual file
 /// parsing step (`LoadDefaultCollection`), which is itself gated by
 /// `ORIGCODE` and so is a no-op upstream. `-config` and `-extraconfig`
 /// command-line flags override the default filename construction. The
 /// resulting filenames are stored in the `doom_defaults` /
-/// `extra_defaults` collections for any future call to [`save_defaults`].
+/// `extra_defaults` collections for reference. A store failure is logged
+/// and leaves the built-in defaults in place; it never aborts boot.
 ///
 /// The pre-move export symbol is kept with `#[export_name]` below;
 /// `d_main/boot.rs` imports the upstream name through the root shim.
@@ -252,9 +271,10 @@ pub extern "C" fn load_defaults() {
             super::tables::extra_defaults.filename = M_StringJoinA(strs.as_ptr());
         }
 
-        // No-ops because ORIGCODE is undefined
-        let _ = &super::tables::doom_defaults;
-        let _ = &super::tables::extra_defaults;
+        legacy_load_defaults();
+        if let Err(error) = crate::doom::settings::load_values() {
+            eprintln!("M_LoadDefaults: failed to load settings: {error}");
+        }
     }
 }
 
