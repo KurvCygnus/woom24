@@ -97,6 +97,33 @@ Toolchain notes: the wasm target (`rustup target add wasm32-unknown-unknown`) an
 wasm-bindgen CLI (version-locked to the `wasm-bindgen` crate; the build script verifies and
 prints the exact install command on mismatch).
 
+## Settings
+
+Open **SETTINGS** from the main menu. Its pages are **VIDEO**, **GAMEPLAY**, **AUDIO** and
+**CONTROLS**, alongside the existing **END GAME** action. V1 covers video (resolution, aspect,
+FOV, gamma), gameplay (messages, screen size, detail, endoom, vanilla limits), audio volume and
+channels, and mouse sensitivity. Audio device enumeration, keybinding capture, gamepad mapping,
+and the modern fullscreen UI are deferred.
+
+- **Native**: settings are portable. `woom24.cfg` sits beside the executable, and `-config <path>`
+  redirects it. There is no `%APPDATA%` entry, registry key, or installer. A corrupt config is
+  renamed to `woom24.cfg.bad` and defaults are used.
+- **Web**: settings are stored in `localStorage` under `woom24.settings.v1`. When storage is
+  unavailable, settings stay in memory for the session.
+
+### Manual smoke checklist
+
+Run these by hand; the mechanical parts already have automated coverage.
+
+- Change resolution to 640x400, quit and relaunch: the value persists and the window/present surface
+  follows.
+- Corrupt `woom24.cfg`: boot uses defaults, the corrupt file is renamed to `woom24.cfg.bad`, and a
+  valid file is written on exit.
+- Delete `woom24.cfg`: defaults boot.
+- Web: change FOV and reload: the value persists; with `localStorage` blocked, settings stay in
+  memory for the session.
+- Play a Vanilla demo: still byte-identical (settings never touch simulation).
+
 ## Testing
 
 ```sh

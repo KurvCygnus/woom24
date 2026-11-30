@@ -29,7 +29,7 @@ L5  demo format layer           F2 (extended by F3/F4)   per-complevel DemoForma
 L6  audio fallback chain        F5                       SF2 → OPL2 → silence selector
 L7  StorageHost persistence     F5                       native=fs, web=IndexedDB writeback
 L8  NetTransport boundary       F6                       declaration only, no implementation
-L9  settings registry           F7                       typed Setting descriptors
+L9  settings registry           F7 landed                typed Setting descriptors, SettingsStore/VideoControl seams
 L10 ui toolkit (backend)        F8                       screen stack, widgets, primitives
 ```
 
@@ -53,10 +53,24 @@ demo-synchronization surface and boundary shims re-exporting upstream names. Lan
 | F4 ID24 | local spec | ID24 additive layer (the name's promise) | F3 | spec ready |
 | F5 experience completion | local spec | OPL2 music fallback, launcher options, web IndexedDB persistence (L7 writeback), console-logger polish | none (interleave anywhere) | spec ready |
 | F6 multiplayer (optional) | local spec | `NetTransport` boundary declaration + lockstep contract; no implementation | all of the above settled | boundary-only spec |
-| F7 in-game settings | local spec | `settings` typed registry (L9), persistence via L7, bindings for vanilla menu + F8 UI | F1 (video settings exist), F2 (compat override), F5 (L7 storage, settings blob) | spec ready |
+| F7 in-game settings | local spec | `settings` typed registry (L9), persistence via L7, bindings for vanilla menu + F8 UI | F1 (video settings exist), F2 (compat override), F5 (L7 storage, settings blob) | **LANDED**: schema macro + typed descriptors, portable native `woom24.cfg` / web `localStorage` stores, engine-rendered `SETTINGS` hub (VIDEO/GAMEPLAY/AUDIO/CONTROLS), `VideoControl` resize seam; no simulation-affecting setting; user-facing details in `README.md` |
 | F8 fullscreen modern UI | local spec | `ui` toolkit backend (L10): screen stack, widget model, input routing, framebuffer primitives — Eternity-Engine-inspired; **visual design deferred** to a Visual Companion session | F7, F1 (presenters) | backend-only spec |
 | F9 e2e infra | local spec | engine-framebuffer pixel goldens (wasm `harness` exports + Node scenario runner), host/wasm cross-target hash gate, I_Error overlay + audio-health counters, CI (GitHub Actions), CI-only live-corpus soak (non-blocking) | F1 (frame/pump driver), spec ② (shell exports) | M1-M3 landed (goldens, twin, CI); **M4 landed**: browser golden smoke (playwright/chromium drives the real production wasm artifact `shells/web/www` through boot -> launcher -> menu-driven new game -> E1M1 spawn golden + movement smoke; canvas-only goldens with 5% pixel-ratio tolerance (structural assertions on top, never exact hashes — browser rendering is not bit-deterministic across GPUs); `data-woom24-started` boot-completion DOM marker in the loader; non-blocking `browser-e2e` CI job; runbook `docs/e2e/browser-smoke.md`); **M5 landed**: manifest-driven live-corpus soak (`tests/live_soak.rs` + `tests/fixtures/soak/manifest.json` — external Boom/MBF demos through the real detection path, sha256-verified cache filled OUTSIDE the tests, skip-on-absent, two-run determinism, bless pins; non-blocking CI job with manifest-keyed corpus cache; the selftest entry proves the pipeline fully offline; runbook `docs/e2e/live-soak.md`). **M5 curation pass (2026-10-03)**: four real public DSDA Boom/MBF demos wired in (bless pins committed), replays on the maintainer-supplied pinned `doom2.wad` (new `local` source kind — no legal download, CI skips); first oracle catch recorded (a real cl9 demo overflows wall-texture arithmetic in `r_segs` mid-play, entry withheld — curation report) |
 | F10 foundation reform | local spec | freeze-zone + graduation process; per-module `dtmc` extraction with pinned doc templates; module-directory anatomy (`mod.rs` = docs + wiring only); m_fixed-pattern naming (plain-English internal names, upstream-name root shims, `#[export_name]` C-symbol pins) | F9 (golden gates as the graduation safety net) | **COMPLETE**: freeze zone fully graduated (77/77); house idiom codified and propagated tree-wide. F2 complete — M1 backbone+detection+longtics roundtrip; M2 complevel-aware limits; M3 Boom 2.02 tier (codec, killough RNG 83-site classification, capability branches, pool growth, recording+roundtrip); M4 MBF tier (203 codec+detection, RNG classes 51-62 prefix-stable, gate-C knobs/comp[32] queries, friend/enemy infrastructure incl. helper dogs, unconditional 203 fixes, recording+roundtrip). F3-A DeHacked typed-mutation pipeline (lexer/IR/parser); F3-B MBF residue (finale accelerate caller, cfg option writers + parm-pass latch, the variable-friction engine — `T_Friction` thinkers at Boom, the sector-value model + `P_GetFriction`/`P_GetMoveFactor` at MBF, the icy-slide/ice-bob/monster move-factor windows closed; the generalized line-specials port — the 1a decode (`compat/genlin`) + the 1b dispatch (`p_genlin` walk/use/shoot ladders behind `generalized_specials()`, the seven mover spawners over the graduated thinkers, the Boom finder sweeps, the stair-chain lock side-car), closing the F2-M3-T5 desync window at the line-special surface). Documented desync windows: sector-check/sector-active structural ports (the generalized spawners ride the class-split window). Goldens unmoved throughout; every tier carries a record→playback roundtrip golden |
+
+## Settings surface (F7)
+
+The live surface is the `settings` typed registry (`room/src/doom/settings/`) and an engine-rendered
+`SETTINGS` hub reached from the main menu; its pages are VIDEO, GAMEPLAY, AUDIO and CONTROLS. Shells
+plug in through two extension points: `SettingsStore` (native portable `woom24.cfg` with a
+`-config <path>` override; web `localStorage` under `woom24.settings.v1`) and `VideoControl` (raster
+and present-surface resize). All V1 settings hardcode `sim_affecting: false` in the schema macro and
+assert it in a runtime unit test, so F8 can reskin the same registry without schema changes.
+
+The old Options/Sound page and legacy config file bodies stay in-tree as **Dead Code + References
+Only** (user ruling m10102): no live menu path reaches `OptionsMenu` / `OptionsDef` / `options_item`,
+and the legacy `m_config` bindings remain the compatibility mirror while settings own the canonical
+values.
 
 Iron rules (every spec inherits): (1) landing any unit must leave the full host suite AND the
 vanilla demo bit-exact baseline green; (2) interpolation/resolution/widescreen/net never mutate
